@@ -345,10 +345,11 @@ function Check-Pop([string]$name, [bool]$light) {
         if (Test-Focused $fan) {
             [SettingsVerify]::keybd_event(93, 0, 1, [UIntPtr]::Zero)
             [SettingsVerify]::keybd_event(93, 0, 3, [UIntPtr]::Zero)
-            if (Wait-Until { @(Get-MenuItems).Count -eq 4 }) {
+            # 使用者的檔案總管開著視窗時，最上面會多「開新視窗」，所以是 4 或 5 項；最後一項都是「設定…」。
+            if (Wait-Until { @(Get-MenuItems).Count -in 4, 5 }) {
                 Start-Sleep -Milliseconds 300
                 # 選項右邊的留白，滑鼠剛好在選單上也不會變色。
-                $at = @(Get-MenuItems)[3].Current.BoundingRectangle
+                $at = @(Get-MenuItems)[-1].Current.BoundingRectangle
                 $menu = Get-Pixel ($at.Right + 2 * $scale) ($at.Y + $at.Height / 2)
             }
         }
