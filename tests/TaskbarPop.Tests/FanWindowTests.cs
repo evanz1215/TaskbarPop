@@ -18,12 +18,12 @@ public class FanWindowTests
 
     private static readonly Dictionary<PopItem, nint> OnlyA = new() { [A] = 11 };
 
-    private static FanWindow Create(RunningChoice whenRunning = RunningChoice.Switch, bool shift = false)
+    private static FanWindow Create(RunningChoice whenRunning = RunningChoice.Switch, bool shift = false, bool animate = false)
     {
         PopIcon icon = new(TestImages.Solid(Colors.Red), false);
         var settings = new PopSettings(PopStyle.Circle, PopFeel.Soft, WhenRunning: whenRunning);
         return new FanWindow(new PopGroup("dev", "開發", [A, B]), [icon, icon], settings,
-            new PopTheme(false, Colors.Blue), Anchor, animate: false, requested: 0, () => shift);
+            new PopTheme(false, Colors.Blue), Anchor, animate, requested: 0, () => shift);
     }
 
     private static IReadOnlyList<FanItem> Items(FanWindow window) => ((FanView)window.Content).Items;
@@ -39,6 +39,28 @@ public class FanWindowTests
         ((MenuItem)Items(window)[0].ContextMenu.Items[1]!).IsChecked = true;
         Ui.Settle();
         Assert.NotSame(before, window.Content);
+    }
+
+    /// <summary>在這個項目上打開選單會看到的內容；分隔線是 —，按鍵文字放在括號裡。</summary>
+    private static string[] MenuOn(FanWindow window, PopItem item)
+    {
+        window.PrepareMenu(item);
+        return [.. Items(window).Single(i => i.Item == item).ContextMenu.Items.Cast<object>().Select(i => i switch
+        {
+            MenuItem { InputGestureText: "" } command => (string)command.Header,
+            MenuItem command => $"{command.Header}（{command.InputGestureText}）",
+            _ => "—",
+        })];
+    }
+
+    private static readonly string[] PlainMenu = ["圓形底", "扇形底板", "只有圖示", "—", "設定…"];
+    private static readonly string[] MenuWithNewWindow = ["開新視窗（Shift + 點選）", "—", .. PlainMenu];
+
+    /// <summary>在這個項目的選單選「開新視窗」。</summary>
+    private static void ChooseNewWindow(FanWindow window, PopItem item)
+    {
+        Assert.Equal(MenuWithNewWindow, MenuOn(window, item));
+        ((MenuItem)Items(window)[0].ContextMenu.Items[0]!).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     }
 
     [Theory]
@@ -117,5 +139,81 @@ public class FanWindowTests
 
         Assert.Equal(["選了，收合中 True", "關閉"], events);
         Assert.True(window.Finished);
+    });
+
+    [Fact]
+    public void Menu_offers_a_new_window_only_on_open_apps() => Ui.Run(() =>
+    {
+        var window = Create();
+        Assert.Equal(PlainMenu, MenuOn(window, A));
+
+        window.SetRunning(OnlyA);
+        Assert.Equal(MenuWithNewWindow, MenuOn(window, A));
+        Assert.Equal(MenuWithNewWindow, MenuOn(window, A));
+        Assert.Equal(PlainMenu, MenuOn(window, B));
+        Assert.Equal(PlainMenu, MenuOn(window, B));
+
+        ChangeStyle(window);
+        Assert.Equal(MenuWithNewWindow, MenuOn(window, A));
+        Assert.Equal(PlainMenu, MenuOn(window, B));
+    });
+
+    [Fact]
+    public void Menu_offers_no_new_window_when_every_click_launches() => Ui.Run(() =>
+    {
+        var window = Create(RunningChoice.Launch);
+        window.SetRunning(OnlyA);
+
+        Assert.Equal([true, false], Dots(window));
+        Assert.Equal(PlainMenu, MenuOn(window, A));
+    });
+
+    [Fact]
+    public void New_window_is_reported_once_while_the_window_is_still_there() => Ui.Run(() =>
+    {
+        var window = Create();
+        var events = new List<string>();
+        window.ItemChosen += (item, target) => events.Add($"{item.Name} {target?.ToString() ?? "啟動"}，收合中 {window.IsCollapsing}");
+        window.Closed += (_, _) => events.Add("關閉");
+        window.SetRunning(OnlyA);
+
+        ChooseNewWindow(window, A);
+
+        Assert.Equal(["甲 啟動，收合中 True", "關閉"], events);
+        Assert.True(window.Finished);
+    });
+
+    [Fact]
+    public void New_window_is_for_the_app_the_menu_was_last_opened_on() => Ui.Run(() =>
+    {
+        var window = Create();
+        var chosen = new List<(PopItem, nint?)>();
+        window.ItemChosen += (item, target) => chosen.Add((item, target));
+        window.SetRunning(new Dictionary<PopItem, nint> { [A] = 11, [B] = 22 });
+
+        Assert.Equal(MenuWithNewWindow, MenuOn(window, A));
+        ChooseNewWindow(window, B);
+
+        Assert.Equal([(B, (nint?)null)], chosen);
+    });
+
+    // 選單收起時視窗可能先因失焦開始收合；沒有動畫時已經關閉了。
+    [Theory]
+    [InlineData(true, "選了 甲")]
+    [InlineData(false, "關閉、選了 甲")]
+    public void New_window_still_counts_while_collapsing(bool animate, string expected) => Ui.Run(() =>
+    {
+        var window = Create(animate: animate);
+        var events = new List<string>();
+        window.ItemChosen += (item, target) => events.Add($"選了 {item.Name}{target}");
+        window.Closed += (_, _) => events.Add("關閉");
+        window.SetRunning(OnlyA);
+        Assert.Equal(MenuWithNewWindow, MenuOn(window, A));
+
+        window.Collapse();
+        ((MenuItem)Items(window)[0].ContextMenu.Items[0]!).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        Assert.Equal(expected, string.Join("、", events));
+        window.Close();
     });
 }

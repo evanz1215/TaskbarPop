@@ -376,6 +376,41 @@ public class FanViewTests
     });
 
     [Fact]
+    public void Assistive_tools_can_read_the_keys_for_a_new_window() => Sta.Run(() =>
+    {
+        var menu = PopMenu.Create(PopStyle.Fan, new PopTheme(false, Accent), _ => { }, () => { });
+        menu.OfferNewWindow(() => { });
+
+        var peers = menu.Items.OfType<MenuItem>().Select(i => new MenuItemAutomationPeer(i)).ToList();
+        Assert.Equal(["開新視窗", "圓形底", "扇形底板", "只有圖示", "設定…"], peers.Select(p => p.GetName()));
+        Assert.Equal(["Shift + 點選", "", "", "", ""], peers.Select(p => p.GetAcceleratorKey()));
+    });
+
+    [Fact]
+    public void Commands_without_keys_take_no_extra_room() => Sta.Run(() =>
+    {
+        var menu = PopMenu.Create(PopStyle.Fan, new PopTheme(false, Accent), _ => { }, () => { });
+        menu.Measure(new Size(1000, 1000));
+        menu.Arrange(new Rect(menu.DesiredSize));
+        var before = menu.DesiredSize;
+
+        foreach (var item in menu.Items.OfType<MenuItem>())
+        {
+            // 左右留白 30、打勾的欄位 22、上下留白 12。
+            var text = SettingsScreen.All<ContentPresenter>(item).Single().DesiredSize;
+            Assert.Equal(text.Width + 52, item.DesiredSize.Width, 0.01);
+            Assert.Equal(text.Height + 12, item.DesiredSize.Height, 0.01);
+        }
+
+        menu.OfferNewWindow(() => { });
+        menu.UpdateLayout();
+        Assert.True(menu.DesiredSize.Width > before.Width);
+        menu.OfferNewWindow(null);
+        menu.UpdateLayout();
+        Assert.Equal(before, menu.DesiredSize);
+    });
+
+    [Fact]
     public void Clicking_the_current_style_keeps_its_check_and_reports_nothing() => Sta.Run(() =>
         AssertCurrentStyleStays(peer => ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke()));
 

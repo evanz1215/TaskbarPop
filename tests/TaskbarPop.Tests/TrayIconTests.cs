@@ -112,6 +112,26 @@ public class TrayIconTests
     });
 
     [Fact]
+    public void Tray_menu_has_no_room_for_checks_or_keys() => Sta.Run(() =>
+    {
+        var menu = PopMenu.CreateForTray(new PopTheme(true, Colors.Blue), () => { }, () => { });
+        menu.Measure(new Size(1000, 1000));
+
+        var items = menu.Items.Cast<MenuItem>().ToList();
+        Assert.Equal(2, items.Count);
+        foreach (var item in items)
+        {
+            // 左右留白 30、上下留白 12。
+            var text = SettingsScreen.All<ContentPresenter>(item).Single().DesiredSize;
+            Assert.Equal(text.Width + 30, item.DesiredSize.Width, 0.01);
+            Assert.Equal(text.Height + 12, item.DesiredSize.Height, 0.01);
+        }
+        // 選單的框線與留白共 10。
+        Assert.Equal(items.Max(i => i.DesiredSize.Width) + 10, menu.DesiredSize.Width, 0.01);
+        Assert.Equal(items.Sum(i => i.DesiredSize.Height) + 10, menu.DesiredSize.Height, 0.01);
+    });
+
+    [Fact]
     public void Placing_retries_every_two_seconds_until_it_works() => Ui.Run(() =>
     {
         var (clock, shell) = (new FakeClock(), new FakeShell { Failures = 2 });

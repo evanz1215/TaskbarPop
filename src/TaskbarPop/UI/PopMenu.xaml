@@ -24,14 +24,21 @@
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
                     <Border x:Name="Row" Background="Transparent" CornerRadius="4" Padding="10,6,20,6">
-                        <StackPanel Orientation="Horizontal">
-                            <Path x:Name="Check" Width="12" Height="9" Margin="0,0,10,0" VerticalAlignment="Center"
-                                  Data="M 1,4.5 L 4.5,8 L 11,1" StrokeThickness="1.5"
-                                  Stroke="{TemplateBinding Foreground}" Visibility="{DynamicResource PopNoCheck}" />
-                            <ContentPresenter ContentSource="Header" VerticalAlignment="Center" />
-                        </StackPanel>
+                        <DockPanel>
+                            <TextBlock x:Name="Keys" DockPanel.Dock="Right" Margin="24,0,0,0" VerticalAlignment="Center"
+                                       Opacity="0.7" Text="{TemplateBinding InputGestureText}" />
+                            <StackPanel Orientation="Horizontal">
+                                <Path x:Name="Check" Width="12" Height="9" Margin="0,0,10,0" VerticalAlignment="Center"
+                                      Data="M 1,4.5 L 4.5,8 L 11,1" StrokeThickness="1.5"
+                                      Stroke="{TemplateBinding Foreground}" Visibility="{DynamicResource PopNoCheck}" />
+                                <ContentPresenter ContentSource="Header" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DockPanel>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="InputGestureText" Value="">
+                            <Setter TargetName="Keys" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Check" Property="Visibility" Value="Visible" />
                         </Trigger>

@@ -2,8 +2,10 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using TaskbarPop.Core;
 using TaskbarPop.Host;
 using TaskbarPop.Shell;
@@ -139,6 +141,75 @@ public sealed class LanguageTests : IDisposable
 
         Assert.Equal(["Circles", "Arc", "Icons only", "Settings…"], Headers(menu));
         Assert.Equal(["Settings…", "Exit"], Headers(PopMenu.CreateForTray(theme, () => { }, () => { })));
+
+        // 語言在選單打開後才更新，那時「開新視窗」已經放進去了。
+        menu.OfferNewWindow(() => { });
+        Save("de");
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.Equal(["Neues Fenster öffnen", "Kreise", "Bogen", "Nur Symbole", "Einstellungen…"], Headers(menu));
+        Assert.Equal("Umschalt + Klick", menu.NewWindow.InputGestureText);
+        Assert.Equal("Umschalt + Klick", AutomationProperties.GetAcceleratorKey(menu.NewWindow));
+    });
+
+    /// <summary>WCAG 的對比，一般文字至少要 4.5。</summary>
+    private static double Contrast(Color a, Color b)
+    {
+        static double Light(Color c) => 0.2126 * c.ScR + 0.7152 * c.ScG + 0.0722 * c.ScB;
+        var (x, y) = (Light(a), Light(b));
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    /// <summary>環境變數 TASKBARPOP_SCREENS 是資料夾時，順便存成圖給人看。</summary>
+    private static void SaveImage(string name, FrameworkElement element)
+    {
+        if (Environment.GetEnvironmentVariable("TASKBARPOP_SCREENS") is not { Length: > 0 } folder)
+            return;
+        const int Scale = 2;
+        var image = new RenderTargetBitmap(
+            (int)Math.Ceiling(element.ActualWidth * Scale), (int)Math.Ceiling(element.ActualHeight * Scale), 96 * Scale, 96 * Scale,
+            PixelFormats.Pbgra32);
+        image.Render(element);
+        Directory.CreateDirectory(folder);
+        using var file = File.Create(Path.Combine(folder, $"{name}.png"));
+        new PngBitmapEncoder { Frames = { BitmapFrame.Create(image) } }.Save(file);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Keys_are_on_the_right_and_readable_in_every_language(bool light) => Sta.Run(() =>
+    {
+        var theme = new PopTheme(light, Colors.Blue);
+        foreach (var (choice, texts) in Languages.All)
+        {
+            Save(Languages.ValueOf(choice));
+            Texts.Reload();
+            var menu = PopMenu.Create(PopStyle.Fan, theme, _ => { }, () => { });
+            menu.OfferNewWindow(() => { });
+            menu.Measure(new Size(1000, 1000));
+            menu.Arrange(new Rect(menu.DesiredSize));
+            menu.UpdateLayout();
+            SaveImage($"menu-{Languages.ValueOf(choice)}-{(light ? "light" : "dark")}", menu);
+
+            var row = menu.NewWindow;
+            Rect In(FrameworkElement part) => part.TransformToAncestor(row).TransformBounds(new Rect(part.RenderSize));
+            var keys = (TextBlock)row.Template.FindName("Keys", row);
+            var name = SettingsScreen.All<ContentPresenter>(row).Single();
+            Assert.Equal((texts.OpenNewWindow, texts.OpenNewWindowKeys), ((string)name.Content, keys.Text));
+            // 選單夠寬，兩段文字都完整，中間至少隔 24，按鍵文字右邊只剩留白 20。
+            Assert.True(In(keys).Left - In(name).Right >= 23.99, $"{choice} 的名稱與按鍵文字太近");
+            Assert.Equal(row.ActualWidth - 20, In(keys).Right, 0.01);
+            Assert.True(keys.RenderSize.Width >= keys.DesiredSize.Width - 24.01, $"{choice} 的按鍵文字被切掉");
+
+            var ink = ((SolidColorBrush)keys.Foreground).Color;
+            Assert.Equal(theme.Palette.Text, ink);
+            foreach (var back in new[] { theme.Palette.Plate, theme.Palette.Hover })
+            {
+                byte Mix(byte over, byte under) => (byte)(over * keys.Opacity + under * (1 - keys.Opacity));
+                var seen = Color.FromRgb(Mix(ink.R, back.R), Mix(ink.G, back.G), Mix(ink.B, back.B));
+                Assert.InRange(Contrast(seen, back), 4.5, 21);
+            }
+        }
     });
 
     [Fact]

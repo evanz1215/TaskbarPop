@@ -80,6 +80,7 @@ public class TextsTests
         ["Smooth／Soft／Bouncy"] = [nameof(Texts.FeelSmooth), nameof(Texts.FeelSoft), nameof(Texts.FeelBouncy)],
         ["Light／Dark"] = [nameof(Texts.ThemeLight), nameof(Texts.ThemeDark)],
         ["Running"] = [nameof(Texts.Running)],
+        ["Open new window"] = [nameof(Texts.OpenNewWindow)],
         ["Browsers／Chat／Work／Media／Games／Development／AI & Design"] =
         [
             nameof(Texts.BrowserGroup), nameof(Texts.ChatGroup), nameof(Texts.WorkGroup), nameof(Texts.MediaGroup),
@@ -176,8 +177,14 @@ public class TextsTests
                 LanguageChoice.De => "Umschalt",
                 _ => "Shift",
             };
-            foreach (var hint in new[] { texts.GroupShortcutsHint, texts.PinFromFolderHint, texts.SwitchToOpenWindowsHint })
+            foreach (var hint in new[]
+            {
+                texts.GroupShortcutsHint, texts.PinFromFolderHint, texts.SwitchToOpenWindowsHint, texts.OpenNewWindowKeys,
+                texts.OpenNewWindowHint,
+            })
+            {
                 Assert.Equal([key], Regex.Matches(hint, "Shift|Mayús|Maj|Umschalt").Select(m => m.Value));
+            }
         }
     }
 

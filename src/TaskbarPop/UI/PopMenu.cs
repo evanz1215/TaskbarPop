@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using TaskbarPop.Core;
@@ -11,10 +12,13 @@ internal static class PopMenu
     private static readonly (PopStyle Style, Func<Texts, string> Text)[] Choices =
         [(PopStyle.Circle, t => t.StyleCircle), (PopStyle.Fan, t => t.StyleFan), (PopStyle.Bare, t => t.StyleBare)];
 
-    /// <summary>切換風格與打開設定。</summary>
-    public static ContextMenu Create(PopStyle current, PopTheme theme, Action<PopStyle> chosen, Action settings)
+    /// <summary>切換風格與打開設定；「開新視窗」要用 OfferNewWindow 才會出現。</summary>
+    public static GroupMenu Create(PopStyle current, PopTheme theme, Action<PopStyle> chosen, Action settings)
     {
-        var (menu, styles) = CreateEmpty(theme, hasChecks: true);
+        var menu = new GroupMenu();
+        var styles = Dress(menu, theme, hasChecks: true);
+        menu.NewWindow.Style = (Style)styles["Item"];
+        menu.NewWindowLine.Style = (Style)styles["Line"];
         var labels = new List<(MenuItem Item, Func<Texts, string> Text)>();
         foreach (var (style, text) in Choices)
         {
@@ -51,6 +55,10 @@ internal static class PopMenu
         void Label(Texts texts)
         {
             UseFont(menu, texts);
+            menu.NewWindow.Header = texts.OpenNewWindow;
+            menu.NewWindow.InputGestureText = texts.OpenNewWindowKeys;
+            // 輔助工具讀不到 InputGestureText。
+            AutomationProperties.SetAcceleratorKey(menu.NewWindow, texts.OpenNewWindowKeys);
             foreach (var (item, text) in labels)
                 item.Header = text(texts);
         }
@@ -59,7 +67,8 @@ internal static class PopMenu
     /// <summary>右下角圖示的選單，每次打開都重新建立。</summary>
     public static ContextMenu CreateForTray(PopTheme theme, Action settings, Action exit)
     {
-        var (menu, styles) = CreateEmpty(theme, hasChecks: false);
+        var menu = new ContextMenu();
+        var styles = Dress(menu, theme, hasChecks: false);
         var texts = Texts.Reload();
         UseFont(menu, texts);
         AddCommand(menu, styles, settings).Header = texts.SettingsCommand;
@@ -77,18 +86,18 @@ internal static class PopMenu
     }
 
     /// <param name="hasChecks">有項目可以打勾時，沒打勾的也要留空位，文字才會對齊。</param>
-    private static (ContextMenu Menu, ResourceDictionary Styles) CreateEmpty(PopTheme theme, bool hasChecks)
+    /// <returns>項目與分隔線的樣式。</returns>
+    private static ResourceDictionary Dress(ContextMenu menu, PopTheme theme, bool hasChecks)
     {
         var styles = (ResourceDictionary)Application.LoadComponent(
             new Uri("/TaskbarPop;component/UI/PopMenu.xaml", UriKind.Relative));
-        var menu = new ContextMenu();
         menu.Resources["PopPlate"] = new SolidColorBrush(theme.Palette.Plate);
         menu.Resources["PopEdge"] = new SolidColorBrush(theme.Palette.Edge);
         menu.Resources["PopText"] = new SolidColorBrush(theme.Palette.Text);
         menu.Resources["PopHover"] = new SolidColorBrush(theme.Palette.Hover);
         menu.Resources["PopNoCheck"] = hasChecks ? Visibility.Hidden : Visibility.Collapsed;
         menu.Style = (Style)styles["Menu"];
-        return (menu, styles);
+        return styles;
     }
 
     private static MenuItem AddCommand(ContextMenu menu, ResourceDictionary styles, Action clicked)
@@ -97,5 +106,36 @@ internal static class PopMenu
         item.Click += (_, _) => clicked();
         menu.Items.Add(item);
         return item;
+    }
+}
+
+/// <summary>展開的群組的選單，所有項目共用同一個。</summary>
+internal sealed class GroupMenu : ContextMenu
+{
+    private Action? _openNewWindow;
+
+    public GroupMenu() => NewWindow.Click += (_, _) => _openNewWindow?.Invoke();
+
+    /// <summary>「開新視窗」，不一定在選單裡。</summary>
+    public MenuItem NewWindow { get; } = new();
+
+    /// <summary>「開新視窗」下面的分隔線。</summary>
+    public Separator NewWindowLine { get; } = new();
+
+    /// <summary>把「開新視窗」放進最上面或拿出選單。要在選單顯示前呼叫，位置與大小才會對。</summary>
+    /// <param name="open">選了要做的事；null 代表不提供。</param>
+    public void OfferNewWindow(Action? open)
+    {
+        _openNewWindow = open;
+        if (open is null)
+        {
+            Items.Remove(NewWindow);
+            Items.Remove(NewWindowLine);
+        }
+        else if (!Items.Contains(NewWindow))
+        {
+            Items.Insert(0, NewWindow);
+            Items.Insert(1, NewWindowLine);
+        }
     }
 }

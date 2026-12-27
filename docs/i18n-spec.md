@@ -57,7 +57,7 @@ Windows 或 .NET 自己給的訊息（代入 {} 的部分）維持它們原本�
 
 這些詞不能換成別的。
 
-整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、Undo、Cancel、SettingsCommand、ExitCommand、三種風格、三種手感、ThemeLight、ThemeDark、Running、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar 依文法變化或組成複合字，由翻譯審查確認。
+整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、Undo、Cancel、SettingsCommand、ExitCommand、三種風格、三種手感、ThemeLight、ThemeDark、Running、OpenNewWindow、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar 依文法變化或組成複合字，由翻譯審查確認。
 
 | 英文 | 简体中文 | 日本語 | 한국어 | Español | Português (Brasil) | Français | Deutsch |
 |---|---|---|---|---|---|---|---|
@@ -77,6 +77,7 @@ Windows 或 .NET 自己給的訊息（代入 {} 的部分）維持它們原本�
 | Smooth／Soft／Bouncy | 顺滑／微弹／弹跳 | なめらか／ソフト／バウンド | 매끄러움／살짝 튕김／통통 튕김 | Fluida／Suave／Elástica | Fluida／Suave／Elástica | Fluide／Douce／Élastique | Fließend／Sanft／Federnd |
 | Light／Dark | 浅色／深色 | ライト／ダーク | 밝게／어둡게 | Claro／Oscuro | Claro／Escuro | Clair／Sombre | Hell／Dunkel |
 | Running | 正在运行 | 実行中 | 실행 중 | En ejecución | Em execução | En cours d’exécution | Wird ausgeführt |
+| Open new window | 打开新窗口 | 新しいウィンドウを開く | 새 창 열기 | Abrir ventana nueva | Abrir nova janela | Ouvrir une nouvelle fenêtre | Neues Fenster öffnen |
 | Browsers／Chat／Work／Media／Games／Development／AI & Design | 浏览器／聊天／工作／影音／游戏／开发／AI 与设计 | ブラウザー／チャット／仕事／メディア／ゲーム／開発／AI とデザイン | 브라우저／채팅／업무／미디어／게임／개발／AI 및 디자인 | Navegadores／Chat／Trabajo／Multimedia／Juegos／Desarrollo／IA y diseño | Navegadores／Chat／Trabalho／Multimídia／Jogos／Desenvolvimento／IA e design | Navigateurs／Messagerie／Travail／Multimédia／Jeux／Développement／IA et design | Browser／Chat／Arbeit／Medien／Spiele／Entwicklung／KI & Design |
 
 ## 各語言的寫法

@@ -31,7 +31,7 @@ internal sealed class FanWindow : Window
     private readonly List<FrameTrace> _traces = [];
 
     private FanView _view;
-    private ContextMenu _menu;
+    private GroupMenu _menu;
     private PopSettings _settings;
     private IReadOnlyDictionary<PopItem, nint> _running = new Dictionary<PopItem, nint>();
     private Phase _phase;
@@ -233,7 +233,7 @@ internal sealed class FanWindow : Window
     }
 
     [MemberNotNull(nameof(_settings))]
-    private (FanView, ContextMenu) Build(PopSettings settings)
+    private (FanView, GroupMenu) Build(PopSettings settings)
     {
         _settings = settings;
         var view = new FanView(Group, _icons, settings, _theme, _frame, _animate);
@@ -243,11 +243,25 @@ internal sealed class FanWindow : Window
         foreach (var item in view.Items)
         {
             item.ContextMenu = menu;
+            item.ContextMenuOpening += (_, _) => PrepareMenu(item.Item);
             item.Click += (_, _) => Choose(item.Item);
         }
         MarkRunning(view);
         Content = view;
         return (view, menu);
+    }
+
+    /// <summary>選單由所有項目共用，顯示前依被按的項目決定有沒有「開新視窗」；直接點就會啟動的不需要。</summary>
+    internal void PrepareMenu(PopItem item) => _menu.OfferNewWindow(
+        _settings.WhenRunning == RunningChoice.Switch && _running.ContainsKey(item) ? () => OpenNewWindow(item) : null);
+
+    private void OpenNewWindow(PopItem item)
+    {
+        // 選單收起時視窗可能剛好因失焦先開始收合，使用者按的這一下仍然算數。
+        if (_phase == Phase.Closing)
+            ItemChosen?.Invoke(item, null);
+        else
+            CollapseWith(item, null);
     }
 
     private void Choose(PopItem item)
@@ -257,6 +271,11 @@ internal sealed class FanWindow : Window
         nint? window = _settings.WhenRunning == RunningChoice.Switch && !_isShiftDown() && _running.TryGetValue(item, out var found)
             ? found
             : null;
+        CollapseWith(item, window);
+    }
+
+    private void CollapseWith(PopItem item, nint? window)
+    {
         StopResponding();
         // 沒有動畫時 PlayClosing 會立刻關閉視窗，之後 Windows 就不允許切換到別的視窗，所以要先通知。
         ItemChosen?.Invoke(item, window);

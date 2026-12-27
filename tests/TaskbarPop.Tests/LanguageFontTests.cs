@@ -248,6 +248,8 @@ public sealed class LanguageFontTests : IDisposable
         ContextMenu Tray() => PopMenu.CreateForTray(theme, () => { }, () => { });
         // 群組的選單在展開時就建好了，之後才換語言。
         var menu = PopMenu.Create(PopStyle.Fan, theme, _ => { }, () => { });
+        // 按鍵文字也要用同一種字型。
+        menu.OfferNewWindow(() => { });
         void Open() => menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
         Assert.Equal([SystemFont], MenuFonts(menu));
         Assert.Equal([SystemFont], MenuFonts(Tray()));

@@ -188,6 +188,12 @@ internal sealed class Texts(Messages messages)
 
     public string Running => Say();
 
+    /* ---------- 再開一個開著的 App ---------- */
+
+    public string OpenNewWindow => Say();
+    public string OpenNewWindowKeys => Say();
+    public string OpenNewWindowHint => Say();
+
     /* ---------- 選單與訊息視窗 ---------- */
 
     public string SettingsCommand => Say();
