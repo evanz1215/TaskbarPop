@@ -51,7 +51,7 @@ Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez «
 |---|---|
 | Ouvrir ou fermer un groupe | Cliquez sur son icône. Échap ou un clic ailleurs le ferme aussi. |
 | Ouvrir une application | Cliquez dessus, ou sélectionnez-la avec les flèches gauche et droite, puis appuyez sur Entrée. Si elle est déjà ouverte, sa fenêtre s’affiche. |
-| Relancer une application ouverte | Maintenez la touche Maj enfoncée et cliquez dessus. |
+| Relancer une application ouverte | Faites un clic droit dessus et choisissez « Ouvrir une nouvelle fenêtre ». Vous pouvez aussi cliquer dessus en maintenant la touche Maj enfoncée, ou avec le bouton central de la souris. |
 | Changer de style | Faites un clic droit sur une application d’un groupe ouvert et choisissez « Cercles », « Arc » ou « Icônes seules ». |
 | Ouvrir les paramètres | Cliquez sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches, ou ouvrez TaskbarPop depuis le menu Démarrer. |
 | Quitter | Faites un clic droit sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches et choisissez « Quitter ». Un clic sur un groupe le relance. |

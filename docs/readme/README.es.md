@@ -51,7 +51,7 @@ Abre TaskbarPop desde el menú Inicio, selecciona un grupo y marca “Mostrar en
 |---|---|
 | Abrir o cerrar un grupo | Haz clic en su icono. También se cierra con Esc o al hacer clic en otro lugar. |
 | Abrir una aplicación | Haz clic en ella, o selecciónala con las flechas izquierda y derecha y pulsa Entrar. Si ya está abierta, se muestra su ventana. |
-| Iniciar de nuevo una aplicación abierta | Mantén pulsada la tecla Mayús y haz clic en ella. |
+| Iniciar de nuevo una aplicación abierta | Haz clic en ella con el botón derecho y elige “Abrir ventana nueva”. También puedes hacer clic en ella con la tecla Mayús pulsada o con el botón central. |
 | Cambiar el estilo | Haz clic con el botón derecho en una aplicación de un grupo abierto y elige “Círculos”, “Arco” o “Solo iconos”. |
 | Abrir la configuración | Haz clic en el icono de TaskbarPop en el extremo derecho de la barra de tareas, o abre TaskbarPop desde el menú Inicio. |
 | Salir | Haz clic con el botón derecho en el icono de TaskbarPop en el extremo derecho de la barra de tareas y elige “Salir”. Al hacer clic en cualquier grupo se inicia de nuevo. |

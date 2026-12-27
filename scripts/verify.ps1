@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-用暫存設定檔實際操作 TaskbarPop：量反應時間，再檢查三種手感、展開、收合、啟動、切換到開著的視窗與選單。約需一分半鐘，過程中會短暫出現兩個檢查用的小視窗，請不要動滑鼠和鍵盤。等電腦閒置 10 秒、前景也不是全螢幕程式才開始；等 5 分鐘還等不到就不執行，用結束代碼 2 離開（檢查有失敗是 1）。
+用暫存設定檔實際操作 TaskbarPop：量反應時間，再檢查三種手感、展開、收合、啟動、切換到開著的視窗、開新視窗、停留提示與選單。約需一分半鐘，過程中會短暫出現兩個檢查用的小視窗，請不要動滑鼠和鍵盤。等電腦閒置 10 秒、前景也不是全螢幕程式才開始；等 5 分鐘還等不到就不執行，用結束代碼 2 離開（檢查有失敗是 1）。
 .PARAMETER Exe
 要檢查的 TaskbarPop.exe。
 .PARAMETER Screenshot
@@ -54,14 +54,17 @@ public static class PopVerify {
     [DllImport("shell32.dll", PreserveSig = false)] static extern void SHQueryUserNotificationState(out int state);
     public static bool FullScreen() { int state; SHQueryUserNotificationState(out state); return state >= 2 && state <= 4; }
     // 移動和點擊一次送出，中間不會插進使用者的滑鼠動作，才不會點到別的地方。
-    public static void Click(int x, int y) {
+    public static void Click(int x, int y) { Send(x, y, 0x2, 0x4); }
+    public static void RightClick(int x, int y) { Send(x, y, 0x8, 0x10); }
+    public static void MiddleClick(int x, int y) { Send(x, y, 0x20, 0x40); }
+    public static void MoveTo(int x, int y) { Send(x, y); }
+    static void Send(int x, int y, params uint[] buttons) {
         const uint Absolute = 0x1 | 0x4000 | 0x8000;
         int left = GetSystemMetrics(76), top = GetSystemMetrics(77), width = GetSystemMetrics(78), height = GetSystemMetrics(79);
         int px = (int)(((x - left) * 65535L + width / 2) / (width - 1)), py = (int)(((y - top) * 65535L + height / 2) / (height - 1));
-        var inputs = new Input[3];
-        uint[] flags = { Absolute, Absolute | 0x2, Absolute | 0x4 };
-        for (int i = 0; i < 3; i++) inputs[i].Mouse = new Mouse { X = px, Y = py, Flags = flags[i] };
-        SendInput(3, inputs, Marshal.SizeOf(typeof(Input)));
+        var inputs = new Input[buttons.Length + 1];
+        for (int i = 0; i < inputs.Length; i++) inputs[i].Mouse = new Mouse { X = px, Y = py, Flags = Absolute | (i == 0 ? 0 : buttons[i - 1]) };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
     }
 }
 '@
@@ -210,8 +213,14 @@ function Test-PopFocused {
     $window = Find-Pop '開發'
     $window -and [PopVerify]::GetForegroundWindow() -eq [IntPtr]$window.Current.NativeWindowHandle
 }
+function Find-Hint {
+    $window = Find-Pop '開發'
+    $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), '按住 Shift 點可開新視窗'
+    if ($window) { $window.FindFirst('Descendants', $condition) }
+}
 # 展開群組，等小點出現後用滑鼠點它，或按 Enter；回傳有沒有收合。按鍵與點擊都要確定會送到自己的視窗才送，否則重來。
-function Invoke-Probe([switch]$Enter, [switch]$Shift) {
+# $Mouse 是滑鼠要做的事，收到小程式的中心位置，回傳有沒有成功；做完滑鼠會移回原位。
+function Invoke-Probe([switch]$Enter, [switch]$Shift, [scriptblock]$Mouse = { param($x, $y) [PopVerify]::Click($x, $y); Wait-Closed '開發' }) {
     for ($try = 1; $try -le 3; $try++) {
         $null = Open-Pop '開發' { $null = Start-Pop '--group', 'dev' }
         $item = Get-Probe
@@ -234,8 +243,7 @@ function Invoke-Probe([switch]$Enter, [switch]$Shift) {
                 $cursor = [Windows.Forms.Cursor]::Position
                 try {
                     if ($Shift) { [PopVerify]::keybd_event(0x10, 0x2A, 0, [UIntPtr]::Zero) }
-                    [PopVerify]::Click($x, $y)
-                    return Wait-Closed '開發'
+                    return & $Mouse $x $y
                 }
                 finally {
                     # 中途出錯或被中斷也要放開，否則使用者的鍵盤會像一直按著 Shift。
@@ -419,6 +427,41 @@ try {
     $closed = Invoke-Probe -Shift
     $launched = Wait-Launched $before
     Check '按住 Shift 點開著的 App 會多啟動一次' ($closed -and $launched) "收合=$closed，啟動 $((Get-Launches) - $before) 次"
+
+    $before = Get-Launches
+    $closed = Invoke-Probe -Mouse { param($x, $y) [PopVerify]::MiddleClick($x, $y); Wait-Closed '開發' }
+    $launched = Wait-Launched $before
+    Check '用中鍵點開著的 App 會多啟動一次' ($closed -and $launched) "收合=$closed，啟動 $((Get-Launches) - $before) 次"
+    Close-Pop '開發'
+
+    $before = Get-Launches
+    $script:menuNames = ''
+    $closed = Invoke-Probe -Mouse {
+        param($x, $y)
+        [PopVerify]::RightClick($x, $y)
+        if (-not (Wait-Until { @(Get-MenuItems).Count -gt 0 })) { return $false }
+        # 選單剛出現就選，收合會掉格；人的手沒這麼快，所以停一下再選。
+        Start-Sleep -Milliseconds 300
+        $menu = @(Get-MenuItems)
+        $script:menuNames = @($menu | ForEach-Object { $_.Current.Name }) -join ','
+        if ($script:menuNames -cne '開新視窗,圓形底,扇形底板,只有圖示,設定…') { return $false }
+        $menu[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Wait-Closed '開發'
+    }
+    $launched = Wait-Launched $before
+    Check '開著的 App 的右鍵選單第一項是「開新視窗」，選了會多啟動一次' ($closed -and $launched) "選單=$($script:menuNames)，收合=$closed，啟動 $((Get-Launches) - $before) 次"
+    Close-Pop '開發'
+
+    $before = Get-Launches
+    $script:hintEarly = $null
+    $shown = Invoke-Probe -Mouse {
+        param($x, $y)
+        $script:hintEarly = [bool](Find-Hint)
+        [PopVerify]::MoveTo($x, $y)
+        Wait-Until { try { $hint = Find-Hint; $hint -and -not $hint.Current.IsOffscreen } catch { $false } }
+    }
+    Check '滑鼠停在開著的 App 上會出現「按住 Shift 點可開新視窗」' ($shown -and $script:hintEarly -eq $false -and (Get-Launches) -eq $before) "移過去之前就有=$($script:hintEarly)，停留後看得到=$shown，啟動 $((Get-Launches) - $before) 次"
+    Close-Pop '開發'
 
     Write-Settings '{ "language": "zh-Hant", "whenRunning": "launch" }'
     $before = Get-Launches

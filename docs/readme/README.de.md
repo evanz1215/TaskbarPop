@@ -51,7 +51,7 @@ TaskbarPop läuft im Hintergrund weiter und zeigt am rechten Ende der Taskleiste
 |---|---|
 | Gruppe öffnen oder schließen | Klicken Sie auf das Symbol. Esc oder ein Klick an eine andere Stelle schließt sie ebenfalls. |
 | App öffnen | Klicken Sie darauf, oder wählen Sie sie mit den Pfeiltasten links und rechts aus und drücken Sie die Eingabetaste. Ist die App bereits geöffnet, wechseln Sie so zu ihrem Fenster. |
-| Geöffnete App erneut starten | Halten Sie die Umschalttaste gedrückt und klicken Sie auf die App. |
+| Geöffnete App erneut starten | Klicken Sie mit der rechten Maustaste darauf und wählen Sie „Neues Fenster öffnen“. Sie können auch mit gedrückter Umschalttaste oder mit der mittleren Maustaste darauf klicken. |
 | Stil ändern | Klicken Sie in einer geöffneten Gruppe mit der rechten Maustaste auf eine App und wählen Sie „Kreise“, „Bogen“ oder „Nur Symbole“. |
 | Einstellungen öffnen | Klicken Sie am rechten Ende der Taskleiste auf das TaskbarPop-Symbol, oder öffnen Sie TaskbarPop über das Startmenü. |
 | Beenden | Klicken Sie am rechten Ende der Taskleiste mit der rechten Maustaste auf das TaskbarPop-Symbol und wählen Sie „Beenden“. Ein Klick auf eine Gruppe startet es wieder. |

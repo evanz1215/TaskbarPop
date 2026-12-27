@@ -51,7 +51,7 @@ Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na b
 |---|---|
 | Abrir ou fechar um grupo | Clique no ícone. Esc ou um clique em outro lugar também fecha. |
 | Abrir um aplicativo | Clique nele, ou selecione com as setas para a esquerda e para a direita e pressione Enter. Se ele já estiver aberto, a janela dele vem para a frente. |
-| Iniciar novamente um aplicativo aberto | Mantenha a tecla Shift pressionada e clique nele. |
+| Iniciar novamente um aplicativo aberto | Clique nele com o botão direito e escolha “Abrir nova janela”. Você também pode clicar nele com a tecla Shift pressionada ou com o botão do meio. |
 | Mudar o estilo | Clique com o botão direito em um aplicativo de um grupo aberto e escolha “Círculos”, “Arco” ou “Só ícones”. |
 | Abrir as configurações | Clique no ícone do TaskbarPop no canto direito da barra de tarefas ou abra o TaskbarPop pelo menu Iniciar. |
 | Sair | Clique com o botão direito no ícone do TaskbarPop no canto direito da barra de tarefas e escolha “Sair”. Clicar em qualquer grupo inicia o programa de novo. |

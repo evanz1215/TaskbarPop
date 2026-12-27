@@ -51,7 +51,7 @@ Open TaskbarPop from the Start menu, select a group and turn on “Show on taskb
 |---|---|
 | Open or close a group | Click its icon. Esc or a click anywhere else also closes it. |
 | Open an app | Click it, or select it with the Left and Right keys and press Enter. If the app is already open, this switches to its window. |
-| Launch an open app again | Hold Shift and click it. |
+| Launch an open app again | Right-click it and choose “Open new window”, hold Shift and click it, or middle-click it. |
 | Change the style | Right-click an app in an open group and choose “Circles”, “Arc” or “Icons only”. |
 | Open settings | Click the TaskbarPop icon at the right end of the taskbar, or open TaskbarPop from the Start menu. |
 | Exit | Right-click the TaskbarPop icon at the right end of the taskbar and choose “Exit”. Clicking any group starts it again. |

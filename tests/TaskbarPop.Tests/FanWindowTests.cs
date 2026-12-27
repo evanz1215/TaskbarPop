@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using TaskbarPop.Core;
 using TaskbarPop.UI;
@@ -216,6 +217,115 @@ public class FanWindowTests
 
         Assert.Equal(expected, string.Join("、", events));
         window.Close();
+    });
+
+    /* ---------- 中鍵 ---------- */
+
+    private static void Press(FanWindow window, int index, MouseButton button = MouseButton.Middle)
+    {
+        Raise(window, index, button, UIElement.PreviewMouseDownEvent);
+        Raise(window, index, button, UIElement.MouseDownEvent);
+    }
+
+    private static void Release(FanWindow window, int index, MouseButton button = MouseButton.Middle)
+    {
+        Raise(window, index, button, UIElement.PreviewMouseUpEvent);
+        Raise(window, index, button, UIElement.MouseUpEvent);
+    }
+
+    private static void Raise(FanWindow window, int index, MouseButton button, RoutedEvent what) =>
+        Items(window)[index].RaiseEvent(new MouseButtonEventArgs(InputManager.Current.PrimaryMouseDevice, 0, button) { RoutedEvent = what });
+
+    /// <summary>依序記下通知與關閉。</summary>
+    private static List<string> Record(FanWindow window)
+    {
+        var events = new List<string>();
+        window.ItemChosen += (item, target) => events.Add($"{item.Name} {target?.ToString() ?? "啟動"}，收合中 {window.IsCollapsing}");
+        window.Closed += (_, _) => events.Add("關閉");
+        return events;
+    }
+
+    [Theory]
+    [InlineData("Switch", false, 0, "甲")]
+    [InlineData("Switch", false, 1, "乙")]
+    [InlineData("Switch", true, 0, "甲")]
+    [InlineData("Launch", false, 0, "甲")]
+    public void Middle_click_launches_once_and_collapses(string whenRunning, bool shift, int index, string name) => Ui.Run(() =>
+    {
+        var window = Create(Enum.Parse<RunningChoice>(whenRunning), shift);
+        var events = Record(window);
+        window.SetRunning(OnlyA);
+
+        Press(window, index);
+        Assert.Empty(events);
+        Release(window, index);
+
+        Assert.Equal([$"{name} 啟動，收合中 True", "關閉"], events);
+        Assert.True(window.Finished);
+    });
+
+    [Fact]
+    public void Middle_button_released_on_another_app_does_nothing() => Ui.Run(() =>
+    {
+        var window = Create();
+        var events = Record(window);
+        window.SetRunning(OnlyA);
+
+        Press(window, 0);
+        Release(window, 1);
+        // 上一次按的已經結束，不能留到下一次放開。
+        Release(window, 0);
+        Assert.Empty(events);
+        Assert.False(window.IsCollapsing);
+
+        // 在視窗外放開的收不到，之後用別的按鍵按過就不算了。
+        Press(window, 0);
+        Press(window, 1, MouseButton.Right);
+        Release(window, 0);
+        Assert.Empty(events);
+
+        Press(window, 1);
+        Release(window, 1);
+        Assert.Equal(["乙 啟動，收合中 True", "關閉"], events);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Middle_click_is_ignored_while_collapsing(bool pressedBefore) => Ui.Run(() =>
+    {
+        var window = Create(animate: true);
+        var events = Record(window);
+        window.SetRunning(OnlyA);
+
+        if (pressedBefore)
+            Press(window, 0);
+        window.Collapse();
+        if (!pressedBefore)
+            Press(window, 0);
+        Release(window, 0);
+
+        Assert.Empty(events);
+        window.Close();
+    });
+
+    // 左鍵由按鈕自己的 Click 處理，右鍵打開選單，都不能走中鍵這條路。
+    [Theory]
+    [InlineData(MouseButton.Left)]
+    [InlineData(MouseButton.Right)]
+    [InlineData(MouseButton.XButton1)]
+    public void Only_the_middle_button_launches_on_release(MouseButton button) => Ui.Run(() =>
+    {
+        var window = Create();
+        var events = Record(window);
+        window.SetRunning(OnlyA);
+
+        Press(window, 0, button);
+        Release(window, 0, button);
+        Assert.Empty(events);
+
+        Click(window, 0);
+        Assert.Equal(["甲 11，收合中 True", "關閉"], events);
     });
 
     /* ---------- 停留提示 ---------- */

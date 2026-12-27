@@ -130,12 +130,31 @@ public class LocaleFileTests
 
     [Theory]
     [MemberData(nameof(EveryLanguage))]
-    public void Every_readme_lists_what_a_click_on_an_open_app_can_do(string language)
-    {
-        var readme = language == "en"
-            ? Path.Combine(Repository.Root, "README.md")
-            : Path.Combine(Repository.Root, "docs", "readme", $"README.{language}.md");
+    public void Every_readme_lists_what_a_click_on_an_open_app_can_do(string language) => Assert.Equal(
+        ["| `whenRunning` | `switch`, `launch` |"], File.ReadLines(ReadmeOf(language)).Where(line => line.Contains("`whenRunning`")));
 
-        Assert.Equal(["| `whenRunning` | `switch`, `launch` |"], File.ReadLines(readme).Where(line => line.Contains("`whenRunning`")));
+    /// <param name="quoted">這種語言的引號，{0} 是選單上的文字。</param>
+    [Theory]
+    [InlineData("en", "Right-click", "“{0}”", "Shift", "middle-click")]
+    [InlineData("zh-Hant", "按右鍵", "「{0}」", "Shift", "滑鼠中鍵")]
+    [InlineData("zh-Hans", "右键点击", "“{0}”", "Shift", "鼠标中键")]
+    [InlineData("ja", "右クリック", "「{0}」", "Shift", "中央ボタン")]
+    [InlineData("ko", "오른쪽 단추", "“{0}”", "Shift", "가운데 단추")]
+    [InlineData("es", "botón derecho", "“{0}”", "Mayús", "botón central")]
+    [InlineData("pt-BR", "botão direito", "“{0}”", "Shift", "botão do meio")]
+    [InlineData("fr", "clic droit", "« {0} »", "Maj", "bouton central")]
+    [InlineData("de", "rechten Maustaste", "„{0}“", "Umschalttaste", "mittleren Maustaste")]
+    public void Every_readme_lists_the_three_ways_to_open_a_new_window(
+        string language, string right, string quoted, string shift, string middle)
+    {
+        using var texts = JsonDocument.Parse(Read(language));
+        var command = string.Format(quoted, texts.RootElement.GetProperty("openNewWindow").GetString());
+
+        var row = Assert.Single(File.ReadLines(ReadmeOf(language)), line => line.StartsWith("| ") && line.Contains(command));
+        Assert.Equal([right, shift, middle], new[] { right, shift, middle }.Where(row.Contains));
     }
+
+    private static string ReadmeOf(string language) => language == "en"
+        ? Path.Combine(Repository.Root, "README.md")
+        : Path.Combine(Repository.Root, "docs", "readme", $"README.{language}.md");
 }

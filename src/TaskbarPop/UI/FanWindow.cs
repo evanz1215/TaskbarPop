@@ -35,6 +35,7 @@ internal sealed class FanWindow : Window
     private GroupMenu _menu;
     private PopSettings _settings;
     private IReadOnlyDictionary<PopItem, nint> _running = new Dictionary<PopItem, nint>();
+    private FanItem? _middlePressed;
     private Phase _phase;
     private bool _hadForeground;
     private WarmUp? _warmUp;
@@ -207,6 +208,8 @@ internal sealed class FanWindow : Window
     {
         base.OnPreviewMouseDown(e);
         _view.KeyboardMode = false;
+        // 在視窗外放開時收不到通知，所以每次按下都重新算。
+        _middlePressed = null;
     }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
@@ -250,6 +253,16 @@ internal sealed class FanWindow : Window
             item.ContextMenu = menu;
             item.ContextMenuOpening += (_, _) => PrepareMenu(item.Item);
             item.Click += (_, _) => Choose(item.Item);
+            item.MouseDown += (_, e) =>
+            {
+                if (e.ChangedButton == MouseButton.Middle)
+                    _middlePressed = item;
+            };
+            item.MouseUp += (_, e) =>
+            {
+                if (e.ChangedButton == MouseButton.Middle)
+                    ReleaseMiddle(item);
+            };
         }
         MarkRunning(view);
         Content = view;
@@ -277,6 +290,15 @@ internal sealed class FanWindow : Window
             ? found
             : null;
         CollapseWith(item, window);
+    }
+
+    /// <summary>中鍵在同一個項目上按下又放開，就再啟動一次，不管有沒有開著。</summary>
+    private void ReleaseMiddle(FanItem item)
+    {
+        var pressed = _middlePressed;
+        _middlePressed = null;
+        if (pressed == item && _phase != Phase.Closing)
+            CollapseWith(item.Item, null);
     }
 
     private void CollapseWith(PopItem item, nint? window)
