@@ -1,9 +1,45 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using TaskbarPop.Core;
 using TaskbarPop.Update;
 
 namespace TaskbarPop.Tests;
 
-public class UpdateInstallerTests
+public partial class UpdateInstallerTests
 {
+    [Fact]
+    public void Copy_that_is_not_installed_has_no_updates() =>
+        Assert.Null(UpdateService.ForCurrentUser(() => false, () => false, () => { }, CancellationToken.None));
+
+    [Fact]
+    public void Embedded_public_key_is_the_official_one()
+    {
+        var file = Path.Combine(Repository.Root, "src", "TaskbarPop", "Update", "update-key.pub");
+        Assert.Equal(File.ReadAllText(file), UpdateManifest.PublicKey);
+
+        using var key = ECDsa.Create();
+        key.ImportFromPem(UpdateManifest.PublicKey);
+        Assert.Equal("nistP256", key.ExportParameters(false).Curve.Oid.FriendlyName);
+    }
+
+    [GeneratedRegex("TASKBARPOP_UPDATE_[A-Z]+")]
+    private static partial Regex TestVariable();
+
+    [Fact]
+    public void Variables_of_the_test_build_are_not_in_this_build()
+    {
+        var source = File.ReadAllText(Path.Combine(Repository.Root, "src", "TaskbarPop", "Update", "UpdateTestBuild.cs"));
+        var names = TestVariable().Matches(source).Select(m => m.Value).ToList();
+        var program = Encoding.Latin1.GetString(File.ReadAllBytes(typeof(UpdateService).Assembly.Location));
+        bool Contains(string name) => program.Contains(Encoding.Latin1.GetString(Encoding.Unicode.GetBytes(name)), StringComparison.Ordinal);
+
+        Assert.Equal(4, names.Count);
+        // 用同樣的方法找得到兩種版本都有的變數。
+        Assert.True(Contains(AppPaths.HomeVariable));
+        Assert.DoesNotContain(names, Contains);
+    }
+
     [Theory]
     [InlineData(true, true, true)]
     [InlineData(true, false, false)]

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using TaskbarPop.Core;
 using TaskbarPop.Host;
 using TaskbarPop.Settings;
+using TaskbarPop.Update;
 
 namespace TaskbarPop;
 
@@ -98,7 +99,7 @@ internal static class Program
         {
             if (TryOwn(mutex))
             {
-                try { return run(names.Pipe, request); }
+                try { return RunUnlessReplacing(() => run(names.Pipe, request)); }
                 finally { mutex.ReleaseMutex(); }
             }
             if (RequestPipe.Send(names.Pipe, request) is not null)
@@ -113,9 +114,12 @@ internal static class Program
         using var mutex = OpenMutex(names.Mutex);
         if (!TryOwn(mutex))
             return 0;
-        try { return Resident.Run(names.Pipe, null); }
+        try { return RunUnlessReplacing(() => Resident.Run(names.Pipe, null)); }
         finally { mutex.ReleaseMutex(); }
     }
+
+    /// <summary>安裝檔正在換檔案時直接結束，才不會占用它們；裝完會由安裝檔啟動背景程式。只送出要求的那條路不必檢查。</summary>
+    private static int RunUnlessReplacing(Func<int> run) => UpdateInstaller.IsReplacingFiles() ? 0 : run();
 
     /// <summary>常駐程式先結束，才不會又打開設定視窗。其中一個沒有結束時，另一個照樣要結束，回傳 false。</summary>
     private static bool ExitAll()

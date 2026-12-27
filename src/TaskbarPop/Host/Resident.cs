@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using TaskbarPop.Core;
 using TaskbarPop.UI;
+using TaskbarPop.Update;
 
 namespace TaskbarPop.Host;
 
@@ -12,14 +13,17 @@ namespace TaskbarPop.Host;
 internal sealed class Resident
 {
     // 由點群組啟動時，先讓第一次展開跑完。從程式啟動算起，展開動畫約 1.0 到 1.15 秒後才開始，之後至少要再等 1.5 秒。
-    private static readonly TimeSpan TrayDelay = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan StartDelay = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan CloseSettingsTimeout = TimeSpan.FromSeconds(3);
 
     private readonly Application _app;
     private readonly GroupStore _store = new(AppPaths.GroupsFile);
     private readonly PopController _controller;
     private readonly HashSet<string> _showing = [];
-    private readonly CancellationTokenSource _stopListening = new();
+    // 不再接收要求，也停下更新。
+    private readonly CancellationTokenSource _stop = new();
+    // 用到時才建立：點群組而啟動時，不能為了它拖慢第一次展開。
+    private readonly Lazy<UpdateService?> _updates;
     private TrayIcon? _tray;
     private Task _startingSettings = Task.CompletedTask;
     private Process? _settings;
@@ -31,6 +35,8 @@ internal sealed class Resident
         _controller = new PopController(text => ShowMessage(text));
         _controller.SettingsRequested += id => OpenSettings(id);
         _controller.Idle += () => _app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, WhenIdle);
+        _updates = new(() => UpdateService.ForCurrentUser(
+            () => _controller.IsGroupOpen, IsSettingsOpen, () => _app.Dispatcher.BeginInvoke(() => OpenSettings()), _stop.Token));
     }
 
     /// <summary>要在 STA 執行緒呼叫；收到結束的要求才會回來。</summary>
@@ -50,21 +56,23 @@ internal sealed class Resident
         TaskScheduler.UnobservedTaskException += (_, e) => ErrorLog.Write(e.Exception);
 
         _ = Task.Run(() => RequestPipe.ListenAsync(
-            pipeName, request => app.Dispatcher.BeginInvoke(() => resident.Handle(request)), resident._stopListening.Token));
+            pipeName, request => app.Dispatcher.BeginInvoke(() => resident.Handle(request)), resident._stop.Token));
         app.Startup += (_, _) =>
         {
             if (first is null)
             {
                 app.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, resident.Prepare);
                 resident.ShowTray(TimeSpan.Zero);
+                resident.StartUpdates(TimeSpan.Zero);
                 return;
             }
             // 要先開始計時：Handle 可能顯示訊息，等使用者關掉才會回來。
-            resident.ShowTray(TrayDelay);
+            resident.ShowTray(StartDelay);
+            resident.StartUpdates(StartDelay);
             resident.Handle(first);
         };
         var exitCode = app.Run();
-        resident._stopListening.Cancel();
+        resident._stop.Cancel();
         return exitCode;
     }
 
@@ -73,10 +81,20 @@ internal sealed class Resident
     {
         if (_exiting)
             return;
-        if (request.Kind == RequestKind.Exit)
+        switch (request.Kind)
         {
-            await ExitAsync(closeSettings: false);
-            return;
+            case RequestKind.Exit:
+                await ExitAsync(closeSettings: false);
+                return;
+            case RequestKind.CheckUpdate:
+                _updates.Value?.Check();
+                return;
+            case RequestKind.UpdateNow:
+                _updates.Value?.UpdateNow();
+                return;
+            case RequestKind.CancelUpdate:
+                _updates.Value?.Cancel();
+                return;
         }
         if (request.GroupId is not { } id)
             return;
@@ -106,7 +124,7 @@ internal sealed class Resident
             return;
         _exiting = true;
         // 不再接收要求：這時點群組的人會等這裡結束，自己成為新的常駐程式。
-        _stopListening.Cancel();
+        _stop.Cancel();
         if (_tray is not null)
             await _tray.RemoveAsync();
         if (closeSettings)
@@ -128,6 +146,14 @@ internal sealed class Resident
         _tray.SettingsRequested += () => OpenSettings();
         _tray.MenuRequested += anchor => _tray.ShowMenu(CreateTrayMenu(), anchor);
         _tray.Place();
+    }
+
+    /// <summary>剛更新完時，也由它確認有沒有裝好。</summary>
+    private async void StartUpdates(TimeSpan delay)
+    {
+        await Task.Delay(delay);
+        if (!_exiting)
+            await Task.Run(() => _updates.Value?.RunAsync() ?? Task.CompletedTask);
     }
 
     private ContextMenu CreateTrayMenu() => PopMenu.CreateForTray(
@@ -217,12 +243,22 @@ internal sealed class Resident
         }
     }
 
+    private static bool IsSettingsOpen() => IsRunning(InstanceNames.ForSettings());
+
     private static bool IsRunning(InstanceNames names)
     {
-        if (!Mutex.TryOpenExisting(names.Mutex, out var mutex))
-            return false;
-        mutex.Dispose();
-        return true;
+        try
+        {
+            if (!Mutex.TryOpenExisting(names.Mutex, out var mutex))
+                return false;
+            mutex.Dispose();
+            return true;
+        }
+        // 有這個互斥鎖，只是那一份是用系統管理員身分執行的。
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     private void StartSettings(string? groupId)

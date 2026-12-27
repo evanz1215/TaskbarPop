@@ -9,12 +9,14 @@ internal sealed class UpdateFiles(string folder, string oldApp)
 
     private const string InstallerPrefix = "TaskbarPop-Setup-";
     private const string InstallerExtension = ".exe";
+    private const string StateName = "state.json";
+    private const string InstallLogName = "install.log";
 
     public static UpdateFiles ForCurrentUser() => new(AppPaths.UpdatesFolder, AppPaths.OldAppFolder);
 
     public string Folder => folder;
-    public string State => Path.Combine(folder, "state.json");
-    public string InstallLog => Path.Combine(folder, "install.log");
+    public string State => Path.Combine(folder, StateName);
+    public string InstallLog => Path.Combine(folder, InstallLogName);
 
     /// <summary>上一次安裝沒有完成，app 裡可能新舊混在一起。</summary>
     public bool IsInstallIncomplete => Directory.Exists(oldApp);
@@ -38,7 +40,7 @@ internal sealed class UpdateFiles(string folder, string oldApp)
             foreach (var path in Directory.GetFiles(folder, InstallerPrefix + "*"))
             {
                 var name = Path.GetFileName(path);
-                if (IsOwn(name) && name != keep)
+                if (IsInstaller(name) && name != keep)
                     TryDelete(path);
             }
         }
@@ -51,13 +53,20 @@ internal sealed class UpdateFiles(string folder, string oldApp)
             TryDelete(InstallLog);
     }
 
+    /// <summary>解除安裝時要刪的：所有自己產生的檔案，不含使用者放進來的。資料夾要存在。</summary>
+    public IReadOnlyList<string> Own() => [.. Directory.GetFiles(folder).Where(path => IsOwn(Path.GetFileName(path)))];
+
     public static void TryDelete(string path)
     {
         try { File.Delete(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private static bool IsOwn(string name)
+    // 寫到一半時程式被結束，會留下 SafeFile 的暫存檔。
+    private static bool IsOwn(string name) => name is StateName or InstallLogName || IsInstaller(name)
+        || (name.StartsWith(StateName + ".", StringComparison.Ordinal) && name.EndsWith(".tmp", StringComparison.Ordinal));
+
+    private static bool IsInstaller(string name)
     {
         if (name.EndsWith(PartExtension, StringComparison.Ordinal))
             name = name[..^PartExtension.Length];

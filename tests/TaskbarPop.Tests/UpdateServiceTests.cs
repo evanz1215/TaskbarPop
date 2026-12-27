@@ -139,8 +139,9 @@ public sealed class UpdateServiceTests : IDisposable
         new UpdateConditions(() => _automatic, () => _metered, () => _idle, () => _fullScreen, () => _groupOpen, () => _settingsOpen),
         start =>
         {
-            _launches.Enqueue(start);
-            return _launch(start);
+            // 測試在另一個執行緒等 _launches，所以 _launch 做完才能放進去。
+            try { return _launch(start); }
+            finally { _launches.Enqueue(start); }
         },
         () => Interlocked.Increment(ref _settingsShown), _errors.Enqueue, _stop.Token, _clock);
 
@@ -610,8 +611,11 @@ public sealed class UpdateServiceTests : IDisposable
         _automatic = false;
         await _service.Check();
         Assert.Equal((UpdateStatus.InstallFailed, 1), (Saved.Status, _settingsShown));
-        _ = _service.UpdateNow();
+        var work = _service.UpdateNow();
         await Until(() => _launches.Count == 2, "再啟動一次安裝檔");
+        // 等它放開安裝檔，暫存資料夾才刪得掉。
+        _stop.Cancel();
+        await work.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Theory]

@@ -2,6 +2,7 @@ using Microsoft.Win32;
 using TaskbarPop.Core;
 using TaskbarPop.Host;
 using TaskbarPop.Shell;
+using TaskbarPop.Update;
 
 namespace TaskbarPop.Tests;
 
@@ -16,6 +17,7 @@ public sealed class UninstallerTests : IDisposable
 
     private string Shortcuts => _temp.File("shortcuts");
     private string Icons => _temp.File("icons");
+    private UpdateFiles Updates => new(_temp.File("updates"), _temp.File("app-old"));
     private string StartMenu => _temp.File("start");
     private string Desktop => _temp.File("desktop");
     private string Exe => _temp.File(@"app\TaskbarPop.exe");
@@ -35,7 +37,7 @@ public sealed class UninstallerTests : IDisposable
     private AutoStart AutoStartOf(string exe) => new(RunKey, $@"{_root}\Approved", exe);
 
     private int Uninstall(Func<bool>? exit = null) =>
-        Uninstaller.Run(exit ?? (() => true), Exe, Shortcuts, Icons, StartMenu, Desktop, AutoStartOf(Exe), _errors.Add);
+        Uninstaller.Run(exit ?? (() => true), Exe, Shortcuts, Icons, Updates, StartMenu, Desktop, AutoStartOf(Exe), _errors.Add);
 
     private void Install()
     {
@@ -75,6 +77,53 @@ public sealed class UninstallerTests : IDisposable
         Assert.Null(RunValue());
         Assert.Equal(0, Uninstall());
         Assert.Empty(_errors);
+    });
+
+    private void DownloadUpdate(params string[] others)
+    {
+        Directory.CreateDirectory(Updates.Folder);
+        string[] own =
+        [
+            "TaskbarPop-Setup-1.1.0.exe", "TaskbarPop-Setup-1.2.0.exe.part", "state.json", "state.json.1234-5.tmp", "install.log",
+        ];
+        foreach (var name in own.Concat(others))
+            File.WriteAllText(Path.Combine(Updates.Folder, name), name);
+    }
+
+    [Fact]
+    public void Downloaded_updates_are_removed_with_their_folder() => Sta.Run(() =>
+    {
+        DownloadUpdate();
+
+        Assert.Equal(0, Uninstall());
+
+        Assert.Empty(_errors);
+        Assert.False(Directory.Exists(Updates.Folder));
+    });
+
+    [Fact]
+    public void Files_of_the_user_between_the_updates_stay() => Sta.Run(() =>
+    {
+        string[] mine = ["TaskbarPop-Setup-1.1.0 (1).exe", "TaskbarPop-Setup-mine.exe", "my-state.json", "note.txt"];
+        DownloadUpdate(mine);
+
+        Assert.Equal(0, Uninstall());
+
+        Assert.Empty(_errors);
+        Assert.Equal(mine, Names(Updates.Folder));
+        Assert.All(mine, name => Assert.Equal(name, File.ReadAllText(Path.Combine(Updates.Folder, name))));
+    });
+
+    [Fact]
+    public void An_update_that_cannot_be_deleted_does_not_keep_the_others() => Sta.Run(() =>
+    {
+        DownloadUpdate();
+        // 依處理的順序，刪不掉的是第一個。
+        using (new HeldFile(Updates.Installer("1.1.0"), FileShare.Read))
+            Assert.Equal(0, Uninstall());
+
+        Assert.IsType<IOException>(Assert.Single(_errors));
+        Assert.Equal(["TaskbarPop-Setup-1.1.0.exe"], Names(Updates.Folder));
     });
 
     [Fact]
@@ -239,7 +288,7 @@ public sealed class UninstallerTests : IDisposable
         Install();
         AutoStartOf(Exe).TurnOn();
 
-        Assert.Equal(0, Uninstaller.Run(() => true, Exe, Shortcuts, Icons, null, Desktop, null, _errors.Add));
+        Assert.Equal(0, Uninstaller.Run(() => true, Exe, Shortcuts, Icons, Updates, null, Desktop, null, _errors.Add));
 
         Assert.Equal(["開發.lnk"], Names(StartMenu));
         Assert.Equal($"\"{Exe}\" --background", RunValue());

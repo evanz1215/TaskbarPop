@@ -13,6 +13,16 @@ internal sealed record UpdateManifest(string Version, long Size, string Sha256, 
     public const long MinInstallerSize = 1024 * 1024;
     public const long MaxInstallerSize = 300 * 1024 * 1024;
 
+    /// <summary>程式內嵌的公鑰，PEM 格式。</summary>
+    public static string PublicKey
+    {
+        get
+        {
+            using var reader = new StreamReader(typeof(UpdateManifest).Assembly.GetManifestResourceStream("update-key.pub")!);
+            return reader.ReadToEnd();
+        }
+    }
+
     /// <summary>小檔與狀態檔共用：缺欄位、null 與型別不對都丟 JsonException。</summary>
     internal static readonly JsonSerializerOptions Json = new()
     {

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using TaskbarPop.Core;
+using TaskbarPop.Host;
 
 namespace TaskbarPop.Update;
 
@@ -81,6 +82,25 @@ internal sealed class UpdateService
         _clock = clock ?? TimeProvider.System;
         _times = times ?? new UpdateTimes();
         _started = _clock.GetTimestamp();
+    }
+
+    /// <summary>執行中的這一份用的；沒有更新功能時是 null，這時完全不連網路。參數和建構式相同。</summary>
+    public static UpdateService? ForCurrentUser(Func<bool> isGroupOpen, Func<bool> isSettingsOpen, Action openSettings, CancellationToken stop)
+    {
+        if (!AppPaths.CanUpdate)
+            return null;
+        var addresses = UpdateAddresses.Official;
+        var conditions = UpdateConditions.ForCurrentUser(isGroupOpen, isSettingsOpen);
+        var times = new UpdateTimes();
+#if UPDATE_TEST
+        if (UpdateTestBuild.Addresses is not { } local)
+            return null;
+        (addresses, conditions, times) = (local, UpdateTestBuild.Apply(conditions), UpdateTestBuild.Apply(times));
+#endif
+        var publicKey = UpdateManifest.PublicKey;
+        return new UpdateService(
+            new UpdateClient(addresses, publicKey), UpdateFiles.ForCurrentUser(), publicKey, UpdateVersion.Current, conditions,
+            UpdateInstaller.Launch, openSettings, ErrorLog.Write, stop, times: times);
     }
 
     /// <summary>目前的狀態；背景程式第一次做事之前是空的。</summary>
