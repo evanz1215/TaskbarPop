@@ -1,0 +1,139 @@
+<UserControl x:Class="TaskbarPop.Settings.WelcomePage" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:TaskbarPop.Settings"
+             Focusable="False" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
+    <UserControl.Resources>
+        <ResourceDictionary Source="SettingsStyles.xaml" />
+    </UserControl.Resources>
+    <Grid>
+        <Rectangle Fill="Black" Opacity="0.4" />
+        <Border Style="{StaticResource Floating}" MaxWidth="680" MaxHeight="560" Margin="12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Margin="20,16,20,12">
+                    <!-- 每一步開始時焦點在第一個類別或主要按鈕，第幾步與標題由程式請輔助工具讀出來。標題只在讀清單時暫時有焦點。 -->
+                    <TextBlock x:Name="StepText" Style="{StaticResource Small}" AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="Heading" FontSize="20" FontWeight="SemiBold" Margin="0,2,0,0" TextWrapping="Wrap"
+                               Focusable="True" KeyboardNavigation.IsTabStop="False" FocusVisualStyle="{x:Null}"
+                               AutomationProperties.HeadingLevel="Level1" AutomationProperties.LiveSetting="Polite" />
+                    <TextBlock x:Name="Hint" Margin="0,6,0,0" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <!-- 第 1 步 -->
+                <Grid x:Name="ChooseStep" Grid.Row="1">
+                    <TextBlock x:Name="NoCategories" Margin="20" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <ItemsControl x:Name="CategoryList" Focusable="False" Margin="20,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Card}" CornerRadius="6" Margin="0,0,0,8" Padding="12,6">
+                                        <StackPanel>
+                                            <CheckBox x:Name="Category" IsChecked="{Binding IsChecked}" HorizontalAlignment="Left" AutomationProperties.Name="{Binding Name}">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                            </CheckBox>
+                                            <!-- App 很多，所以按 Tab 只停一次，裡面用方向鍵移動。 -->
+                                            <ItemsControl ItemsSource="{Binding Apps}" Focusable="False" Margin="28,0,0,0" AutomationProperties.Name="{Binding Name}"
+                                                          KeyboardNavigation.DirectionalNavigation="Contained" KeyboardNavigation.TabNavigation="Once">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <UniformGrid Columns="2" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <CheckBox Height="38" MinWidth="0" IsChecked="{Binding IsChecked}" VerticalContentAlignment="Center"
+                                                                  HorizontalContentAlignment="Stretch" AutomationProperties.Name="{Binding Name}">
+                                                            <DockPanel ToolTip="{Binding Name}">
+                                                                <local:IconImage Width="24" Height="24" Margin="0,0,8,0" Source="{Binding Icon.Image}" IsPale="{Binding Icon.IsPale}"
+                                                                                 RenderOptions.BitmapScalingMode="HighQuality" />
+                                                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                            </DockPanel>
+                                                        </CheckBox>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+
+                <!-- 第 2 步；Windows 不支援由程式釘選時只有打開資料夾的按鈕。 -->
+                <Grid x:Name="TaskbarStep" Grid.Row="1">
+                    <Button x:Name="OpenFolder" Content="{Binding Now.OpenFolder}" Margin="20,4" HorizontalAlignment="Left" VerticalAlignment="Top" Click="OnOpenFolder" />
+                    <ScrollViewer x:Name="GroupScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <ItemsControl x:Name="GroupList" Focusable="False" Margin="20,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Card}" CornerRadius="6" Margin="0,0,0,6" Padding="12,8">
+                                        <Grid MinHeight="34">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <!-- 和群組頁左欄的小圖相同。 -->
+                                            <Border Width="30" Height="30" Padding="2" CornerRadius="6" BorderThickness="1" VerticalAlignment="Center"
+                                                    Background="#2C2C2C" BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
+                                                <ItemsControl ItemsSource="{Binding Icons}" Focusable="False">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <UniformGrid Rows="2" Columns="2" />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="{x:Type local:AppIcon}">
+                                                            <Image Source="{Binding Image}" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Border>
+                                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" Margin="12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="Status" Grid.Column="2" Text="{Binding Status, NotifyOnTargetUpdated=True}" VerticalAlignment="Center"
+                                                       Style="{StaticResource Small}" AutomationProperties.LiveSetting="Polite" Binding.TargetUpdated="OnStatusUpdated" />
+                                            <!-- 每一組的按鈕文字相同，輔助工具用說明分辨是哪一組。 -->
+                                            <Button x:Name="Put" Grid.Column="3" Margin="12,0,0,0" IsEnabled="{Binding CanPut}"
+                                                    Content="{Binding DataContext.Now.PutOnTaskbar, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    AutomationProperties.HelpText="{Binding Name}" Click="OnPut" />
+                                        </Grid>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                            <Setter TargetName="Put" Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+
+                <!-- 第 3 步 -->
+                <Border x:Name="AutoStartStep" Grid.Row="1" Style="{StaticResource Card}" CornerRadius="6" Margin="20,0" Padding="16,14" VerticalAlignment="Top">
+                    <DockPanel>
+                        <ToggleButton x:Name="AutoStartSwitch" DockPanel.Dock="Right" Margin="14,0,0,0" Style="{StaticResource Switch}"
+                                      AutomationProperties.Name="{Binding Now.AutoStart}" />
+                        <TextBlock Text="{Binding Now.AutoStart}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </DockPanel>
+                </Border>
+
+                <Border Grid.Row="2" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="20,12" Margin="0,8,0,0">
+                    <DockPanel>
+                        <Button x:Name="NextButton" DockPanel.Dock="Right" Style="{DynamicResource AccentButtonStyle}" Margin="12,0,0,0" VerticalAlignment="Bottom" Click="OnNext" />
+                        <TextBlock x:Name="Problem" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive" />
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

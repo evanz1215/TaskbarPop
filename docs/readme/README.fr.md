@@ -1,0 +1,125 @@
+# TaskbarPop
+
+[English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · **Français** · [Deutsch](README.de.md)
+
+Regroupez les applications de la barre des tâches. Cliquez sur l’icône d’un groupe : ses applications apparaissent au-dessus, en arc de cercle.
+
+<img src="../images/demo.gif" width="720" alt="Trois groupes de la barre des tâches qui s’ouvrent l’un après l’autre">
+
+- **Moins d’encombrement.** Une seule icône réunit jusqu’à 12 applications, fichiers, dossiers ou sites web.
+- **Rapide à configurer.** Au premier lancement, TaskbarPop repère les applications courantes de votre PC et propose des groupes.
+- **À votre goût.** Trois styles, trois animations et un thème clair ou sombre.
+- **9 langues.** TaskbarPop suit la langue d’affichage de Windows, ou celle que vous choisissez.
+
+<img src="../images/styles.png" width="732" alt="Les trois styles : Cercles, Arc et Icônes seules">
+
+*Styles, de gauche à droite : Cercles, Arc, Icônes seules.*
+
+## Installation
+
+Il vous faut Windows 11 64 bits, avec la barre des tâches en bas de l’écran. Les droits d’administrateur et l’installation séparée de .NET ne sont pas nécessaires.
+
+1. Téléchargez `TaskbarPop-Setup-x.y.z.exe` depuis la [dernière version](../../../../releases/latest) et lancez-le.
+2. Le programme d’installation n’est pas signé : Windows peut afficher « Windows a protégé votre ordinateur ». Si vous faites confiance à la source du fichier, choisissez « Informations complémentaires », puis « Exécuter quand même ».
+3. La dernière page propose deux options : « Créer une icône sur le Bureau » et « Exécuter TaskbarPop ». Décochez celles dont vous ne voulez pas.
+
+À la première ouverture, TaskbarPop vous guide en trois étapes :
+
+1. **Choisissez des applications pour vos groupes.** Chaque catégorie cochée devient un groupe. Vous pourrez tout modifier plus tard.
+2. **Placez vos groupes dans la barre des tâches.** Choisissez « Placer dans la barre des tâches » pour chaque groupe, puis « Oui » quand Windows le demande.
+3. **Démarrer avec Windows.** Activez cette option pour que le premier clic après le démarrage soit rapide.
+
+Vous pouvez passer les deux dernières et y revenir plus tard dans la fenêtre des paramètres.
+
+TaskbarPop reste actif en arrière-plan et affiche une icône bleue à trois points blancs à l’extrémité droite de la barre des tâches. Windows peut la masquer sous « ^ ». Faites-la glisser à l’extérieur pour la voir en permanence.
+
+**Pour mettre à jour,** lancez le nouveau programme d’installation. Vos groupes, vos paramètres et les icônes épinglées sont conservés.
+
+## Placer un groupe dans la barre des tâches
+
+Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez « Afficher dans la barre des tâches ». Choisissez « Oui » quand Windows le demande. Faites-le une fois par groupe.
+
+- **Windows ne demande rien :** vérifiez que les notifications de Windows sont activées. Si vous avez déjà choisi « Non », il faudra peut-être redémarrer le PC.
+- **Pour retirer un groupe de la barre des tâches :** faites un clic droit sur son icône et désépinglez-la. Windows ne permet pas aux programmes de désépingler les icônes : décocher la case n’a donc aucun effet.
+- **Raccourcis du menu Démarrer :** les groupes épinglés apparaissent aussi dans le dossier `TaskbarPop` du menu Démarrer. Windows a besoin de ces raccourcis, ne les supprimez pas.
+- **La case « Afficher dans la barre des tâches » n’apparaît pas :** votre version de Windows ne la prend pas en charge. Ouvrez `%USERPROFILE%\.taskbarpop\shortcuts`, faites Maj + clic droit sur le raccourci du groupe et choisissez « Épingler à la barre des tâches ».
+
+## Utilisation
+
+| Pour | Faites ceci |
+|---|---|
+| Ouvrir ou fermer un groupe | Cliquez sur son icône. Échap ou un clic ailleurs le ferme aussi. |
+| Ouvrir une application | Cliquez dessus, ou sélectionnez-la avec les flèches gauche et droite, puis appuyez sur Entrée. |
+| Changer de style | Faites un clic droit sur une application d’un groupe ouvert et choisissez « Cercles », « Arc » ou « Icônes seules ». |
+| Ouvrir les paramètres | Cliquez sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches, ou ouvrez TaskbarPop depuis le menu Démarrer. |
+| Quitter | Faites un clic droit sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches et choisissez « Quitter ». Un clic sur un groupe le relance. |
+
+## Paramètres
+
+<img src="../images/settings.png" width="700" alt="La page « Groupes » de la fenêtre des paramètres">
+
+Les modifications sont enregistrées automatiquement et s’appliquent à la prochaine ouverture d’un groupe.
+
+- **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe.
+- **Apparence :** choisissez le style, l’animation et le thème, avec un aperçu.
+- **Général :** choisissez la langue et le démarrage de TaskbarPop avec Windows.
+
+Si vous renommez un groupe déjà épinglé, désépinglez-le puis épinglez-le de nouveau pour mettre à jour son nom dans la barre des tâches.
+
+## Modifier les fichiers de configuration
+
+Vous pouvez aussi modifier les groupes en mode texte dans `%USERPROFILE%\.taskbarpop\groups.json` :
+
+```json
+{
+  "groups": [
+    {
+      "id": "dev",
+      "name": "Développement",
+      "items": [
+        { "name": "VS Code", "appId": "Microsoft.VisualStudioCode" },
+        { "name": "Mes projets", "path": "%USERPROFILE%\\repos" },
+        { "name": "GitHub", "path": "https://github.com" }
+      ]
+    }
+  ]
+}
+```
+
+- `id` : lettres minuscules sans accent, chiffres et tirets, 32 caractères au maximum. Ne le changez plus une fois le groupe épinglé.
+- `name` : le nom affiché. C’est aussi le nom du raccourci.
+- `items` : 12 au maximum. Donnez à chacun un `appId` ou un `path`. Le `path` peut être un programme, un fichier, un dossier, un raccourci ou une adresse web. Écrivez chaque barre oblique inverse sous la forme `\\`.
+
+Pour trouver un `appId`, remplacez `code` par une partie du nom de l’application :
+
+```powershell
+Get-StartApps code
+```
+
+Les changements d’applications apparaissent à la prochaine ouverture du groupe. Après avoir ajouté, supprimé ou renommé un groupe, exécutez cette commande pour mettre à jour les raccourcis, puis épinglez les nouveaux groupes :
+
+```powershell
+& "$env:USERPROFILE\.taskbarpop\app\TaskbarPop.exe" --install
+```
+
+TaskbarPop sauvegarde `groups.json` dans `%USERPROFILE%\.taskbarpop\backups` avant de le modifier depuis la fenêtre des paramètres. Les commentaires et la mise en forme du fichier sont alors perdus.
+
+Le style, l’animation, le thème et la langue se trouvent dans `settings.json`, dans le même dossier :
+
+| Paramètre | Valeurs |
+|---|---|
+| `style` | `circle`, `fan`, `bare` |
+| `feel` | `smooth`, `soft`, `bouncy` |
+| `theme` | `system`, `light`, `dark` |
+| `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
+
+## Désinstallation
+
+1. Faites un clic droit sur chaque groupe de la barre des tâches et désépinglez-le.
+2. Dans Windows, ouvrez Paramètres → Applications → Applications installées, trouvez TaskbarPop et choisissez « Désinstaller ».
+
+Vos groupes et vos paramètres restent dans `%USERPROFILE%\.taskbarpop` en cas de réinstallation. Supprimez ce dossier si vous n’en voulez plus.
+
+## Développement
+
+Consultez le [guide de développement (en anglais)](../development.md) pour compiler, tester ou traduire TaskbarPop.

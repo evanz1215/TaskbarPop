@@ -1,0 +1,302 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using TaskbarPop.Core;
+using TaskbarPop.UI;
+
+namespace TaskbarPop.Tests;
+
+public class FanViewTests
+{
+    private static readonly Color Accent = Color.FromRgb(0x00, 0x67, 0xC0);
+    private static readonly Color DarkPlate = Color.FromRgb(0x2C, 0x2C, 0x2C);
+    private static readonly Color LightPlate = Color.FromRgb(0xFB, 0xFB, 0xFB);
+
+    private static readonly FanFrame Frame = FanFrame.Compute(3, PopAnchor.FromCursor(
+        new Point(1000, 1400), new ScreenInfo(new Rect(0, 0, 2560, 1440), new Rect(0, 0, 2560, 1392), 1, 8.33)));
+
+    /// <summary>三個項目：紅、白、紅。</summary>
+    private static FanView Create(PopStyle style, bool light = false, PopFeel feel = PopFeel.Soft)
+    {
+        var group = new PopGroup("dev", "開發", [.. new[] { "甲", "乙", "丙" }.Select(n => new PopItem(n, n, null))]);
+        PopIcon[] icons =
+        [
+            new(TestImages.Solid(Colors.Red), false),
+            new(TestImages.Solid(Colors.White), true),
+            new(TestImages.Solid(Colors.Red), false),
+        ];
+        var view = new FanView(group, icons, new PopSettings(style, feel), new PopTheme(light, Accent), Frame, animate: false);
+        view.Measure(new Size(Frame.Width, Frame.Height));
+        view.Arrange(new Rect(0, 0, Frame.Width, Frame.Height));
+        view.UpdateLayout();
+        return view;
+    }
+
+    private static BitmapSource Draw(FanView view)
+    {
+        var target = new RenderTargetBitmap(Frame.Pixels.Width, Frame.Pixels.Height, 96, 96, PixelFormats.Pbgra32);
+        target.Render(view);
+        return target;
+    }
+
+    /// <summary>第 index 個項目中心往右 dx、往下 dy 的顏色。</summary>
+    private static Color ColorAt(BitmapSource image, int index, double dx, double dy) =>
+        TestImages.At(image, (int)(Frame.Centers[index].X + dx), (int)(Frame.Centers[index].Y + dy));
+
+    // 陰影效果合成時，顏色可能差 1。
+    private static void AssertColor(Color expected, Color actual)
+    {
+        Assert.Equal(255, actual.A);
+        Assert.InRange(actual.R, expected.R - 1, expected.R + 1);
+        Assert.InRange(actual.G, expected.G - 1, expected.G + 1);
+        Assert.InRange(actual.B, expected.B - 1, expected.B + 1);
+    }
+
+    [Fact]
+    public void Circle_puts_a_plate_under_each_app() => Sta.Run(() =>
+    {
+        var image = Draw(Create(PopStyle.Circle));
+
+        AssertColor(Colors.Red, ColorAt(image, 0, 14, 0));
+        AssertColor(DarkPlate, ColorAt(image, 0, 0, 22));
+        // 兩個圓中間只剩陰影，不是底板。
+        var between = Frame.Centers[0] + (Frame.Centers[1] - Frame.Centers[0]) / 2;
+        Assert.InRange(TestImages.At(image, (int)between.X, (int)between.Y).A, 1, 200);
+    });
+
+    [Fact]
+    public void Fan_joins_all_apps_with_one_plate() => Sta.Run(() =>
+    {
+        var image = Draw(Create(PopStyle.Fan));
+
+        AssertColor(Colors.Red, ColorAt(image, 0, 14, 0));
+        AssertColor(DarkPlate, ColorAt(image, 0, 0, 22));
+        // 弧的中線上、兩個項目的正中間。
+        var arc = Frame.Arcs[0];
+        var angle = (arc.StartAngle + 0) / 2;
+        var x = arc.Center.X + arc.Radius * Math.Sin(angle);
+        var y = arc.Center.Y - arc.Radius * Math.Cos(angle);
+        AssertColor(DarkPlate, TestImages.At(image, (int)x, (int)y));
+    });
+
+    [Fact]
+    public void Fan_keeps_the_ring_and_the_disc_inside_the_plate() => Sta.Run(() =>
+    {
+        var plain = Draw(Create(PopStyle.Fan, light: true));
+        // 底板外緣在 28；白色圖示墊的深色圓和滑過的亮圓一樣大。
+        AssertColor(DarkPlate, ColorAt(plain, 1, 0, 22));
+        AssertColor(LightPlate, ColorAt(plain, 1, 0, 26));
+
+        var view = Create(PopStyle.Fan);
+        var before = Draw(view);
+        view.Items[1].ShowRing = true;
+        view.UpdateLayout();
+        var after = Draw(view);
+        Assert.NotEqual(ColorAt(before, 1, 0, 25), ColorAt(after, 1, 0, 25));
+        for (var dy = 28; dy <= 40; dy++)
+        {
+            Assert.Equal(ColorAt(before, 1, 0, dy), ColorAt(after, 1, 0, dy));
+            Assert.Equal(ColorAt(before, 1, 0, -dy), ColorAt(after, 1, 0, -dy));
+        }
+    });
+
+    [Fact]
+    public void Bare_has_bigger_icons_and_no_plate() => Sta.Run(() =>
+    {
+        var image = Draw(Create(PopStyle.Bare));
+
+        // 32 的圖示到不了 19，42 的可以。
+        AssertColor(Colors.Red, ColorAt(image, 0, 19, 0));
+        Assert.InRange(ColorAt(image, 0, -27, 0).A, 0, 100);
+    });
+
+    [Theory]
+    [InlineData("Circle")]
+    [InlineData("Fan")]
+    public void In_light_mode_only_the_white_icon_gets_a_dark_disc(string style) => Sta.Run(() =>
+    {
+        var image = Draw(Create(Enum.Parse<PopStyle>(style), light: true));
+
+        AssertColor(LightPlate, ColorAt(image, 0, 0, 22));
+        AssertColor(DarkPlate, ColorAt(image, 1, 0, 22));
+        AssertColor(Colors.White, ColorAt(image, 1, 0, 0));
+        AssertColor(LightPlate, ColorAt(image, 2, 0, 22));
+    });
+
+    [Fact]
+    public void Buttons_carry_the_configured_names_in_order() => Sta.Run(() =>
+        Assert.Equal(["甲", "乙", "丙"], Create(PopStyle.Circle).Items.Select(AutomationProperties.GetName)));
+
+    [Theory]
+    [InlineData("Circle", 0.35)]
+    [InlineData("Fan", 0)]
+    [InlineData("Bare", 0.35)]
+    public void Opening_starts_at_the_taskbar_icon(string style, double scale) => Sta.Run(() =>
+    {
+        var view = Create(Enum.Parse<PopStyle>(style));
+
+        view.PoseOpening(0);
+
+        for (var i = 0; i < 3; i++)
+        {
+            var center = view.Items[i].Pose.Transform(new Point(29, 29)) - new Point(29, 29) + Frame.Centers[i];
+            Assert.Equal(Frame.Icon.X, center.X, 0.001);
+            Assert.Equal(Frame.Icon.Y, center.Y, 0.001);
+            Assert.Equal(scale, view.Items[i].Pose.M11, 0.001);
+            Assert.Equal(0.0, view.Items[i].Opacity);
+        }
+    });
+
+    [Theory]
+    [InlineData("Circle")]
+    [InlineData("Fan")]
+    [InlineData("Bare")]
+    public void Closing_halfway_continues_from_the_current_pose_and_ends_at_the_icon(string style) => Sta.Run(() =>
+    {
+        var view = Create(Enum.Parse<PopStyle>(style));
+        view.PoseOpening(0.09);
+        var before = view.Items.Select(i => i.Pose).ToList();
+        var plate = view.PlatePose;
+        Assert.NotEqual(Matrix.Identity, before[0]);
+
+        view.BeginClosing();
+        view.PoseClosing(0);
+
+        Assert.Equal(before, view.Items.Select(i => i.Pose));
+        Assert.Equal(plate, view.PlatePose);
+
+        view.PoseClosing(PopSpring.CloseSeconds);
+        var end = view.Items[0].Pose.Transform(new Point(29, 29)) - new Point(29, 29) + Frame.Centers[0];
+        Assert.Equal(Frame.Icon.X, end.X, 0.001);
+        Assert.Equal(Frame.Icon.Y, end.Y, 0.001);
+        Assert.Equal(0.0, view.Items[0].Opacity);
+    });
+
+    [Theory]
+    [InlineData("Circle")]
+    [InlineData("Fan")]
+    [InlineData("Bare")]
+    public void Nudging_changes_the_view_without_a_visible_difference(string style) => Sta.Run(() =>
+    {
+        var view = Create(Enum.Parse<PopStyle>(style));
+        var before = TestImages.Pixels(Draw(view));
+
+        view.Nudge();
+        Assert.Equal(0.999, view.Opacity);
+        var after = TestImages.Pixels(Draw(view));
+        Assert.All(Enumerable.Range(0, before.Length).Where(i => i % 4 == 3), i => Assert.InRange(after[i], before[i] - 1, before[i] + 1));
+
+        view.Nudge();
+        Assert.Equal(1.0, view.Opacity);
+        view.Nudge();
+        view.EndNudging();
+        Assert.Equal(1.0, view.Opacity);
+    });
+
+    [Theory]
+    [InlineData("Circle")]
+    [InlineData("Fan")]
+    [InlineData("Bare")]
+    public void Before_opening_one_faint_dot_stays_in_the_window(string style) => Sta.Run(() =>
+    {
+        var view = Create(Enum.Parse<PopStyle>(style));
+        view.PoseOpening(0);
+
+        var pixels = TestImages.Pixels(Draw(view));
+
+        var alphas = Enumerable.Range(0, pixels.Length).Where(i => i % 4 == 3 && pixels[i] > 0).Select(i => (int)pixels[i]);
+        Assert.InRange(alphas.Count(), 1, 4);
+        Assert.Equal(1, alphas.Max());
+    });
+
+    [Fact]
+    public void Fan_plate_grows_out_of_the_icon() => Sta.Run(() =>
+    {
+        var view = Create(PopStyle.Fan);
+
+        view.PoseOpening(0.1);
+
+        Assert.Equal(0.5976, view.PlatePose.M11, 0.0001);
+        Assert.Equal(Frame.Icon.X, view.PlatePose.Transform(Frame.Icon).X, 0.001);
+        Assert.Equal(Frame.Icon.Y, view.PlatePose.Transform(Frame.Icon).Y, 0.001);
+    });
+
+    [Theory]
+    [InlineData("Smooth", 0.50675, 0.70)]
+    [InlineData("Soft", 0.59762, 0.62)]
+    [InlineData("Bouncy", 0.70134, 0.95)]
+    public void Opening_follows_the_chosen_feel(string feel, double atTenth, double seconds) => Sta.Run(() =>
+    {
+        var view = Create(PopStyle.Fan, feel: Enum.Parse<PopFeel>(feel));
+        Assert.Equal(Matrix.Identity, view.PlatePose);
+
+        view.PoseOpening(0.1);
+        Assert.Equal(atTenth, view.PlatePose.M11, 0.0001);
+        Assert.Equal(atTenth, view.Items[0].Pose.M11, 0.0001);
+
+        view.PoseOpening(seconds - 0.001);
+        Assert.NotEqual(Matrix.Identity, view.PlatePose);
+        view.Settle();
+        Assert.Equal(Matrix.Identity, view.PlatePose);
+        Assert.Equal(Matrix.Identity, view.Items[0].Pose);
+    });
+
+    [Fact]
+    public void Only_the_round_area_of_an_app_counts_as_inside() => Sta.Run(() =>
+    {
+        var view = Create(PopStyle.Fan);
+
+        Assert.True(view.IsOverItem(Frame.Centers[1] + new Vector(28, 0)));
+        Assert.False(view.IsOverItem(Frame.Centers[1] + new Vector(0, 31)));
+        Assert.False(view.IsOverItem(Frame.Centers[1] + new Vector(25, -25)));
+    });
+
+    [Fact]
+    public void Menu_lists_the_styles_and_settings_and_reports_the_choice() => Sta.Run(() =>
+    {
+        var chosen = new List<PopStyle>();
+        var settings = 0;
+        var menu = PopMenu.Create(PopStyle.Fan, new PopTheme(false, Accent), chosen.Add, () => settings++);
+        var items = menu.Items.OfType<MenuItem>().ToList();
+
+        Assert.Equal(["圓形底", "扇形底板", "只有圖示", "設定…"], items.Select(i => (string)i.Header));
+        Assert.Equal([false, true, false, false], items.Select(i => i.IsChecked));
+        Assert.Equal([3], Enumerable.Range(0, menu.Items.Count).Where(i => menu.Items[i] is Separator));
+
+        items[2].IsChecked = true;
+        Assert.Equal([PopStyle.Bare], chosen);
+        Assert.Equal(0, settings);
+
+        items[3].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal([PopStyle.Bare], chosen);
+        Assert.Equal(1, settings);
+    });
+
+    [Fact]
+    public void Clicking_the_current_style_keeps_its_check_and_reports_nothing() => Sta.Run(() =>
+        AssertCurrentStyleStays(peer => ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke()));
+
+    [Fact]
+    public void Toggling_the_current_style_with_assistive_tools_keeps_its_check_and_reports_nothing() => Sta.Run(() =>
+        AssertCurrentStyleStays(peer => ((IToggleProvider)peer.GetPattern(PatternInterface.Toggle)).Toggle()));
+
+    private static void AssertCurrentStyleStays(Action<AutomationPeer> trigger)
+    {
+        var chosen = new List<PopStyle>();
+        var menu = PopMenu.Create(PopStyle.Fan, new PopTheme(false, Accent), chosen.Add, () => { });
+        var items = menu.Items.OfType<MenuItem>().ToList();
+
+        // 連續兩次：第一次之後的狀態也要能再觸發。
+        for (var i = 0; i < 2; i++)
+        {
+            trigger(new MenuItemAutomationPeer(items[1]));
+
+            Assert.Equal([false, true, false], items.Take(3).Select(m => m.IsChecked));
+            Assert.Empty(chosen);
+        }
+    }
+}

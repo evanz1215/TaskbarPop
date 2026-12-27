@@ -1,0 +1,62 @@
+<UserControl x:Class="TaskbarPop.Settings.LookPage" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:TaskbarPop.Settings"
+             Focusable="False">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="SettingsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="Heading" TargetType="TextBlock">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Margin" Value="0,0,0,8" />
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="{Binding Now.AppearancePage}" Style="{StaticResource PageTitle}" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="210" />
+                <ColumnDefinition Width="20" />
+                <ColumnDefinition Width="1000*" MaxWidth="372" />
+            </Grid.ColumnDefinitions>
+            <!-- 只捲動選項，選下面的主題時才看得到預覽。焦點框畫在選項外面，左邊留一點才不會被切掉；捲軸放在兩欄中間的空白。 -->
+            <ScrollViewer x:Name="Options" Grid.ColumnSpan="2" Margin="-4,0,0,0" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel Margin="4,0,20,0">
+                    <TextBlock Text="{Binding Now.Style}" Style="{StaticResource Heading}" />
+                    <!-- 三組選項的順序要和 PopStyle、PopFeel、ThemeChoice 相同。 -->
+                    <StackPanel x:Name="Styles" ToggleButton.Checked="OnStyleChosen">
+                        <RadioButton Style="{StaticResource Choice}" Content="{Binding Now.StyleCircle}" AutomationProperties.HelpText="{Binding Now.StyleCircleHint}" />
+                        <RadioButton Style="{StaticResource Choice}" Content="{Binding Now.StyleFan}" AutomationProperties.HelpText="{Binding Now.StyleFanHint}" />
+                        <RadioButton Style="{StaticResource Choice}" Content="{Binding Now.StyleBare}" AutomationProperties.HelpText="{Binding Now.StyleBareHint}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding Now.Feel}" Margin="0,10,0,8" FontWeight="SemiBold" />
+                    <StackPanel x:Name="Feels" ToggleButton.Checked="OnFeelChosen">
+                        <RadioButton Style="{StaticResource Choice}" Content="{Binding Now.FeelSmooth}" AutomationProperties.HelpText="{Binding Now.FeelSmoothHint}" />
+                        <RadioButton Style="{StaticResource Choice}" Content="{Binding Now.FeelSoft}" AutomationProperties.HelpText="{Binding Now.FeelSoftHint}" />
+                        <RadioButton Style="{StaticResource Choice}" Content="{Binding Now.FeelBouncy}" AutomationProperties.HelpText="{Binding Now.FeelBouncyHint}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding Now.Theme}" Margin="0,10,0,8" FontWeight="SemiBold" />
+                    <StackPanel x:Name="Themes" ToggleButton.Checked="OnThemeChosen">
+                        <RadioButton Style="{StaticResource Choice}" Content="{Binding Now.UseSystemSetting}" AutomationProperties.HelpText="{Binding Now.ThemeSystemHint}" />
+                        <RadioButton Style="{StaticResource Choice}" Content="{Binding Now.ThemeLight}" AutomationProperties.HelpText="{Binding Now.ThemeLightHint}" />
+                        <RadioButton Style="{StaticResource Choice}" Content="{Binding Now.ThemeDark}" AutomationProperties.HelpText="{Binding Now.ThemeDarkHint}" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="{Binding Now.Preview}" Style="{StaticResource Heading}" />
+                <!-- 視窗縮到很窄時整個預覽跟著縮小，兩側才不會被切掉。 -->
+                <Viewbox x:Name="StageHost" StretchDirection="DownOnly" HorizontalAlignment="Left" />
+                <Button Margin="0,8,0,0" AutomationProperties.Name="{Binding Now.PlayAgain}" Click="OnPlayAgain">
+                    <StackPanel Orientation="Horizontal">
+                        <local:Glyph Text="&#xE768;" Margin="0,0,8,0" />
+                        <TextBlock Text="{Binding Now.PlayAgain}" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+    </DockPanel>
+</UserControl>

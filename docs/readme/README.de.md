@@ -1,0 +1,125 @@
+# TaskbarPop
+
+[English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Français](README.fr.md) · **Deutsch**
+
+Fassen Sie die Apps in der Taskleiste zu Gruppen zusammen. Klicken Sie auf ein Gruppensymbol, und die Apps erscheinen darüber in einem Bogen.
+
+<img src="../images/demo.gif" width="720" alt="Drei Gruppen in der Taskleiste öffnen sich nacheinander">
+
+- **Mehr Ordnung.** Ein Symbol fasst bis zu 12 Apps, Dateien, Ordner oder Websites zusammen.
+- **Schnell eingerichtet.** Beim ersten Start findet TaskbarPop gängige Apps auf Ihrem PC und schlägt Gruppen vor.
+- **Ganz nach Geschmack.** Drei Stile, drei Animationen und helles oder dunkles Design.
+- **9 Sprachen.** TaskbarPop folgt der Anzeigesprache von Windows, oder Sie wählen selbst.
+
+<img src="../images/styles.png" width="732" alt="Die drei Stile: Kreise, Bogen und Nur Symbole">
+
+*Stile von links nach rechts: Kreise, Bogen, Nur Symbole.*
+
+## Installation
+
+Sie benötigen Windows 11 (64 Bit) mit der Taskleiste am unteren Bildschirmrand. Administratorrechte und eine separate .NET-Installation sind nicht nötig.
+
+1. Laden Sie `TaskbarPop-Setup-x.y.z.exe` aus der [neuesten Version](../../../../releases/latest) herunter und führen Sie die Datei aus.
+2. Das Installationsprogramm ist nicht signiert. Windows zeigt daher möglicherweise „Der Computer wurde durch Windows geschützt“ an. Wenn Sie der Quelle vertrauen, wählen Sie „Weitere Informationen“ und dann „Trotzdem ausführen“.
+3. Auf der letzten Seite gibt es zwei Optionen: „Desktop-Symbol erstellen“ und „TaskbarPop starten“. Deaktivieren Sie, was Sie nicht möchten.
+
+Beim ersten Öffnen führt TaskbarPop Sie durch drei Schritte:
+
+1. **Apps für Ihre Gruppen auswählen.** Jede ausgewählte Kategorie wird zu einer Gruppe. Sie können später alles ändern.
+2. **Gruppen zur Taskleiste hinzufügen.** Wählen Sie für jede Gruppe „Zur Taskleiste hinzufügen“ und dann „Ja“, wenn Windows fragt.
+3. **Mit Windows starten.** Schalten Sie dies ein, damit der erste Klick nach dem Start schnell reagiert.
+
+Die letzten beiden Schritte können Sie überspringen und später im Einstellungsfenster nachholen.
+
+TaskbarPop läuft im Hintergrund weiter und zeigt am rechten Ende der Taskleiste ein blaues Symbol mit drei weißen Punkten. Windows blendet es möglicherweise unter „^“ aus. Ziehen Sie es heraus, wenn Sie es immer sehen möchten.
+
+**Zum Aktualisieren** führen Sie das neue Installationsprogramm aus. Gruppen, Einstellungen und angeheftete Symbole bleiben erhalten.
+
+## Eine Gruppe in der Taskleiste anzeigen
+
+Öffnen Sie TaskbarPop über das Startmenü, wählen Sie eine Gruppe aus und aktivieren Sie „In der Taskleiste anzeigen“. Wählen Sie „Ja“, wenn Windows fragt. Machen Sie das einmal für jede Gruppe.
+
+- **Windows fragt nicht:** Prüfen Sie, ob die Windows-Benachrichtigungen eingeschaltet sind. Wenn Sie zuvor „Nein“ gewählt haben, müssen Sie den PC eventuell neu starten.
+- **Eine Gruppe aus der Taskleiste entfernen:** Klicken Sie mit der rechten Maustaste auf das Symbol und wählen Sie „Von Taskleiste lösen“. Windows erlaubt es Programmen nicht, Symbole zu lösen. Das Kontrollkästchen zu deaktivieren hat daher keine Wirkung.
+- **Verknüpfungen im Startmenü:** Angeheftete Gruppen erscheinen auch im Ordner `TaskbarPop` im Startmenü. Windows benötigt diese Verknüpfungen, bitte löschen Sie sie nicht.
+- **„In der Taskleiste anzeigen“ fehlt:** Ihre Windows-Version unterstützt das nicht. Öffnen Sie `%USERPROFILE%\.taskbarpop\shortcuts`, klicken Sie mit Umschalt + Rechtsklick auf die Verknüpfung der Gruppe und wählen Sie „An Taskleiste anheften“.
+
+## Verwendung
+
+| Ziel | So geht’s |
+|---|---|
+| Gruppe öffnen oder schließen | Klicken Sie auf das Symbol. Esc oder ein Klick an eine andere Stelle schließt sie ebenfalls. |
+| App öffnen | Klicken Sie darauf, oder wählen Sie sie mit den Pfeiltasten links und rechts aus und drücken Sie die Eingabetaste. |
+| Stil ändern | Klicken Sie in einer geöffneten Gruppe mit der rechten Maustaste auf eine App und wählen Sie „Kreise“, „Bogen“ oder „Nur Symbole“. |
+| Einstellungen öffnen | Klicken Sie am rechten Ende der Taskleiste auf das TaskbarPop-Symbol, oder öffnen Sie TaskbarPop über das Startmenü. |
+| Beenden | Klicken Sie am rechten Ende der Taskleiste mit der rechten Maustaste auf das TaskbarPop-Symbol und wählen Sie „Beenden“. Ein Klick auf eine Gruppe startet es wieder. |
+
+## Einstellungen
+
+<img src="../images/settings.png" width="700" alt="Die Seite „Gruppen“ im Einstellungsfenster">
+
+Änderungen werden automatisch gespeichert und gelten, sobald Sie das nächste Mal eine Gruppe öffnen.
+
+- **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen.
+- **Darstellung:** Stil, Animation und Design mit Vorschau auswählen.
+- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet.
+
+Wenn Sie eine bereits angeheftete Gruppe umbenennen, lösen Sie sie und heften Sie sie erneut an, damit der Name in der Taskleiste aktualisiert wird.
+
+## Einstellungsdateien bearbeiten
+
+Sie können Ihre Gruppen auch als Text in `%USERPROFILE%\.taskbarpop\groups.json` bearbeiten:
+
+```json
+{
+  "groups": [
+    {
+      "id": "dev",
+      "name": "Entwicklung",
+      "items": [
+        { "name": "VS Code", "appId": "Microsoft.VisualStudioCode" },
+        { "name": "Meine Projekte", "path": "%USERPROFILE%\\repos" },
+        { "name": "GitHub", "path": "https://github.com" }
+      ]
+    }
+  ]
+}
+```
+
+- `id`: Kleinbuchstaben (a–z), Ziffern und Bindestriche, höchstens 32 Zeichen. Ändern Sie sie nach dem Anheften nicht mehr.
+- `name`: der angezeigte Name. So heißt auch die Verknüpfung.
+- `items`: höchstens 12. Geben Sie jeweils entweder `appId` oder `path` an. `path` kann ein Programm, eine Datei, ein Ordner, eine Verknüpfung oder eine Webadresse sein. Schreiben Sie jeden umgekehrten Schrägstrich als `\\`.
+
+Um eine `appId` zu finden, ersetzen Sie `code` durch einen Teil des App-Namens:
+
+```powershell
+Get-StartApps code
+```
+
+Änderungen an Apps sehen Sie, sobald Sie die Gruppe das nächste Mal öffnen. Wenn Sie eine Gruppe hinzugefügt, gelöscht oder umbenannt haben, aktualisieren Sie mit diesem Befehl die Verknüpfungen und heften Sie neue Gruppen an:
+
+```powershell
+& "$env:USERPROFILE\.taskbarpop\app\TaskbarPop.exe" --install
+```
+
+Bevor das Einstellungsfenster `groups.json` ändert, legt TaskbarPop eine Sicherung in `%USERPROFILE%\.taskbarpop\backups` an. Kommentare und Formatierung der Datei gehen bei der Änderung verloren.
+
+Stil, Animation, Design und Sprache stehen im selben Ordner in `settings.json`:
+
+| Einstellung | Werte |
+|---|---|
+| `style` | `circle`, `fan`, `bare` |
+| `feel` | `smooth`, `soft`, `bouncy` |
+| `theme` | `system`, `light`, `dark` |
+| `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
+
+## Deinstallation
+
+1. Klicken Sie mit der rechten Maustaste auf jede Gruppe in der Taskleiste und wählen Sie „Von Taskleiste lösen“.
+2. Öffnen Sie in Windows Einstellungen → Apps → Installierte Apps, suchen Sie TaskbarPop und wählen Sie „Deinstallieren“.
+
+Ihre Gruppen und Einstellungen bleiben für eine spätere Installation in `%USERPROFILE%\.taskbarpop`. Löschen Sie diesen Ordner, wenn Sie sie nicht behalten möchten.
+
+## Entwicklung
+
+Wie Sie TaskbarPop erstellen, testen oder übersetzen, steht in der [Entwicklungsanleitung (auf Englisch)](../development.md).

@@ -1,0 +1,12 @@
+namespace TaskbarPop.Core;
+
+/// <summary>AppId 與 Path 恰好有一個有值；Path 已展開環境變數。</summary>
+internal sealed record PopItem(string Name, string? AppId, string? Path);
+
+internal sealed record PopGroup(string Id, string Name, IReadOnlyList<PopItem> Items);
+
+/// <summary>Groups 只有可以展開的群組；EmptyGroups 是還沒放 App 的群組，不算錯誤。</summary>
+internal sealed record GroupConfig(IReadOnlyList<PopGroup> Groups, IReadOnlyList<string> Errors)
+{
+    public IReadOnlyList<PopGroup> EmptyGroups { get; init; } = [];
+}

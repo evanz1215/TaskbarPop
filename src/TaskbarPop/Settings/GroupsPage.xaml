@@ -1,0 +1,227 @@
+<UserControl x:Class="TaskbarPop.Settings.GroupsPage" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:TaskbarPop.Settings"
+             Focusable="False">
+    <UserControl.Resources>
+        <ResourceDictionary Source="SettingsStyles.xaml" />
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="{Binding Now.GroupsPage}" Style="{StaticResource PageTitle}" />
+
+        <Border x:Name="PinInfo" Grid.Row="1" Style="{StaticResource Card}" CornerRadius="6" Margin="0,0,0,12" Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Rectangle Width="3" Fill="{DynamicResource AccentFillColorDefaultBrush}" RadiusX="1.5" RadiusY="1.5" Margin="0,2" />
+                <TextBlock x:Name="PinText" Grid.Column="1" Margin="11,8,10,8" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button x:Name="OpenShortcuts" Grid.Column="2" Content="{Binding Now.OpenShortcutsFolder}" Margin="0,8,8,8" Click="OnOpenShortcuts" />
+            </Grid>
+        </Border>
+
+        <!-- 設定檔有錯時整頁換成這個。 -->
+        <Grid x:Name="Problem" Grid.Row="2" VerticalAlignment="Top" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Text="{Binding Now.GroupsFileHasErrors}" TextWrapping="Wrap" />
+            <!-- 高度不夠時縮小的是清單，下面的按鈕才不會被切掉。捲軸放在右邊的空白，不貼到字。 -->
+            <ScrollViewer Grid.Row="1" MaxHeight="320" Margin="0,12,-16,12" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel x:Name="ProblemList" Margin="0,0,16,0" />
+            </ScrollViewer>
+            <Button Grid.Row="2" Content="{Binding Now.OpenGroupsFile}" HorizontalAlignment="Left" Click="OnOpenGroupsFile" />
+        </Grid>
+
+        <Grid x:Name="Editor" Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="200" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel>
+                    <ListBox x:Name="GroupList" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource GroupItem}"
+                             AutomationProperties.Name="{Binding Now.GroupsPage}" SelectionChanged="OnGroupSelected">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <!-- 和工作列上的群組圖示（GroupIcon）一樣固定用深色底。 -->
+                                    <Border x:Name="Tile" Width="30" Height="30" Padding="2" CornerRadius="6" BorderThickness="1" VerticalAlignment="Center"
+                                            Background="#2C2C2C"
+                                            BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
+                                        <ItemsControl ItemsSource="{Binding Icons}" Focusable="False">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <UniformGrid Rows="2" Columns="2" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate DataType="{x:Type local:AppIcon}">
+                                                    <Image Source="{Binding Image}" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" LineHeight="21" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Count}" LineHeight="18" TextWrapping="Wrap" Style="{StaticResource Small}" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <Button HorizontalAlignment="Stretch" MinHeight="32" Margin="0,6,0,0" AutomationProperties.Name="{Binding Now.NewGroup}" Click="OnAddGroup">
+                        <StackPanel Orientation="Horizontal">
+                            <local:Glyph Text="&#xE710;" Margin="0,0,8,0" />
+                            <TextBlock Text="{Binding Now.NewGroup}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </ScrollViewer>
+
+            <Border x:Name="Detail" Grid.Column="2" Style="{StaticResource Card}">
+                <Grid>
+                    <TextBlock x:Name="NoGroups" Text="{Binding Now.NoGroups}" Margin="20" TextWrapping="Wrap"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                    <!-- 底色讓空白的地方也能放檔案。 -->
+                    <Grid x:Name="GroupPanel" Background="Transparent" AllowDrop="True"
+                          PreviewDragEnter="OnDragOver" PreviewDragOver="OnDragOver" PreviewDragLeave="OnDragLeave" PreviewDrop="OnDrop">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Border BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="16,12,12,12">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Now.GroupName}" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <local:NameBox x:Name="GroupName" Grid.Column="1" Margin="8,0" MaxLength="40" VerticalAlignment="Center"
+                                               AutomationProperties.Name="{Binding Now.GroupName}" Edited="OnGroupNameEdited" Renamed="OnGroupRenamed" />
+                                <Button Grid.Column="2" Style="{StaticResource IconButton}" ToolTip="{Binding Now.DeleteGroup}"
+                                        AutomationProperties.Name="{Binding Now.DeleteGroup}" Click="OnRemoveGroup">
+                                    <local:Glyph Text="&#xE74D;" />
+                                </Button>
+                                <!-- Windows 不支援由程式釘選時不顯示，改用上面的 PinInfo。 -->
+                                <WrapPanel x:Name="PinRow" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <CheckBox x:Name="PinBox" Content="{Binding Now.ShowOnTaskbar}" Margin="0,0,12,0" VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True"
+                                              Checked="OnPinSwitched" Unchecked="OnPinSwitched">
+                                        <CheckBox.ContentTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                                            </DataTemplate>
+                                        </CheckBox.ContentTemplate>
+                                    </CheckBox>
+                                    <TextBlock x:Name="PinWaiting" Text="{Binding Now.WaitingForWindows}" VerticalAlignment="Center" Visibility="Collapsed"
+                                               Style="{StaticResource Small}" />
+                                </WrapPanel>
+                            </Grid>
+                        </Border>
+
+                        <ScrollViewer x:Name="ItemScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
+                            <Grid Margin="6" VerticalAlignment="Top">
+                                <ItemsControl x:Name="ItemList" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border x:Name="Row" Height="42" CornerRadius="5" Padding="4,0" Background="Transparent">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <!-- 每一列的 DataContext 是 ItemRow，固定的文字要從清單那一層拿。 -->
+                                                    <!-- 按鈕會自己處理滑鼠，所以都用 Preview 事件搶在它前面。 -->
+                                                    <Button x:Name="Grip" Style="{StaticResource IconButton}" Cursor="SizeNS" 
+                                                            ToolTip="{Binding DataContext.Now.DragToReorder, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            AutomationProperties.Name="{Binding MoveLabel}"
+                                                            PreviewKeyDown="OnGripKeyDown" PreviewMouseLeftButtonDown="OnGripPressed"
+                                                            PreviewMouseMove="OnGripMoved" PreviewMouseLeftButtonUp="OnGripReleased" LostMouseCapture="OnGripLost">
+                                                        <local:Glyph Text="&#xE76F;" />
+                                                    </Button>
+                                                    <local:IconImage Grid.Column="1" Width="24" Height="24" Margin="8,0" Source="{Binding Icon.Image}" IsPale="{Binding Icon.IsPale}"
+                                                           RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    <local:NameBox Grid.Column="2" VerticalAlignment="Center" 
+                                                                   AutomationProperties.Name="{Binding DataContext.Now.DisplayName, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                   Background="Transparent" BorderBrush="Transparent"
+                                                                   SavedName="{Binding Name, Mode=OneTime}" Edited="OnItemNameEdited" />
+                                                    <Button x:Name="Remove" Grid.Column="3" Margin="8,0,0,0" Style="{StaticResource IconButton}" 
+                                                            ToolTip="{Binding DataContext.Now.RemoveFromGroup, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            AutomationProperties.Name="{Binding RemoveLabel}" Click="OnRemoveItem">
+                                                        <local:Glyph Text="&#xE711;" />
+                                                    </Button>
+                                                </Grid>
+                                            </Border>
+                                            <DataTemplate.Triggers>
+                                                <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                                </Trigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Rectangle x:Name="DropMark" Height="2" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed"
+                                           Fill="{DynamicResource AccentFillColorDefaultBrush}" />
+                            </Grid>
+                        </ScrollViewer>
+
+                        <StackPanel x:Name="NoItems" Grid.Row="1" Margin="20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    TextElement.Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                            <TextBlock Text="{Binding Now.EmptyGroupHint}" TextAlignment="Center" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Now.EmptyGroupNote}" TextAlignment="Center" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border Grid.Row="2" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="12,8">
+                            <local:ButtonsAndNote>
+                                <!-- 視窗縮到最窄時放不下，第二個按鈕會換到下一行。 -->
+                                <WrapPanel>
+                                    <Button x:Name="AddApp" Margin="0,4,8,4" Style="{DynamicResource AccentButtonStyle}" AutomationProperties.Name="{Binding Now.AddApps}" Click="OnAddApp">
+                                        <StackPanel Orientation="Horizontal">
+                                            <local:Glyph Text="&#xE710;" Margin="0,0,8,0" />
+                                            <TextBlock Text="{Binding Now.AddApps}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="Browse" Content="{Binding Now.BrowseFiles}" Margin="0,4,8,4" Click="OnBrowse" />
+                                </WrapPanel>
+                                <TextBlock x:Name="Count" VerticalAlignment="Center" Style="{StaticResource Small}" />
+                            </local:ButtonsAndNote>
+                        </Border>
+
+                        <Grid x:Name="DropHint" Grid.RowSpan="3" Margin="6" IsHitTestVisible="False" Visibility="Collapsed">
+                            <Rectangle Fill="{DynamicResource SolidBackgroundFillColorQuarternaryBrush}" Opacity="0.94" RadiusX="6" RadiusY="6" />
+                            <Rectangle Stroke="{DynamicResource AccentFillColorDefaultBrush}" StrokeThickness="2" StrokeDashArray="4 3" RadiusX="6" RadiusY="6" />
+                            <TextBlock Text="{Binding Now.DropToAdd}" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

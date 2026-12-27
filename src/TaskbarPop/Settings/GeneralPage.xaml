@@ -1,0 +1,67 @@
+<UserControl x:Class="TaskbarPop.Settings.GeneralPage" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="SettingsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="Row" TargetType="Border" BasedOn="{StaticResource Card}">
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="16,14" />
+                <Setter Property="Margin" Value="0,0,0,6" />
+            </Style>
+            <Style x:Key="Detail" TargetType="TextBlock" BasedOn="{StaticResource Small}">
+                <Setter Property="LineHeight" Value="18" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="{Binding Now.GeneralPage}" Style="{StaticResource PageTitle}" />
+        <!-- 說明比較長的語言在最小的視窗放不下，這時才會出現捲軸；放在右邊的空白，不蓋到卡片。 -->
+        <ScrollViewer Margin="0,0,-16,0" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel Margin="0,0,16,0">
+                <Border Style="{StaticResource Row}">
+                    <DockPanel>
+                        <ComboBox x:Name="LanguageBox" DockPanel.Dock="Right" Margin="14,0,0,0" MinWidth="170" VerticalAlignment="Center" DisplayMemberPath="Name"
+                                  AutomationProperties.Name="{Binding Now.LanguageLabel}" SelectionChanged="OnLanguageChosen" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Now.LanguageLabel}" LineHeight="21" />
+                            <TextBlock Text="{Binding Now.LanguageHint}" Style="{StaticResource Detail}" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource Row}">
+                    <DockPanel>
+                        <ToggleButton x:Name="AutoStartSwitch" DockPanel.Dock="Right" Margin="14,0,0,0" Style="{StaticResource Switch}"
+                                      AutomationProperties.Name="{Binding Now.AutoStart}" Checked="OnAutoStartSwitched" Unchecked="OnAutoStartSwitched" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Now.AutoStart}" LineHeight="21" />
+                            <TextBlock Text="{Binding Now.AutoStartHint}" Style="{StaticResource Detail}" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource Row}">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Margin="14,0,0,0" Content="{Binding Now.OpenFolder}" Click="OnOpenShortcuts" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Now.GroupShortcuts}" LineHeight="21" />
+                            <TextBlock Text="{Binding Now.GroupShortcutsHint}" Style="{StaticResource Detail}" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource Row}">
+                    <DockPanel>
+                        <Button x:Name="OpenGroups" DockPanel.Dock="Right" Margin="14,0,0,0" Content="{Binding Now.OpenGroupsFile}" Click="OnOpenGroupsFile" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Now.SettingsFile}" LineHeight="21" />
+                            <TextBlock Text="{Binding Now.SettingsFileHint}" Style="{StaticResource Detail}" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

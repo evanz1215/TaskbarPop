@@ -1,0 +1,175 @@
+# TaskbarPop 規格
+
+設定視窗、動畫手感、主題、空的群組、備份、開機啟動與「顯示在工作列」是後來加的，規格在 `docs/settings-spec.md`；兩份不同時以那份為準，下面有改到的地方都有註明。
+
+介面有 9 種語言，規格在 `docs/i18n-spec.md`。這份文件裡寫的都是繁體中文的文字。
+
+## 專案
+
+- `TaskbarPop.slnx`；`src/TaskbarPop/TaskbarPop.csproj`：WinExe、`net10.0-windows`、UseWPF、Nullable、ImplicitUsings、TreatWarningsAsErrors；app.manifest 宣告 PerMonitorV2。
+- `tests/TaskbarPop.Tests`：xUnit，`net10.0-windows`，UseWPF。`InternalsVisibleTo` 給測試專案。
+- 版本號只寫在 `TaskbarPop.csproj` 的 `Version`，執行檔與安裝檔共用。
+- 不加其他 NuGet 套件；做安裝檔用的 Inno Setup 由 `scripts/pack.ps1` 下載，不加進專案。Win32／COM 用 P/Invoke 與 ComImport 自己宣告。
+- 使用者看得到的文字放在 `src/TaskbarPop/Locales`，每種語言一個 JSON 檔，程式從 `Core/Texts` 取用（見 `docs/i18n-spec.md`）；程式碼識別字用英文；註解只寫看不出來的原因。
+- 測試斷言比對具體值，不用只驗非空的斷言。
+
+## 使用者資料夾
+
+`%USERPROFILE%\.taskbarpop`；環境變數 `TASKBARPOP_HOME` 有值時改用它（測試一律用暫存資料夾，不碰真的使用者資料夾）。
+內容：`groups.json`、`settings.json`、`shortcuts\<群組名稱>.lnk`、`shortcuts\TaskbarPop 設定.lnk`（檔名跟著語言，英文是 `TaskbarPop Settings.lnk`）、`icons\<id>.ico`、`backups\`、`app\`（發佈的執行檔）、`error.log`。用「顯示在工作列」釘選的群組，在開始功能表的 `TaskbarPop` 資料夾另外有一個捷徑。
+
+## Core
+
+### GroupConfig
+```json
+{ "groups": [ { "id": "dev", "name": "開發", "items": [
+  { "name": "VS Code", "appId": "Microsoft.VisualStudioCode" },
+  { "name": "My App", "path": "C:\\...\\x.lnk" } ] } ] }
+```
+- 允許註解與結尾逗號，屬性名不分大小寫，UTF-8 有無 BOM 都可以。
+- `GroupConfigLoader.Parse(string json)` 回傳結果物件（`Groups`、`Errors`），不丟例外；有任何錯誤時 `Groups` 仍包含沒有問題的群組。
+- 錯誤訊息（逐字）：
+  - 語法：`groups.json 第 {行} 行第 {欄} 個字附近的格式有誤。`（1 起算）
+  - 缺 groups：`groups.json 裡沒有 groups 清單。`
+  - id 不合 `^[a-z0-9-]{1,32}$`：`第 {n} 個群組的 id「{id}」不能用，只能是小寫英數字和連字號，最多 32 個字。`
+  - id 重複：`群組 id「{id}」重複了，只會使用第一個。`
+  - 沒名稱：用 id 當名稱，不算錯誤。
+  - 沒有可用項目：`群組「{name}」裡沒有可以用的 App。`（該群組不納入）；`"items": []` 是空的群組，不算錯誤，也不會展開
+  - 超過 12 個：`群組「{name}」最多放 12 個 App，後面的不會顯示。`（取前 12 個）
+  - 項目沒有 appId 也沒有 path：`群組「{name}」的「{項目名稱}」沒有填 appId 或 path。`（跳過該項；項目沒名稱時顯示 `第 {n} 個項目`）
+  - 兩者都有時用 appId。path 支援環境變數展開，可為檔案、資料夾、.lnk 或網址。
+- 群組名稱會當檔名：另提供把檔名不允許的字元換成 `_` 的方法；兩個群組換完同名時加上 ` (id)`。
+
+### PopSettings
+`settings.json`：`{ "style": "circle", "feel": "soft", "theme": "system", "language": "system" }`，`style` 為 `circle`／`fan`／`bare`，`feel` 為 `smooth`／`soft`／`bouncy`，`theme` 為 `system`／`light`／`dark`，`language` 為 `system` 或 9 種語言之一（值見 `docs/i18n-spec.md`）。檔案不存在、壞掉、值不認得 → `circle`、`soft`、`system` 與 `system`，四欄各自判斷，不丟例外。儲存用先寫暫存檔再取代，只改自己那一欄，其他內容不動。
+
+### FanLayout（純函式，單位 DIP）
+輸入：項目數 1..12、圖示中心 X、工作區左右邊界、項目直徑 58。輸出：每個項目中心相對「圖示中心 X、工作列上緣 Y」的位置（Y 向上為負）、每圈的弧（圓心、半徑、起迄角，供扇形底板用）、整體外框。
+- 一圈最多 6 個，R 為 132，圓心在工作列上緣往上 18，相鄰弦長 68，左右對稱，順序由左到右。
+- 7 個以上分兩圈：內圈 R 132 放 `floor(n/2)` 但至多 5 個，其餘放外圈；外圈 R 206、弦長 68。
+- 項目最低點不得低於工作列上緣；相鄰項目中心距離至少 62（含不同圈之間）。放不下時調整的是該圈個數分配或半徑，不縮小項目。
+- 太靠左右邊界時整組水平平移，讓外框（項目半徑加 11 的留白）留在工作區內；平移只影響目標位置，彈出起點仍是圖示中心。
+
+### PopSpring（純函式）
+- W 為 17，使用欠阻尼公式（見 `Core/PopSpring`）；t ≤ 0 回 0，結束時強制等於 1。阻尼與開啟全長依手感：絲滑 1、700ms（用臨界阻尼公式），絲滑微彈 0.74、620ms，Q 彈 0.52、950ms。
+- 圓形底與只有圖示：第 k 個延遲 `|k - (n-1)/2| × 16ms`，Y 用 spring(t-d)，X 用 spring((t-d)×0.9)，縮放 0.35 + 0.65×Y 進度；不透明度在 50ms 內到 1。
+- 扇形底板：底板與項目共用 spring(t)、無延遲，都以圖示中心為原點縮放（底板最小 0.02）。
+- 收合 210ms：`easeIn(u) = u²(2.2u − 1.2)`，由目前的位置與縮放走到圖示中心；最後 20% 淡出。
+
+### ToggleGate（純邏輯，時間由參數傳入）
+展開中按到同一個工作列圖示時，視窗會先因失焦而收合，接著才收到開啟要求；這個要求要當成「收合」而不是重開。
+- `OnClosedByDeactivation(groupId, cursorOverOwnButton, now)`；`ShouldOpen(groupId, now)`：同群組、當時游標在自己的按鈕上、1000ms 內 → 回 false 一次並清除；其餘回 true。
+
+## Shell
+
+- `ShellIcon`：`SHCreateItemFromParsingName` + `IShellItemImageFactory.GetImage`（SIIGBF_ICONONLY 0x4）取 96px 以上 32 位元含透明圖，appId 用 `shell:AppsFolder\{appId}`；Freeze；HBITMAP 要釋放。失敗回內建的通用圖示（用向量畫的方框），不丟例外。網址項目用通用圖示。
+- `IconTone.IsPale(BitmapSource)`：縮成 24×24，alpha > 60 的像素中亮度 < 190 的比例 < 4% → true。
+- `AppLauncher.Launch(item)`：ShellExecute；失敗時回傳訊息 `打不開「{name}」：{原因}`，不丟例外。
+- `GroupIcon`：256、64、48、40、32、24、20、16 的多尺寸 .ico（PNG 編碼）；深色圓角底（#2C2C2C，1px #4A4A4A 邊）加前四個 App 的 2×2 圖示。一到三個時照順序填格。
+- `ShortcutWriter`：IShellLink + IPersistFile + IPropertyStore，目標為指定的 exe，參數 `--group <id>`，設定圖示、工作資料夾與 `PKEY_AppUserModel_ID`（{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5）為 `TaskbarPop.Group.<id>`。提供讀回的方法給測試用。只覆寫自己產生的檔案：重建時移除 `shortcuts` 中參數為 `--group` 且目標為 TaskbarPop.exe、但群組已不存在的捷徑，其他檔案不動。
+
+## UI
+
+- `TaskbarLocator`：在 `Shell_TrayWnd` 與 `Shell_SecondaryTrayWnd` 下用 UI Automation 找 ClassName `Taskbar.TaskListButtonAutomationPeer` 且 AutomationId 為 `Appid: TaskbarPop.Group.<id>` 的按鈕；多個時取離游標最近的。找不到或逾時 400ms → 用游標位置，工作列上緣取該螢幕工作區下緣。座標是實體像素，要依該螢幕 DPI 換算。只處理底部工作列。
+- `FanWindow`：無邊框、透明、Topmost、ShowInTaskbar=false，Title 為 `TaskbarPop - {群組名稱}`。視窗下緣對齊工作列上緣，讓項目從工作列後方冒出。項目是 Button，AutomationProperties.Name 為設定檔的名稱。
+- 動畫用 `CompositionTarget.Rendering` 依實際經過時間計算，只改 RenderTransform 與 Opacity。動畫中不要用即時運算的 DropShadowEffect，陰影預先畫成點陣圖或用 BitmapCache。
+- `SystemParameters.ClientAreaAnimation` 為 false 時直接顯示與關閉。
+- 收合條件：失焦、Esc、點 App、同圖示再點、開啟別的群組。展開途中收合從當下位置折返。若視窗沒拿到焦點，展開期間每 30ms 檢查滑鼠按鍵，在視窗項目外按下就收合。
+- 鍵盤：左右鍵移動、Enter 啟動、Esc 收合；用鍵盤時要看得到焦點框。
+- 三種風格的尺寸如下，顏色見 `UI/PopTheme`：圓形底 58 圓、圖示 32；扇形底板寬 56、圖示 32；只有圖示 42。深淺色照 `settings.json` 的主題：`light`、`dark` 直接決定，`system` 才跟 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` 的 `SystemUsesLightTheme`；強調色不管哪個主題都用系統強調色。白色圖示在淺色模式的圓形底與扇形底板上改用深色圓底。滑過顯示名稱並放大圖示 1.12。
+- 右鍵：選單有「圓形底／扇形底板／只有圖示」（目前的打勾），選了立即以新風格重畫並存檔；分隔線下面的「設定…」會收合並打開設定視窗。選單開著時不能因失焦而收合視窗。
+- 記錄每次動畫的畫面間隔，環境變數 `TASKBARPOP_TRACE=1` 時附加到 `trace.log`：開啟耗時、畫面數、間隔中位數、p95、螢幕更新週期。
+
+## 執行方式
+
+- 進入點先處理命令列再載入 WPF。`--group <id>`：連具名管道（名稱含使用者 SID，只允許目前使用者），先 `AllowSetForegroundWindow` 給常駐程序再送出；連不到就自己成為常駐並直接展開。兩份同時啟動時以 Mutex 決定，輸的改當用戶端。
+- 沒有參數：使用者打開 TaskbarPop。沒有 groups.json 時顯示歡迎畫面，已經有的話確定常駐程式在執行並打開設定視窗，見 `docs/settings-spec.md` 的「歡迎畫面」。
+- `--install`：沒有 groups.json 時寫入全部的建議群組（見「建議的群組」，名稱用當時的語言）；沒有畫面可以勾選，所以只找到一個 App 的也寫入。接著產生圖示與捷徑，用檔案總管打開 `shortcuts`，`--no-open` 可不開檔案總管。列不出已安裝的 App 時算失敗，不寫入 groups.json。給手動改 groups.json 的人更新捷徑用。
+- `--exit`：請常駐程式與設定視窗結束，等它們真的結束才回來。
+- `--after-install`：安裝檔複製完檔案後呼叫。有 groups.json 時更新圖示與捷徑，做法和 `--install` 相同；沒有時不產生任何檔案。不開檔案總管，也不顯示訊息：失敗與 groups.json 的格式錯誤都寫進 `error.log`，結束碼一律 0。設定有錯時捷徑的處理和 `--install` 相同，不移除任何捷徑。
+- `--desktop-shortcut`：安裝最後一頁勾選桌面捷徑時呼叫。在桌面寫 `TaskbarPop.lnk`，內容和開始功能表的 `TaskbarPop` 相同；指向別的 `TaskbarPop.exe` 的直接換掉，同名的檔案不是 TaskbarPop 的捷徑時不覆寫，算失敗。桌面的位置向 Windows 查；設定了 `TASKBARPOP_HOME` 時改放在那個資料夾的 `desktop`，不碰真的桌面。不顯示訊息，失敗寫進 `error.log`，結束碼 1。
+- `--before-uninstall`：解除安裝刪除檔案前呼叫。先做和 `--exit` 相同的事，結束不了就回 1，什麼都不移除；結束後才清掉自己產生的東西（見「安裝檔」），其中一樣清不掉時其他的照樣清，結束碼仍是 0，所以 1 只代表程式結束不了。不顯示訊息，原因都寫進 `error.log`。這三個指令只給安裝檔用，不列在用法說明裡。
+- `--settings [群組 id]`：打開設定視窗，和常駐程式是不同的程序，只會有一份。`--background`：成為常駐程式並預先暖機，不顯示視窗，開機自動啟動時使用。
+- 常駐程式啟動後預先載入圖示與暖機 UI Automation；每次開啟時若 groups.json 的修改時間變了就重新載入。設定有錯時顯示一次訊息視窗，列出所有錯誤，仍可用的群組照常運作。
+- 未處理例外寫進 `error.log`，不讓常駐程式直接消失。
+- README：預設英文，其他 8 種語言在 `docs/readme`。內容是安裝、釘選、改群組（含怎麼查 appId：`Get-StartApps`）、切換風格、移除。開發說明在 `docs/development.md`（英文）與 `docs/development.zh-Hant.md`。
+
+## 補充
+
+- 12 個 App 排成內圈 5、外圈 7；「一圈最多 6 個」只適用單圈。
+- 扇形底板不管幾圈，寬都是 56，圖示上下各留 12；滑過的亮圓直徑 48，用鍵盤選到的外框也在底板裡；兩圈之間的縫另外用底板的顏色補滿。
+- 使用者在 UAC 視窗按「否」（錯誤碼 1223）時不顯示「打不開」訊息；其他啟動失敗要讓使用者看得到訊息。
+- 實測時不要點會開出使用者 App 的項目；用暫存設定檔放無害的項目（例如 `path` 指向暫存資料夾裡的 .cmd，寫一個標記檔）證明點擊會啟動。不要對別的程式送按鍵或滑鼠點擊；要模擬操作時優先用 UI Automation 的 Invoke。
+- `Rebuild` 前若 `GroupConfig.Errors` 不是空的，照樣為有效群組產生捷徑，但不移除任何既有捷徑。群組改名後，移除同一 id 的舊檔名捷徑。重建圖示後呼叫 `SHChangeNotify` 讓圖示更新。
+- 動畫暖機：展開與收合開始移動前，先連續做幾格「真的有變化但看不出來」的畫面更新（例如某個元素的不透明度在 0.999 與 1 之間切換），等連續 3 個間隔都不超過更新週期的 1.5 倍才開始計時移動，最多等 60ms 就開始。暖機的格不計入動畫的畫面間隔，但暖機時間要另外記在 trace.log；開啟耗時算到第一格真正移動為止。靜止展開時不持續要求畫面更新，閒置不耗 CPU。
+- 流暢度的量測：每種風格展開、展開後收合、展開約 180ms 就中斷的收合各至少 5 次，用 Release 建置的 TaskbarPop.exe 執行；每次的 p95 都列出來。中斷的那段展開不到 25 格，不單獨判定。
+- `AppLauncher` 直接用錯誤碼 1223 判斷使用者取消，回傳值要能分辨「成功」「使用者取消」「失敗訊息」，不要比對訊息文字。
+- 預先暖機：常駐程式啟動後（包括由第一次點擊啟動、該次收合之後），在看不見、不搶焦點、不影響使用者的情況下完整跑過一次展開與收合，讓程式碼先編譯、圖示先載入、UI Automation 先連上。目標是之後第一次展開的開頭不再有一格 16ms 以上的停頓。暖機期間收到開啟要求時立刻讓路。
+- 反應時間：從用戶端程序啟動（程序建立時間）算到第一格真正移動，10 次的中位數要在 300ms 以內，數字全部列出。用戶端把自己的程序建立時間傳給常駐程式，記在 trace.log。
+- 實測時管道與 Mutex 名稱要跟 `TASKBARPOP_HOME` 有關（例如加上路徑的雜湊），暫存環境的測試才不會碰到使用者正式在跑的那一份。
+- 量測腳本約一分鐘內要跑完；互不相依的檢查可以同時跑，但量測動畫流暢度或反應時間時不要同時跑別的工作，以免數字失真。
+- 「展開開頭不再有 16ms 以上停頓」改為觀察值：照樣記錄與列出，但不判定通過或失敗。流暢度以 p95 不超過更新週期 1.5 倍判定，`scripts/verify.ps1` 要對每次展開與收合檢查這一項。
+
+## 建議的群組
+
+`Core/Suggestions`（純邏輯）：輸入已安裝的 App（`AppCatalog.List`），輸出有哪些群組、各放哪些 App、預設要不要勾選。
+
+- 依序是下面七個群組，App 照清單的順序。每個群組先是下面這些主要的 App，之後才是多加的，所以放不下時不會擠掉主要的；多加的以 `Suggestions.cs` 為準：
+  - `browser` 瀏覽器：Google Chrome、Microsoft Edge、Firefox、Brave、Opera、Vivaldi
+  - `chat` 通訊：LINE、Discord、Telegram、WhatsApp、Slack、Microsoft Teams、Zoom Workplace、Messenger
+  - `work` 工作：Word、Excel、PowerPoint、Outlook、Outlook (classic)、OneNote、Notion、Obsidian、Adobe Acrobat
+  - `media` 影音：Spotify、OBS Studio、VLC media player、iTunes、YouTube Music
+  - `games` 遊戲：Steam、Epic Games Launcher、Battle.net、Ubisoft Connect、EA
+  - `dev` 開發：Visual Studio Code、終端機、Visual Studio、Cursor、GitHub Desktop、Docker Desktop、Sourcetree、Navicat Premium、Navicat Premium Lite、Notepad++
+  - `ai-design` AI 與設計：Claude、ChatGPT、Gemini、Muse、Figma、Pen、Canva、Adobe Photoshop、Blender
+- 名稱或 appId 有一個和清單相同就算，都不分大小寫。名稱後面可以多一個版本號，例如 `Blender 5.3`、`Navicat Premium Lite 18`。所以 `Firefox Private Browsing`、`Steam Support Center`、`Visual Studio Installer` 都不算。
+- 有寫 appId 的 App：Chrome `Chrome`、Edge `MSEdge`、Telegram `Telegram.TelegramDesktop`、VS Code `Microsoft.VisualStudioCode`、終端機 `Microsoft.WindowsTerminal_8wekyb3d8bbwe!App`、Claude `Claude_pzs8sxrjxfjjc!Claude`、ChatGPT `OpenAI.Codex_2p2nqsd0c76g0!App`、Gemini `com.google.gemini.windows`、Muse `Facebook.Muse_8xx8rvfyw5nnt!App`、Figma `com.squirrel.Figma.Figma`、Pen `electron.app.Pen`。終端機的名稱跟著 Windows 的語言，只看 appId。
+- Outlook 與 Outlook (classic)、Navicat Premium 與 Navicat Premium Lite 是不同的 App，兩個都有時都列出。
+- 同一個 App 有好幾個版本時只取一個：沒有版本號的優先，例如 `Blender` 與 `Blender 5.3` 都有時取 `Blender`；都有版本號時取最新的，版本照數字比，5.10 比 5.9 新。
+- 每個群組最多 12 個，取前面的。
+- 兩個以上才預設勾選；只有一個時列出來但不勾選（`--install` 照樣寫入）；一個都沒有就不列。
+- 群組名稱用當時的語言，App 用電腦上的名稱。
+
+## 安裝檔
+
+- `scripts/pack.ps1`：先發佈（win-x64、自帶 .NET、ReadyToRun），再用 Inno Setup 編譯 `scripts/setup.iss`，產生 `artifacts\TaskbarPop-Setup-<版本>.exe`，不超過 80 MB。編譯器取自 NuGet 的 `Tools.InnoSetup`，版本與雜湊寫在腳本裡，只放在 `artifacts`。`-Version` 可以改版本號，`-Test` 做測試版。
+- 不需要系統管理員，固定裝到 `%USERPROFILE%\.taskbarpop\app`，不問位置。只支援 Windows 11 x64。安裝時不跳出選擇語言的視窗，每次都照現在 Windows 的語言，9 種和介面相同，都不符合時用英文。從雙擊到裝完最多按兩下。
+- 安裝：
+  1. 執行檔已經存在時，用它執行 `--exit`，再等到執行檔可以寫入，最多 25 秒。只看執行檔能不能寫入，所以不管是誰啟動的、用哪個資料夾都算；程式壞掉而打不開時會直接通過，也不會跳出 .NET 的訊息。
+  2. 等不到就請使用者關掉它再重試；取消或安靜模式時停止安裝，任何檔案都不動，結束碼 7。
+  3. 複製檔案，同版本也一律覆寫，再執行 `--after-install`。
+  4. 有 groups.json 時以 `--background` 啟動。安靜模式以外，最後一頁有兩個選項：建立桌面捷徑（執行 `--desktop-shortcut`，等它結束），以及啟動 TaskbarPop。
+- 桌面捷徑的選項第一次出現時預設勾選，包含從沒有這個選項的版本更新；之後預設不勾，使用者刪掉的桌面捷徑才不會又出現。有沒有問過記在解除安裝的登錄裡，解除安裝後重新算。安靜安裝沒有問，不會記成問過，也不會弄丟之前記的。
+- 開始功能表有一個 `TaskbarPop`，不帶參數，AppUserModelID 為 `TaskbarPop.Settings`。
+- 解除安裝：使用者確認後，用相同的方式等程式結束，等不到就停止，什麼都不刪。接著執行 `--before-uninstall`，再刪除自己裝的檔案；`--before-uninstall` 失敗時仍會繼續，程式壞掉打不開時也一樣，那時不會有 `error.log`。
+- `--before-uninstall` 在程式結束後會移除：
+  - `shortcuts` 與開始功能表的 `TaskbarPop` 資料夾裡，目標是這個執行檔的群組與設定捷徑。其中一個刪不掉時，其他的照樣移除。
+  - 桌面的 `TaskbarPop.lnk`，目標是這個執行檔時才移除；桌面上其他檔案與桌面資料夾本身都不動。
+  - `icons` 裡由 `GroupIcon` 畫的圖示，看內容判斷，不看檔名。
+  - 指向這個執行檔的開機自動啟動；設定了 `TASKBARPOP_HOME` 時不碰。
+  - 清完後是空的資料夾，桌面除外。
+- 解除安裝後留下：`groups.json`、`settings.json`、`backups`、`error.log`、使用者自己放的檔案，以及目標是別的位置的 `TaskbarPop.exe` 的捷徑與自動啟動。再安裝時會重新產生 `shortcuts` 的捷徑，釘選與自動啟動要自己重做。
+- 測試版解除安裝的登錄和正式版分開，在「已安裝的應用程式」裡叫 `TaskbarPop (Test) <版本>`，不放開始功能表的捷徑，桌面捷徑放在 `TASKBARPOP_HOME` 的 `desktop`，沒有設定 `TASKBARPOP_HOME` 就不安裝。解除安裝時也要設定，而且安裝的位置要就是它底下的 `app`（不分大小寫，展開成完整路徑再比），否則寫進記錄後直接結束，什麼都不刪，也不執行 `TaskbarPop.exe`。實測一律用測試版，加 `/VERYSILENT /SUPPRESSMSGBOXES`。
+
+## 程式圖示
+
+檔案是 `src/TaskbarPop/TaskbarPop.ico`，由 `scripts/make-icon.ps1` 產生，執行檔、設定視窗與右下角圖示共用。以 32×32 的座標為準，其他尺寸等比例：
+
+- 底板：從 (1,1) 到 (31,31)，圓角 7，顏色 `#0F6CBD`；外圍 1 格透明。
+- 白色橫線：從 (9,22) 到 (23,25)，圓角 1.5。
+- 三個白點：半徑 2.75，圓心 (7.5,15)、(16,9.5)、(24.5,15)。點和點、點和橫線之間都看得到底色。
+- 尺寸 16、20、24、32、40、48、64、256，每個尺寸各自畫，不是縮小。24 以下為了清楚，可以對齊像素：位置最多移 0.5 像素，半徑最多差 0.25 像素。
+
+## 右下角圖示
+
+- 只有常駐程式在執行時才有。常駐程式建立一個看不見的一般視窗接收圖示的訊息（純訊息視窗收不到 `TaskbarCreated`），用 `Shell_NotifyIcon` 放圖示，版本 4，用視窗加編號辨識，不用 GUID。不使用 WinForms。
+- 圖示取自執行檔，大小用主螢幕縮放下的小圖示大小（`SM_CXSMICON`）。提示文字 `TaskbarPop`。
+- 什麼時候放：`--background` 啟動時，準備工作排進閒置之後就放；由 `--group` 啟動時等 3 秒再放，不能拖慢第一次展開。3 秒從程式啟動算起，實測展開動畫約 1.0 到 1.15 秒後才開始，這樣動畫開始後至少 1.5 秒內不會放圖示。
+- 只有 `TASKBARPOP_HOME` 是預設位置時才放，判斷方式和開始功能表相同；環境變數 `TASKBARPOP_TRAY=1` 時任何位置都放，給檢查腳本用。
+- `Shell_NotifyIcon` 可能要等檔案總管，所以在背景執行緒依序呼叫，不能卡住展開動畫。
+- 放失敗時每 2 秒再試，最多試 30 次，成功就停，不顯示訊息。收到 `TaskbarCreated`（檔案總管重新啟動，或主螢幕縮放改變）時，先移除再重新放，重新取對應大小的圖示，試的次數重新算。
+- 圖示送來 `NIN_SELECT`（0x400）或 `NIN_KEYSELECT`（0x401）：打開設定視窗，已經開著就帶到最前面。`WM_CONTEXTMENU`（0x7B）：打開選單。其他的不處理。
+- 選單外觀和展開時的右鍵選單相同，主題與語言照設定，每次打開都重讀；兩個項目 `設定…`、`結束`，沒有勾選欄的空位。出現在滑鼠旁邊，不超出螢幕；用鍵盤打開時在圖示旁邊。按 Esc 或點別處會收起，所以打開前要先讓隱藏視窗成為前景視窗。用鍵盤關閉時把焦點還給通知區。
+- `結束`：不再詢問。先移除圖示，請設定視窗存好並關閉（和 `--exit` 相同的要求），再結束自己；設定視窗沒開或沒有回應都照樣結束。按下之後不再打開設定視窗，也不再放圖示。
+- 收到 `--exit`、或因為訊息視窗開著而直接結束時，也要先移除圖示。移除最多等 1 秒。
+- `scripts/verify-settings.ps1` 用 `Shell_NotifyIconGetRect` 查圖示在不在；程式結束而沒有移除圖示時它仍然查得到，所以也能檢查殘留。點選與右鍵用 `PostMessage` 送給自己的隱藏視窗，不去點使用者的工作列。

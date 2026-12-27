@@ -1,0 +1,130 @@
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using TaskbarPop.Core;
+
+namespace TaskbarPop.Tests;
+
+/// <summary>包進 exe 的 9 個 JSON 檔：和 Texts 的成員對得上，每一句都寫對。</summary>
+public class LocaleFileTests
+{
+    /// <summary>每個 key 有哪些參數，照 Texts.cs 的順序。</summary>
+    private static readonly OrderedDictionary<string, string[]> Members = new(
+        typeof(Texts).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .OrderBy(m => m.MetadataToken)
+            .Select(m => (Name: m.IsSpecialName ? m.Name["get_".Length..] : m.Name, Parameters: m.GetParameters().Select(p => p.Name!).ToArray()))
+            .Select(m => KeyValuePair.Create(char.ToLowerInvariant(m.Name[0]) + m.Name[1..], m.Parameters)));
+
+    public static TheoryData<string> EveryLanguage => [.. Languages.All.Select(l => Languages.ValueOf(l.Choice))];
+
+    private static byte[] Read(string language)
+    {
+        using var file = typeof(Texts).Assembly.GetManifestResourceStream($"Locales/{language}.json")!;
+        using var copy = new MemoryStream();
+        file.CopyTo(copy);
+        return copy.ToArray();
+    }
+
+    /// <summary>這種語言分單數與複數的句子。</summary>
+    private static string[] PluralsOf(string language) => language switch
+    {
+        "en" or "es" or "pt-BR" => ["appCount", "notAllAdded"],
+        "fr" or "de" => ["appCount", "notAllAdded", "roomForMore"],
+        _ => [],
+    };
+
+    /// <summary>每個問題一句，開頭是檔名與 key。</summary>
+    private static List<string> ProblemsIn(string language, string json)
+    {
+        var file = $"{language}.json";
+        using var document = JsonDocument.Parse(json);
+        var sentences = document.RootElement.EnumerateObject().Select(p => (Key: p.Name, Forms: Messages.Parse(p.Value.GetString()!))).ToList();
+        var keys = sentences.Select(s => s.Key).ToList();
+        var problems = new List<string>();
+        problems.AddRange(Members.Keys.Except(keys).Select(key => $"{file} 少了 {key}"));
+        problems.AddRange(keys.Except(Members.Keys).Select(key => $"{file} 多了 {key}"));
+        problems.AddRange(keys.CountBy(key => key).Where(k => k.Value > 1).Select(k => $"{file} 的 {k.Key} 重複了"));
+        if (problems.Count > 0)
+            return problems;
+        if (Members.Keys.Zip(keys).FirstOrDefault(k => k.First != k.Second) is { First: { } expected, Second: var actual })
+            problems.Add($"{file} 的順序不對：{actual} 的位置應該是 {expected}");
+
+        var references = sentences.ToDictionary(
+            s => s.Key, s => (s.Forms ?? []).SelectMany(parts => parts).Where(p => p.Kind == PartKind.Reference).Select(p => p.Value).ToHashSet());
+        bool LeadsTo(string from, string to, HashSet<string> seen) =>
+            references.GetValueOrDefault(from, []).Any(next => next == to || (seen.Add(next) && LeadsTo(next, to, seen)));
+        foreach (var (key, forms) in sentences)
+        {
+            if (forms is null)
+            {
+                problems.Add($"{file} 的 {key} 寫法有錯");
+                continue;
+            }
+            foreach (var used in forms.Select(parts => parts.Where(p => p.Kind == PartKind.Argument).Select(p => p.Value).ToList()))
+            {
+                problems.AddRange(used.Except(Members[key]).Select(name => $"{file} 的 {key} 沒有參數 {name}"));
+                problems.AddRange(Members[key].Except(used).Select(name => $"{file} 的 {key} 沒有用到 {name}"));
+            }
+            var expectedForms = PluralsOf(language).Contains(key) ? 2 : 1;
+            if (forms.Count != expectedForms)
+                problems.Add($"{file} 的 {key} 有 {forms.Count} 種寫法，應該是 {expectedForms} 種");
+            problems.AddRange(references[key].Where(r => !Members.ContainsKey(r)).Select(r => $"{file} 的 {key} 引用不存在的 {r}"));
+            problems.AddRange(references[key].Where(r => Members.TryGetValue(r, out var parameters) && parameters.Length > 0)
+                .Select(r => $"{file} 的 {key} 引用需要參數的 {r}"));
+            if (LeadsTo(key, key, []))
+                problems.Add($"{file} 的 {key} 引用到自己");
+        }
+        return problems;
+    }
+
+    [Fact]
+    public void Every_language_has_one_file() => Assert.Equal(
+        ["de", "en", "es", "fr", "ja", "ko", "pt-BR", "zh-Hans", "zh-Hant"],
+        typeof(Texts).Assembly.GetManifestResourceNames().Where(name => name.EndsWith(".json", StringComparison.Ordinal))
+            .Select(name => name["Locales/".Length..^".json".Length]).Order(StringComparer.Ordinal));
+
+    [Theory]
+    [MemberData(nameof(EveryLanguage))]
+    public void Every_sentence_matches_its_member(string language)
+    {
+        Assert.Equal(144, Members.Count);
+        Assert.Empty(ProblemsIn(language, Encoding.UTF8.GetString(Read(language))));
+    }
+
+    [Theory]
+    [InlineData("\"ok\": \"OK\",", "", "en.json 少了 ok")]
+    [InlineData("\"ok\": \"OK\",", "\"ok\": \"OK\", \"okay\": \"OK\",", "en.json 多了 okay")]
+    [InlineData("\"ok\": \"OK\",", "\"ok\": \"OK\", \"ok\": \"OK\",", "en.json 的 ok 重複了")]
+    [InlineData("\"pages\": \"Pages\",\n  \"groupsPage\": \"Groups\",", "\"groupsPage\": \"Groups\",\n  \"pages\": \"Pages\",",
+        "en.json 的順序不對：groupsPage 的位置應該是 pages")]
+    [InlineData("Names can have up to {max}", "Names can have up to {mx}", "en.json 的 nameTooLong 沒有參數 mx", "en.json 的 nameTooLong 沒有用到 max")]
+    [InlineData("{count} app | {count} apps", "One app | {count} apps", "en.json 的 appCount 沒有用到 count")]
+    [InlineData("{count} app | {count} apps", "{count} apps", "en.json 的 appCount 有 1 種寫法，應該是 2 種")]
+    [InlineData("Add {count}", "Add {count} | Add {count}", "en.json 的 addCount 有 2 種寫法，應該是 1 種")]
+    [InlineData("Add {count}", "Add {count", "en.json 的 addCount 寫法有錯")]
+    [InlineData("@:{'newGroup'}", "@:{'newGruop'}", "en.json 的 noGroups 引用不存在的 newGruop")]
+    [InlineData("@:{'newGroup'}", "@:{'noGroups'}", "en.json 的 noGroups 引用到自己")]
+    [InlineData("@:{'newGroup'}", "@:{'addCount'}", "en.json 的 noGroups 引用需要參數的 addCount")]
+    public void Mistakes_are_found(string text, string mistake, params string[] expected)
+    {
+        var json = Encoding.UTF8.GetString(Read("en")).ReplaceLineEndings("\n");
+        Assert.Contains(text, json);
+
+        Assert.Equal(expected, ProblemsIn("en", json.Replace(text, mistake)));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryLanguage))]
+    public void Only_no_break_spaces_are_escaped(string language)
+    {
+        var content = Read(language);
+        Assert.Equal((byte)'{', content[0]);
+        var json = Encoding.UTF8.GetString(content);
+
+        Assert.DoesNotContain("\u00A0", json);
+        // 前面有兩個反斜線的是文字裡的 \u，不是跳脫。
+        Assert.DoesNotMatch(@"(?<!\\)(?:\\\\)*\\u(?!00A0)", json);
+        Assert.Equal(language == "fr", Regex.IsMatch(json, @"(?<!\\)(?:\\\\)*\\u00A0"));
+    }
+}

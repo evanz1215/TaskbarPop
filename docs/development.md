@@ -1,0 +1,68 @@
+# Development
+
+**English** · [繁體中文](development.zh-Hant.md)
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and 64-bit Windows 11.
+
+```powershell
+dotnet test
+dotnet build -c Release
+pwsh scripts\verify.ps1
+pwsh scripts\verify-settings.ps1
+pwsh scripts\pack.ps1
+```
+
+## Build the installer
+
+`pack.ps1` packs the app together with .NET into `artifacts\TaskbarPop-Setup-<version>.exe`. It takes about half a minute and doesn't install anything. The version number is `Version` in `src/TaskbarPop/TaskbarPop.csproj`, so change it before you release. The first run downloads Inno Setup from nuget.org and keeps it in `artifacts`. Add `-Test` to make a test installer that can only install into the folder set in `TASKBARPOP_HOME`.
+
+## Check scripts
+
+Both scripts operate the real app with temporary settings, so don't touch the mouse or keyboard while they run. They start only after the PC has been idle for 10 seconds with no full-screen program in front. If that doesn't happen within 5 minutes, they stop with exit code 2.
+
+- `verify.ps1`: opening, closing and the right-click menu. It also measures response time and smoothness. Takes about a minute.
+- `verify-settings.ps1`: the three settings pages, the three themes, every way to open the window, starting in the background, the notification area icon and changing the language. Takes about three minutes and shows one extra notification area icon while it runs.
+  - `-Screenshots <folder>` saves a screenshot of each page.
+  - `-BackgroundOnly` checks only that the notification area icon appears and disappears. It takes about 10 seconds, opens no windows and doesn't take focus, so you can keep using the PC.
+  - `-LanguageOnly` checks only changing the language. It opens windows and takes focus, so it also waits for the PC to be idle.
+
+## Environment variables and logs
+
+- `TASKBARPOP_HOME`: use another folder and leave your real settings and Start menu alone. “Show on taskbar” isn't available and the notification area icon isn't shown.
+- `TASKBARPOP_TRAY=1`: show the notification area icon even when using another folder.
+- `TASKBARPOP_TRACE=1`: write frame intervals and response times to `trace.log` in the settings folder.
+- Errors are written to `error.log` in the settings folder.
+
+## Specifications
+
+The specifications are in Traditional Chinese: [app](spec.md), [settings window](settings-spec.md) and [languages](i18n-spec.md).
+
+## Translations
+
+The interface text is in `src/TaskbarPop/Locales`, one JSON file per language. The format is a subset of vue-i18n:
+
+```json
+{
+  "newGroup": "New group",
+  "noGroups": "No groups yet. Choose “@:{'newGroup'}” on the left to start.",
+  "appCount": "{count} app | {count} apps"
+}
+```
+
+Names in braces such as `{count}` are replaced with a number or name. `@:{'newGroup'}` inserts another message. ` | ` separates singular and plural. The full rules are in [i18n-spec.md](i18n-spec.md).
+
+### Change a translation
+
+1. Change only the text to the right of the colon in the JSON file.
+2. Run `dotnet test`. It finds missing messages and mistakes such as a misspelled `{count}`.
+3. If the term is in the glossary in `docs/i18n-spec.md`, change it there too. Some tests and `scripts/verify-settings.ps1` contain exact messages; a failing test tells you which one.
+4. If the README for that language mentions the text, update it. The English README is `README.md`; the others are in `docs/readme`.
+
+The JSON files are built into the program, so you need to build and install again to see the change.
+
+### Add a language
+
+1. Copy `en.json`, rename it to the language code (for example `it.json` for Italian) and translate it. `ownName` is the language's own name. `settingsTitle` is also the name of the settings shortcut, so it must differ from every other language.
+2. Register the language in `src/TaskbarPop/Core/Language.cs`. The comment above `Languages` lists what to add.
+3. Add a column to the glossary in `docs/i18n-spec.md`, and update the documents, tests and `scripts/verify-settings.ps1` where all languages are listed. `dotnet test` points out the tests that still need changes.
+4. Add `docs/readme/README.<code>.md` and link to it from the language list at the top of every README.
