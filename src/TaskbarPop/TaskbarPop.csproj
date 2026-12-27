@@ -9,7 +9,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>TaskbarPop.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Company>TaskbarPop</Company>
     <!-- 執行檔裡會記下原始碼的位置，換成固定的名稱，才不會帶到建置者電腦上的路徑。 -->
     <PathMap>$(MSBuildProjectDirectory)=/_/src/TaskbarPop</PathMap>

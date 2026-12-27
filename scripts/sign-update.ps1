@@ -1,4 +1,5 @@
 ﻿#Requires -Version 7.1
+
 <#
 .SYNOPSIS
 產生自動更新用的 TaskbarPop-update.json：安裝檔的版本、大小、SHA-256 與簽章。簽完用公鑰驗一次，不通過就停止，不留下檔案。

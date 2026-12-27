@@ -9,38 +9,53 @@ dotnet test
 dotnet build -c Release
 pwsh scripts\verify.ps1
 pwsh scripts\verify-settings.ps1
+pwsh scripts\verify-update.ps1
 pwsh scripts\pack.ps1
 ```
 
 `pack.ps1` 把程式連同 .NET 做成 `artifacts\TaskbarPop-Setup-<版本>.exe`，約半分鐘，不會安裝。版本號寫在 `src/TaskbarPop/TaskbarPop.csproj` 的 `Version`，發新版前先改它。第一次執行會從 nuget.org 下載 Inno Setup，只放在 `artifacts`。TaskbarPop 與 .NET 的授權聲明會裝在 `app\licenses`。加上 `-Test` 會做測試版，只能裝到 `TASKBARPOP_HOME` 指定的資料夾。
 
+它也會在安裝檔旁邊產生 `TaskbarPop-update.json`。已經安裝的程式靠這份簽過名的小檔知道有新版。簽章要用 PowerShell 7 執行，也要有私鑰（見[更新用的金鑰](#更新用的金鑰)）。少了任何一樣，照樣會做出安裝檔並顯示警告，但是不要發布它，因為已經安裝的程式沒辦法更新成那一版。
+
+## 更新用的金鑰
+
+已經安裝的程式只接受用私鑰簽過的更新。和私鑰成對的公鑰是 `src/TaskbarPop/Update/update-key.pub`，包在程式裡。
+
+- 私鑰在 `%USERPROFILE%\.taskbarpop-release\update-key.pem`。它沒有密碼，拿到檔案的人就能發布更新，所以要備份在安全的地方，不要給別人，也不要放進專案。
+- 這一對由 `scripts\new-update-key.ps1` 產生，這個專案已經做過了。其中一個檔案存在時，腳本就會停止。
+- 不要換掉這一對。換了之後，已經安裝的程式會拒絕所有的新版，每個人都要自己下載安裝檔更新。
+
 ## 發布新版
 
-1. 改 `src/TaskbarPop/TaskbarPop.csproj` 的 `Version`，例如 `1.0.1`。
-2. 執行 `dotnet test -c Release`，再執行 `verify.ps1` 與 `verify-settings.ps1`（見[檢查腳本](#檢查腳本)）。
+1. 改 `src/TaskbarPop/TaskbarPop.csproj` 的 `Version`，例如 `1.1.1`。要寫三段數字，而且比上一版大，已經安裝的程式才會當成新版。
+2. 執行 `dotnet test -c Release`，再執行 `verify.ps1`、`verify-settings.ps1` 與 `verify-update.ps1`（見[檢查腳本](#檢查腳本)）。
 3. 提交並上傳到 `main`。要在打包之前做，因為程式會記下自己是用哪一筆提交做的。
-4. 執行 `pwsh scripts\pack.ps1`，把新版裝在舊版上面試用。
-5. 建立附安裝檔的發布草稿，需要 [GitHub CLI](https://cli.github.com)：
+4. 執行 `pwsh scripts\pack.ps1`，確定也產生了 `artifacts\TaskbarPop-update.json`，再把新版裝在舊版上面試用。
+5. 建立發布草稿，附上這兩個檔案。它們要是同一次 `pack.ps1` 做的，標籤要是 `v` 加上版本號。需要 [GitHub CLI](https://cli.github.com)：
 
    ```powershell
-   gh release create v1.0.1 artifacts\TaskbarPop-Setup-1.0.1.exe --target main --title "TaskbarPop 1.0.1" --generate-notes --draft
+   gh release create v1.1.1 artifacts\TaskbarPop-Setup-1.1.1.exe artifacts\TaskbarPop-update.json --target main --title "TaskbarPop 1.1.1" --generate-notes --draft
    ```
 
-6. 在 GitHub 看過說明後發布草稿。README 的下載連結會自動指向最新版，不用改。
+6. 在 GitHub 看過說明後發布草稿。不要勾選測試版（pre-release）：已經安裝的程式只看最新版，草稿和測試版都不算。README 的下載連結也會自動指向最新版，不用改。
+7. 在裝了上一版的電腦打開一般頁，按「檢查更新」，確定找得到新版。其他電腦會在一天內找到。
 
 ## 檢查腳本
 
-兩支檢查腳本都用暫存設定檔實際操作，過程中不要動滑鼠和鍵盤。電腦閒置 10 秒、前景也不是全螢幕程式時才會開始；等 5 分鐘還等不到就不執行，結束代碼是 2：
+`verify.ps1` 與 `verify-settings.ps1` 都用暫存設定檔實際操作，過程中不要動滑鼠和鍵盤。電腦閒置 10 秒、前景也不是全螢幕程式時才會開始；等 5 分鐘還等不到就不執行，結束代碼是 2：
 
 - `verify.ps1`：展開、收合、右鍵選單、開著的 App 的小點、切換到它的視窗、開新視窗（Shift、中鍵與選單）與停留提示，並量反應時間與流暢度，約需一分半鐘。和開著的 App 有關的都用腳本自己編譯的小程式檢查，不碰你的 App。
 - `verify-settings.ps1`：設定視窗的三個頁面、三種主題、各個入口、背景啟動、右下角的圖示與換語言，約需三分鐘。過程中右下角會暫時多一個圖示。加上 `-Screenshots <資料夾>` 會把各頁截圖存下來。加上 `-BackgroundOnly` 只檢查右下角的圖示會不會出現與消失，約十秒，不開視窗也不搶焦點，執行時可以照常用電腦。加上 `-LanguageOnly` 只檢查換語言，會開視窗也會搶焦點，所以一樣要等電腦閒置。
 
+`verify-update.ps1` 檢查自動更新：真的把測試版從 9.0.0 更新到 9.0.1，也檢查取消、安裝檔被改過、裝不了、斷電與解除安裝。包含打包兩個測試版約需四分鐘。它在看不見的桌面執行，只連 127.0.0.1，執行時可以照常用電腦。要用 PowerShell 7.3 以上；使用計量付費的網路時，自動更新的檢查會失敗。加上 `-Packages <資料夾>` 會把兩個測試版留在那裡，下次不用再打包；改了程式之後要換一個資料夾。
+
 規格：[程式](spec.md)、[設定視窗](settings-spec.md)、[多國語言](i18n-spec.md)。規格、程式註解與提交訊息都是繁體中文，程式裡的名稱用英文。
 
-- 環境變數 `TASKBARPOP_HOME`：改用別的資料夾，不碰正式的設定與開始功能表，所以也不能勾選「顯示在工作列」，右下角也不放圖示。
+- 環境變數 `TASKBARPOP_HOME`：改用別的資料夾，不碰正式的設定與開始功能表，所以也不能勾選「顯示在工作列」，右下角不放圖示，也沒有更新功能。
 - 環境變數 `TASKBARPOP_TRAY=1`：用別的資料夾執行時也放右下角的圖示。
 - 環境變數 `TASKBARPOP_TRACE=1`：把每次動畫的畫面間隔與反應時間記到資料夾裡的 `trace.log`。
-- 程式出錯時，內容會寫在資料夾裡的 `error.log`。
+- 程式出錯時，內容會寫在資料夾裡的 `error.log`。更新沒有裝好時，安裝檔的記錄是 `updates\install.log`。
+- 只有裝在 `%USERPROFILE%\.taskbarpop\app` 的那一份才會更新。從 `bin` 執行時完全不連網路，一般頁也不顯示更新的設定。`pack.ps1 -Test` 做的測試版另外會讀 `TASKBARPOP_UPDATE_` 開頭的環境變數，見 `UpdateTestBuild.cs`。
 
 ## 改翻譯與加語言
 

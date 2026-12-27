@@ -34,7 +34,13 @@ Vous pouvez passer les deux dernières et y revenir plus tard dans la fenêtre d
 
 TaskbarPop reste actif en arrière-plan et affiche une icône bleue à trois points blancs à l’extrémité droite de la barre des tâches. Windows peut la masquer sous « ^ ». Faites-la glisser à l’extérieur pour la voir en permanence.
 
-**Pour mettre à jour,** lancez le nouveau programme d’installation. Vos groupes, vos paramètres et les icônes épinglées sont conservés.
+## Mises à jour
+
+TaskbarPop se connecte à GitHub une fois par jour pour rechercher une nouvelle version. Il la télécharge, puis l’installe quand vous n’avez pas utilisé le PC depuis 5 minutes et qu’aucune application n’est en plein écran. Vos groupes, vos paramètres et les icônes épinglées sont conservés. Sur une connexion limitée, il ne recherche et ne télécharge rien de lui-même.
+
+- **Pour désactiver cette option :** ouvrez la fenêtre des paramètres, choisissez « Général » et désactivez « Mettre à jour automatiquement ». TaskbarPop ne se connecte alors plus de lui-même.
+- **Pour mettre à jour tout de suite :** choisissez « Rechercher les mises à jour » sur la même page, puis « Mettre à jour ». Cela fonctionne aussi quand les mises à jour automatiques sont désactivées.
+- **Pour mettre à jour à la main :** téléchargez le programme d’installation depuis la [dernière version](../../../../releases/latest) et lancez-le. Faites-le une fois si vous avez la version 1.0.0, qui ne se met pas à jour toute seule. Cela répare aussi TaskbarPop après une coupure de courant pendant une mise à jour.
 
 ## Placer un groupe dans la barre des tâches
 
@@ -66,7 +72,7 @@ Les modifications sont enregistrées automatiquement et s’appliquent à la pro
 
 - **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe.
 - **Apparence :** choisissez le style, l’animation et le thème, avec un aperçu.
-- **Général :** choisissez la langue, si TaskbarPop démarre avec Windows et si un clic sur une application ouverte bascule vers sa fenêtre.
+- **Général :** choisissez la langue, si TaskbarPop démarre avec Windows, si un clic sur une application ouverte bascule vers sa fenêtre et si TaskbarPop se met à jour automatiquement.
 
 Si vous renommez un groupe déjà épinglé, désépinglez-le puis épinglez-le de nouveau pour mettre à jour son nom dans la barre des tâches.
 
@@ -108,7 +114,7 @@ Les changements d’applications apparaissent à la prochaine ouverture du group
 
 TaskbarPop sauvegarde `groups.json` dans `%USERPROFILE%\.taskbarpop\backups` avant de le modifier depuis la fenêtre des paramètres. Les commentaires et la mise en forme du fichier sont alors perdus.
 
-Le style, l’animation, le thème, la langue et l’effet d’un clic sur une application ouverte se trouvent dans `settings.json`, dans le même dossier :
+Le style, l’animation, le thème, la langue, l’effet d’un clic sur une application ouverte et les mises à jour automatiques se trouvent dans `settings.json`, dans le même dossier :
 
 | Paramètre | Valeurs |
 |---|---|
@@ -117,6 +123,7 @@ Le style, l’animation, le thème, la langue et l’effet d’un clic sur une a
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `autoUpdate` | `on`, `off` |
 
 ## Désinstallation
 

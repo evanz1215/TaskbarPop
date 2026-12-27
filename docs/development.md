@@ -9,6 +9,7 @@ dotnet test
 dotnet build -c Release
 pwsh scripts\verify.ps1
 pwsh scripts\verify-settings.ps1
+pwsh scripts\verify-update.ps1
 pwsh scripts\pack.ps1
 ```
 
@@ -16,36 +17,51 @@ pwsh scripts\pack.ps1
 
 `pack.ps1` packs the app together with .NET into `artifacts\TaskbarPop-Setup-<version>.exe`. It takes about half a minute and doesn't install anything. The version number is `Version` in `src/TaskbarPop/TaskbarPop.csproj`, so change it before you release. The first run downloads Inno Setup from nuget.org and keeps it in `artifacts`. The license notices for TaskbarPop and .NET are installed in `app\licenses`. Add `-Test` to make a test installer that can only install into the folder set in `TASKBARPOP_HOME`.
 
+It also writes `TaskbarPop-update.json` next to the installer. Installed copies read this small signed file to find out about a new version. Signing needs PowerShell 7 and the private key (see [The update key](#the-update-key)). Without them you still get an installer and a warning, but don't publish that installer: installed copies couldn't update to it.
+
+## The update key
+
+Installed copies only accept an update that is signed with the private key matching `src/TaskbarPop/Update/update-key.pub`, which is built into the app.
+
+- The private key is `%USERPROFILE%\.taskbarpop-release\update-key.pem`. It has no password, so anyone who has the file can publish an update. Keep a backup in a safe place, and don't share it or add it to the project.
+- `scripts\new-update-key.ps1` creates the pair. It has already been done for this project, and the script stops if either file exists.
+- Don't replace the pair. Copies that are already installed would refuse every later update, and everyone would have to install the new version by hand.
+
 ## Release a new version
 
-1. Change `Version` in `src/TaskbarPop/TaskbarPop.csproj`, for example to `1.0.1`.
-2. Run `dotnet test -c Release`, then `verify.ps1` and `verify-settings.ps1` (see [Check scripts](#check-scripts)).
+1. Change `Version` in `src/TaskbarPop/TaskbarPop.csproj`, for example to `1.1.1`. Use three numbers, and make it higher than the last release, or installed copies won't see it as new.
+2. Run `dotnet test -c Release`, then `verify.ps1`, `verify-settings.ps1` and `verify-update.ps1` (see [Check scripts](#check-scripts)).
 3. Commit and push to `main`. Do this before you build the installer, because the app records the commit it was built from.
-4. Run `pwsh scripts\pack.ps1`, then install the new version over the old one and try it.
-5. Create a draft release with the installer attached. This needs the [GitHub CLI](https://cli.github.com):
+4. Run `pwsh scripts\pack.ps1`. Check that it also made `artifacts\TaskbarPop-update.json`, then install the new version over the old one and try it.
+5. Create a draft release with both files attached. They must come from the same run of `pack.ps1`, and the tag must be `v` and the version number. This needs the [GitHub CLI](https://cli.github.com):
 
    ```powershell
-   gh release create v1.0.1 artifacts\TaskbarPop-Setup-1.0.1.exe --target main --title "TaskbarPop 1.0.1" --generate-notes --draft
+   gh release create v1.1.1 artifacts\TaskbarPop-Setup-1.1.1.exe artifacts\TaskbarPop-update.json --target main --title "TaskbarPop 1.1.1" --generate-notes --draft
    ```
 
-6. Check the notes on GitHub and publish the draft. The download links in the READMEs always open the latest release, so they don't need to change.
+6. Check the notes on GitHub and publish the draft. Don't mark it as a pre-release: installed copies only look at the latest release, which doesn't include drafts and pre-releases. The download links in the READMEs also open the latest release, so they don't need to change.
+7. On a PC with the previous version, open the General page, choose “Check for updates” and check that it finds the new version. Other PCs find it within a day.
 
 ## Check scripts
 
-Both scripts operate the real app with temporary settings, so don't touch the mouse or keyboard while they run. They start only after the PC has been idle for 10 seconds with no full-screen program in front. If that doesn't happen within 5 minutes, they stop with exit code 2.
+`verify.ps1` and `verify-settings.ps1` operate the real app with temporary settings, so don't touch the mouse or keyboard while they run. They start only after the PC has been idle for 10 seconds with no full-screen program in front. If that doesn't happen within 5 minutes, they stop with exit code 2.
 
 - `verify.ps1`: opening, closing, the right-click menu, the dots under open apps, switching to their windows and opening a new one (Shift + click, middle-click and the menu), and the hint that appears when the pointer rests on an open app. It also measures response time and smoothness. Takes about a minute and a half. Everything about open apps is checked with a small program that the script compiles itself, so your own apps are left alone.
 - `verify-settings.ps1`: the three settings pages, the three themes, every way to open the window, starting in the background, the notification area icon and changing the language. Takes about three minutes and shows one extra notification area icon while it runs.
   - `-Screenshots <folder>` saves a screenshot of each page.
   - `-BackgroundOnly` checks only that the notification area icon appears and disappears. It takes about 10 seconds, opens no windows and doesn't take focus, so you can keep using the PC.
   - `-LanguageOnly` checks only changing the language. It opens windows and takes focus, so it also waits for the PC to be idle.
+- `verify-update.ps1`: updates a test build from 9.0.0 to 9.0.1, and checks canceling, a changed installer, installs that fail, power loss and uninstalling. Takes about four minutes, including packing the two test installers. It runs on a hidden desktop and only connects to 127.0.0.1, so you can keep using the PC. It needs PowerShell 7.3. On a metered connection, the checks for automatic updates fail.
+  - `-Packages <folder>` keeps the two test installers in that folder and uses them again next time. Use a new folder after you change the app.
 
 ## Environment variables and logs
 
-- `TASKBARPOP_HOME`: use another folder and leave your real settings and Start menu alone. “Show on taskbar” isn't available and the notification area icon isn't shown.
+- `TASKBARPOP_HOME`: use another folder and leave your real settings and Start menu alone. “Show on taskbar” isn't available, the notification area icon isn't shown and there are no updates.
 - `TASKBARPOP_TRAY=1`: show the notification area icon even when using another folder.
 - `TASKBARPOP_TRACE=1`: write frame intervals and response times to `trace.log` in the settings folder.
-- Errors are written to `error.log` in the settings folder.
+- Errors are written to `error.log` in the settings folder. After an update that failed, the installer's log is `updates\install.log`.
+
+Only the copy installed in `%USERPROFILE%\.taskbarpop\app` updates itself. When you run the app from `bin`, it never goes online and the General page doesn't show the update settings. Test installers made with `pack.ps1 -Test` read a few more variables that start with `TASKBARPOP_UPDATE_`; see `UpdateTestBuild.cs`.
 
 ## Specifications
 
