@@ -2,24 +2,43 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
 using TaskbarPop.Core;
+using TaskbarPop.Host;
 using TaskbarPop.Shell;
 
 namespace TaskbarPop.UI;
 
-/// <summary>管理目前展開的群組：開啟、收合、啟動 App 與儲存風格。只在 UI 執行緒使用。</summary>
+/// <summary>管理目前展開的群組：開啟、收合、切換或啟動 App 與儲存風格。只在 UI 執行緒使用。</summary>
 internal sealed class PopController
 {
     private readonly ToggleGate _gate = new();
     private readonly Dictionary<PopItem, PopIcon> _icons = [];
+    private readonly Dictionary<PopItem, AppIdentity> _identities = [];
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private readonly Action<string> _showMessage;
+    private readonly Func<IReadOnlyList<PopItem>, CancellationToken, Task<WindowSearch>> _search;
+    private readonly Func<nint, bool> _switchTo;
+    private readonly Func<PopItem, LaunchResult> _launch;
+    private readonly Func<bool>? _isShiftDown;
     private FanWindow? _window;
     private int _request;
     private int _busy;
     private CancellationTokenSource? _preparing;
     private bool _rehearsed;
 
-    public PopController(Action<string> showMessage) => _showMessage = showMessage;
+    /// <summary>showMessage 以外的參數是測試用的替身。</summary>
+    public PopController(
+        Action<string> showMessage,
+        Func<IReadOnlyList<PopItem>, CancellationToken, Task<WindowSearch>>? search = null,
+        Func<nint, bool>? switchTo = null,
+        Func<PopItem, LaunchResult>? launch = null,
+        Func<bool>? isShiftDown = null)
+    {
+        _showMessage = showMessage;
+        _search = search ?? WindowSwitcher.SearchAsync;
+        _switchTo = switchTo ?? WindowSwitcher.SwitchTo;
+        _launch = launch ?? (item => AppLauncher.Launch(item));
+        _isShiftDown = isShiftDown;
+    }
 
     /// <summary>沒有視窗、沒有正在啟動的 App，也沒有等待回應的訊息。</summary>
     public event Action? Idle;
@@ -48,10 +67,11 @@ internal sealed class PopController
                 return;
             _window?.Collapse();
 
+            var running = FindRunningAsync(group.Items);
             var anchor = await TaskbarLocator.LocateAsync(group.Id);
             // 等待期間又點了一次，以最後一次為準。
             if (request == _request)
-                Open(group, anchor, requested, launched);
+                CreateWindow(group, anchor, requested, launched, running).Open();
         }
         finally
         {
@@ -59,8 +79,12 @@ internal sealed class PopController
         }
     }
 
-    /// <summary>設定檔變了，圖示也重新載入。</summary>
-    public void ForgetIcons() => _icons.Clear();
+    /// <summary>設定檔變了，圖示與項目的身分也重新載入。</summary>
+    public void ForgetIcons()
+    {
+        _icons.Clear();
+        _identities.Clear();
+    }
 
     /// <summary>發生沒處理到的錯誤時，把畫面上的東西收掉。</summary>
     public void Abandon()
@@ -70,7 +94,7 @@ internal sealed class PopController
     }
 
     /// <summary>
-    /// 趁閒置先載入圖示，並在螢幕外完整展開與收合一次，使用者第一次點擊才不會卡。
+    /// 趁閒置先載入圖示、查好項目的身分，並在螢幕外完整展開與收合一次，使用者第一次點擊才不會卡。
     /// 收到開啟要求就立刻停下，等下次閒置再繼續。
     /// </summary>
     public async Task PrepareAsync(IReadOnlyList<PopGroup> groups)
@@ -84,6 +108,10 @@ internal sealed class PopController
             var missing = groups.SelectMany(g => g.Items).Distinct().Where(i => !_icons.ContainsKey(i)).ToList();
             foreach (var (item, icon) in await LoadIconsAsync(missing, stop.Token))
                 _icons.TryAdd(item, icon);
+            // 第一次列視窗特別慢，查身分時會順便列一次，結果用不到。
+            var items = groups.SelectMany(g => g.Items).ToList();
+            if (!stop.IsCancellationRequested && !items.All(_identities.ContainsKey))
+                await FindRunningAsync(items, stop.Token);
             if (_rehearsed || stop.IsCancellationRequested)
                 return;
             var anchor = await TaskbarLocator.LocateAsync(groups[0].Id);
@@ -101,7 +129,7 @@ internal sealed class PopController
 
     private async Task<bool> RehearseAsync(PopGroup group, PopAnchor anchor, CancellationToken stop)
     {
-        var window = CreateWindow(group, anchor, Stopwatch.GetTimestamp(), null, rehearsal: true);
+        var window = BuildWindow(group, anchor, Stopwatch.GetTimestamp(), null, rehearsal: true);
         var closed = new TaskCompletionSource();
         window.Closed += (_, _) => closed.SetResult();
         using var yield = stop.Register(window.Close);
@@ -147,21 +175,24 @@ internal sealed class PopController
         return done.Task;
     }
 
-    private FanWindow CreateWindow(PopGroup group, PopAnchor anchor, long requested, long? launched, bool rehearsal)
+    private FanWindow BuildWindow(PopGroup group, PopAnchor anchor, long requested, long? launched, bool rehearsal)
     {
         var settings = PopSettings.Load(AppPaths.SettingsFile);
         return new(group, [.. group.Items.Select(IconFor)], settings,
-            PopTheme.Current(settings.Theme), anchor, SystemParameters.ClientAreaAnimation, requested)
+            PopTheme.Current(settings.Theme), anchor, SystemParameters.ClientAreaAnimation, requested, _isShiftDown)
         {
             Launched = launched,
             IsRehearsal = rehearsal,
         };
     }
 
-    private void Open(PopGroup group, PopAnchor anchor, long requested, long? launched)
+    /// <summary>建立視窗並接好事件，還不顯示。</summary>
+    /// <param name="running">FindRunningAsync 的結果；可以還沒查完，查完時小點才出現。</param>
+    internal FanWindow CreateWindow(
+        PopGroup group, PopAnchor anchor, long requested, long? launched, Task<IReadOnlyDictionary<PopItem, nint>> running)
     {
-        var window = CreateWindow(group, anchor, requested, launched, rehearsal: false);
-        window.ItemChosen += Launch;
+        var window = BuildWindow(group, anchor, requested, launched, rehearsal: false);
+        window.ItemChosen += SwitchOrLaunch;
         window.StyleChosen += SaveStyle;
         window.SettingsRequested += () => SettingsRequested?.Invoke(group.Id);
         window.Dismissed += () => _gate.OnClosedByDeactivation(
@@ -174,7 +205,43 @@ internal sealed class PopController
         };
         _window = window;
         Hold();
-        window.Open();
+        ShowRunning(window, running);
+        return window;
+    }
+
+    // async void：例外才會交給 DispatcherUnhandledException 記錄。
+    private static async void ShowRunning(FanWindow window, Task<IReadOnlyDictionary<PopItem, nint>> running) =>
+        window.SetRunning(await running);
+
+    /// <summary>項目裡開著的 App，以及點它時要切換到的視窗。查詢失敗時當作都沒開，不丟例外。</summary>
+    internal async Task<IReadOnlyDictionary<PopItem, nint>> FindRunningAsync(
+        IReadOnlyList<PopItem> items, CancellationToken stop = default)
+    {
+        var running = new Dictionary<PopItem, nint>();
+        try
+        {
+            // 等待期間可能會清掉暫存的身分，所以先留一份。
+            var identities = new Dictionary<PopItem, AppIdentity>();
+            foreach (var item in items)
+            {
+                if (_identities.TryGetValue(item, out var known))
+                    identities[item] = known;
+            }
+            var found = await _search([.. items.Distinct().Where(i => !identities.ContainsKey(i))], stop);
+            foreach (var (item, identity) in found.Identities)
+                identities[item] = _identities[item] = identity;
+            foreach (var (item, identity) in identities)
+            {
+                if (WindowMatch.Choose(found.Windows, identity) is { } window)
+                    running[item] = window.Handle;
+            }
+        }
+        // 查詢會用到別的程式與 Windows 的元件，會丟出各種例外，無法逐一列出。
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex);
+        }
+        return running;
     }
 
     private PopIcon IconFor(PopItem item)
@@ -190,13 +257,19 @@ internal sealed class PopController
         return new PopIcon(image, IconTone.IsPale(image));
     }
 
+    private void SwitchOrLaunch(PopItem item, nint? window)
+    {
+        if (window is not { } open || !_switchTo(open))
+            Launch(item);
+    }
+
     private void Launch(PopItem item)
     {
         Hold();
         // 啟動時可能停在 UAC 視窗，放在別的執行緒收合動畫才不會卡住；ShellExecute 需要 STA。
         var thread = new Thread(() =>
         {
-            var result = AppLauncher.Launch(item);
+            var result = _launch(item);
             _dispatcher.BeginInvoke(() =>
             {
                 if (result.Message is { } message)

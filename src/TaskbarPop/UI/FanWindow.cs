@@ -15,6 +15,7 @@ internal sealed class FanWindow : Window
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(30);
     private const double NudgeSeconds = 0.1;
+    private const int ShiftKey = 0x10;
 
     private enum Phase { Opening, Open, Closing }
 
@@ -24,6 +25,7 @@ internal sealed class FanWindow : Window
     private readonly PopAnchor _anchor;
     private readonly bool _animate;
     private readonly long _requested;
+    private readonly Func<bool> _isShiftDown;
     private readonly DispatcherTimer _poll;
     private readonly PressWatch _presses = new(NativeMethods.GetAsyncKeyState);
     private readonly List<FrameTrace> _traces = [];
@@ -31,6 +33,7 @@ internal sealed class FanWindow : Window
     private FanView _view;
     private ContextMenu _menu;
     private PopSettings _settings;
+    private IReadOnlyDictionary<PopItem, nint> _running = new Dictionary<PopItem, nint>();
     private Phase _phase;
     private bool _hadForeground;
     private WarmUp? _warmUp;
@@ -41,9 +44,12 @@ internal sealed class FanWindow : Window
     private long _lastFrameAt;
 
     /// <param name="requested">收到開啟要求時的 Stopwatch 時間，用來記錄開啟耗時。</param>
+    /// <param name="isShiftDown">現在有沒有按住 Shift，測試用。</param>
     public FanWindow(PopGroup group, IReadOnlyList<PopIcon> icons, PopSettings settings, PopTheme theme,
-        PopAnchor anchor, bool animate, long requested)
+        PopAnchor anchor, bool animate, long requested, Func<bool>? isShiftDown = null)
     {
+        // 視窗不一定拿得到焦點，所以直接問按鍵現在的狀態。
+        _isShiftDown = isShiftDown ?? (() => NativeMethods.GetAsyncKeyState(ShiftKey) < 0);
         (Group, _icons, _theme, _anchor, _animate, _requested) = (group, icons, theme, anchor, animate, requested);
         _frame = FanFrame.Compute(group.Items.Count, anchor);
 
@@ -82,7 +88,8 @@ internal sealed class FanWindow : Window
 
     public bool IsCollapsing => _phase == Phase.Closing;
 
-    public event Action<PopItem>? ItemChosen;
+    /// <summary>使用者選了 App；第二個參數是要切換到的視窗，null 代表要啟動。</summary>
+    public event Action<PopItem, nint?>? ItemChosen;
 
     public event Action<PopStyle>? StyleChosen;
 
@@ -124,14 +131,41 @@ internal sealed class FanWindow : Window
         _poll.Start();
     }
 
+    /// <summary>
+    /// 開著的 App 與點它時要切換到的視窗，畫上小點。查詢可能比展開慢，隨時可以呼叫；已經在收合就不理會。
+    /// </summary>
+    public void SetRunning(IReadOnlyDictionary<PopItem, nint> running)
+    {
+        if (_phase == Phase.Closing)
+            return;
+        _running = running;
+        MarkRunning(_view);
+    }
+
+    private void MarkRunning(FanView view)
+    {
+        foreach (var item in view.Items)
+            item.IsRunning = _running.ContainsKey(item.Item);
+    }
+
     public void Collapse()
     {
         if (_phase == Phase.Closing)
             return;
+        StopResponding();
+        PlayClosing();
+    }
+
+    private void StopResponding()
+    {
         _phase = Phase.Closing;
         _poll.Stop();
         _menu.IsOpen = false;
         _view.BeginClosing();
+    }
+
+    private void PlayClosing()
+    {
         if (_animate)
             StartMoving("收合");
         else
@@ -211,6 +245,7 @@ internal sealed class FanWindow : Window
             item.ContextMenu = menu;
             item.Click += (_, _) => Choose(item.Item);
         }
+        MarkRunning(view);
         Content = view;
         return (view, menu);
     }
@@ -219,8 +254,13 @@ internal sealed class FanWindow : Window
     {
         if (_phase == Phase.Closing)
             return;
-        Collapse();
-        ItemChosen?.Invoke(item);
+        nint? window = _settings.WhenRunning == RunningChoice.Switch && !_isShiftDown() && _running.TryGetValue(item, out var found)
+            ? found
+            : null;
+        StopResponding();
+        // 沒有動畫時 PlayClosing 會立刻關閉視窗，之後 Windows 就不允許切換到別的視窗，所以要先通知。
+        ItemChosen?.Invoke(item, window);
+        PlayClosing();
     }
 
     private void OpenSettings()
