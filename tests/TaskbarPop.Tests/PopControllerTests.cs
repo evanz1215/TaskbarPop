@@ -76,12 +76,33 @@ public class PopControllerTests
 
         public PopController Controller { get; }
 
-        public TaskCompletionSource<WindowSearch> Search { get; } = new();
+        /// <summary>接下來的查詢會得到的結果。</summary>
+        public TaskCompletionSource<WindowSearch> Search { get; set; } = new();
 
         /// <summary>每次查詢時還不知道身分的項目。</summary>
         public List<PopItem[]> Searched { get; } = [];
 
         public FanWindow Create() => Controller.CreateWindow(Group, Anchor, 0, null, Controller.FindRunningAsync(Group.Items));
+
+        /// <summary>展開再關掉，傳回哪些項目有小點。</summary>
+        public bool[] DotsOnce()
+        {
+            var window = Create();
+            Ui.Settle();
+            var dots = Dots(window);
+            window.Close();
+            return dots;
+        }
+
+        /// <summary>
+        /// 閒置一次。要先展開過，圖示都載入了才會直接開始查詢；查詢開始後就叫停，不做預演，所以不會開視窗。
+        /// </summary>
+        public Task Rest()
+        {
+            var preparing = Controller.PrepareAsync([Group]);
+            Controller.Abandon();
+            return preparing;
+        }
 
         /// <summary>點一下，等到全部做完，傳回依序叫了哪些替身。</summary>
         public string[] Click(FanWindow window, int index)
@@ -195,6 +216,69 @@ public class PopControllerTests
         _ = pop.Controller.FindRunningAsync(Group.Items);
 
         Assert.Equal([[A, B], [], [A, B]], pop.Searched);
+    });
+
+    /// <summary>甲的視窗 11 開著，這次查到的身分只有 identities。</summary>
+    private static TaskCompletionSource<WindowSearch> Found(params (PopItem Item, AppIdentity Identity)[] identities)
+    {
+        var search = new TaskCompletionSource<WindowSearch>();
+        search.SetResult(OnlyA with { Identities = identities.ToDictionary(i => i.Item, i => i.Identity) });
+        return search;
+    }
+
+    private static readonly AppIdentity NotFound = new(null, null, NotFound: true);
+
+    [Fact]
+    public void Item_that_was_not_found_is_looked_up_again_when_idle_but_not_when_opening() => Run("{}", () =>
+    {
+        var pop = new Pop { Search = Found((A, NotFound), (B, new(B.AppId, null))) };
+        Assert.Equal([false, false], pop.DotsOnce());
+        pop.Search = Found();
+        Assert.Equal([false, false], pop.DotsOnce());
+        Assert.Equal([[A, B], []], pop.Searched);
+
+        pop.Search = Found((A, new(A.AppId, null)));
+        var resting = pop.Rest();
+        Ui.Until(() => resting.IsCompleted, "閒置時重查完");
+        Assert.Equal([[A, B], [], [A]], pop.Searched);
+
+        pop.Search = Found();
+        Assert.Equal([true, false], pop.DotsOnce());
+        Assert.Equal([[A, B], [], [A], []], pop.Searched);
+    });
+
+    [Fact]
+    public void Nothing_is_looked_up_when_idle_once_everything_is_found() => Run("{}", () =>
+    {
+        var pop = new Pop { Search = Found((A, NotFound), (B, AppIdentity.None)) };
+        pop.DotsOnce();
+        pop.Search = Found((A, new(A.AppId, null)));
+
+        for (var i = 0; i < 2; i++)
+        {
+            var resting = pop.Rest();
+            Ui.Until(() => resting.IsCompleted, "閒置的工作做完");
+        }
+
+        Assert.Equal([[A, B], [A]], pop.Searched);
+    });
+
+    [Fact]
+    public void Group_opened_during_the_second_lookup_does_not_wait_for_it() => Run("{}", () =>
+    {
+        var pop = new Pop { Search = Found((A, NotFound), (B, new(B.AppId, null))) };
+        pop.DotsOnce();
+        var slow = pop.Search = new();
+        var resting = pop.Rest();
+
+        pop.Search = Found();
+        Assert.Equal([false, false], pop.DotsOnce());
+        Assert.Equal([[A, B], [A], []], pop.Searched);
+        Assert.False(resting.IsCompleted);
+
+        slow.SetResult(OnlyA with { Identities = new Dictionary<PopItem, AppIdentity> { [A] = new(A.AppId, null) } });
+        Ui.Until(() => resting.IsCompleted, "閒置時重查完");
+        Assert.Equal([true, false], pop.DotsOnce());
     });
 
     /* ---------- 真的查詢與切換 ---------- */

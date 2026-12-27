@@ -9,7 +9,9 @@ internal sealed record OpenWindow(nint Handle, string? Id, string? Exe, bool IsT
 /// <param name="Target">啟動目標的完整路徑。</param>
 /// <param name="HasArguments">啟動目標帶參數，同一個執行檔可能是好幾個不同的項目。</param>
 /// <param name="IsPath">項目是用路徑加入的，不是 appId。</param>
-internal sealed record AppIdentity(string? Id, string? Target, bool HasArguments = false, bool IsPath = false)
+/// <param name="NotFound">這次沒查到，例如網路上的捷徑暫時連不上，之後要再查。</param>
+internal sealed record AppIdentity(
+    string? Id, string? Target, bool HasArguments = false, bool IsPath = false, bool NotFound = false)
 {
     public static AppIdentity None { get; } = new(null, null);
 }

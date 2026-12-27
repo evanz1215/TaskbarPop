@@ -54,7 +54,7 @@ internal sealed class OpenWindows : IDisposable
         return [.. all.Where(window => IsWindowVisible(window) && WindowMatch.IsOnTaskbar(TraitsOf(window))).Select(Describe)];
     }
 
-    /// <summary>項目不存在或讀不到時，查不到的部分是 null。</summary>
+    /// <summary>項目不存在或讀不到時，查不到的部分是 null，並標示 NotFound；可能只是暫時的。</summary>
     public AppIdentity IdentityOf(PopItem item)
     {
         if (item.AppId is not null)
@@ -62,10 +62,19 @@ internal sealed class OpenWindows : IDisposable
             var appId = WithRealPath(item.AppId);
             return WithItem(ShellTarget.For(item), shellItem => new AppIdentity(
                 appId, TextOf(shellItem, LinkTarget), HasArguments: TextOf(shellItem, LinkArguments) is not null))
-                ?? new AppIdentity(appId, null);
+                ?? new AppIdentity(appId, null, NotFound: true);
         }
 
-        var path = ShellTarget.For(item);
+        string path;
+        try
+        {
+            path = ShellTarget.For(item);
+        }
+        // 路徑含空字元或太長，再查也不會有結果；不能讓它影響同一次查詢的其他項目。
+        catch (Exception ex) when (ex is ArgumentException or PathTooLongException)
+        {
+            return AppIdentity.None;
+        }
         if (ShellTarget.IsUrl(item) || Directory.Exists(path))
             return AppIdentity.None;
         if (IsExe(path))
@@ -105,10 +114,10 @@ internal sealed class OpenWindows : IDisposable
         {
             info = ShortcutWriter.Read(path);
         }
-        // 檔案不見了或內容壞掉時會丟出各種例外，都當作沒開。
+        // 檔案不見了、內容壞掉或網路連不上時會丟出各種例外，都先當作沒開。
         catch (Exception)
         {
-            return AppIdentity.None;
+            return AppIdentity.None with { NotFound = true };
         }
         var target = Environment.ExpandEnvironmentVariables(info.Target);
         if (!IsExe(target))

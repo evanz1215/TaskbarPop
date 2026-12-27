@@ -94,7 +94,7 @@ internal sealed class PopController
     }
 
     /// <summary>
-    /// 趁閒置先載入圖示、查好項目的身分，並在螢幕外完整展開與收合一次，使用者第一次點擊才不會卡。
+    /// 趁閒置先載入圖示、查好項目的身分（上次沒查到的再查一次），並在螢幕外完整展開與收合一次，使用者第一次點擊才不會卡。
     /// 收到開啟要求就立刻停下，等下次閒置再繼續。
     /// </summary>
     public async Task PrepareAsync(IReadOnlyList<PopGroup> groups)
@@ -110,8 +110,8 @@ internal sealed class PopController
                 _icons.TryAdd(item, icon);
             // 第一次列視窗特別慢，查身分時會順便列一次，結果用不到。
             var items = groups.SelectMany(g => g.Items).ToList();
-            if (!stop.IsCancellationRequested && !items.All(_identities.ContainsKey))
-                await FindRunningAsync(items, stop.Token);
+            if (!stop.IsCancellationRequested && items.Exists(i => !_identities.TryGetValue(i, out var known) || known.NotFound))
+                await FindRunningAsync(items, retry: true, stop.Token);
             if (_rehearsed || stop.IsCancellationRequested)
                 return;
             var anchor = await TaskbarLocator.LocateAsync(groups[0].Id);
@@ -214,8 +214,9 @@ internal sealed class PopController
         window.SetRunning(await running);
 
     /// <summary>項目裡開著的 App，以及點它時要切換到的視窗。查詢失敗時當作都沒開，不丟例外。</summary>
+    /// <param name="retry">上次沒查到的項目也重查。連不上的網路捷徑很慢，會拖慢整組的小點，所以展開時不重查。</param>
     internal async Task<IReadOnlyDictionary<PopItem, nint>> FindRunningAsync(
-        IReadOnlyList<PopItem> items, CancellationToken stop = default)
+        IReadOnlyList<PopItem> items, bool retry = false, CancellationToken stop = default)
     {
         var running = new Dictionary<PopItem, nint>();
         try
@@ -224,7 +225,8 @@ internal sealed class PopController
             var identities = new Dictionary<PopItem, AppIdentity>();
             foreach (var item in items)
             {
-                if (_identities.TryGetValue(item, out var known))
+                // 要重查的仍留在暫存裡，重查途中展開群組時才有得用。
+                if (_identities.TryGetValue(item, out var known) && !(retry && known.NotFound))
                     identities[item] = known;
             }
             var found = await _search([.. items.Distinct().Where(i => !identities.ContainsKey(i))], stop);

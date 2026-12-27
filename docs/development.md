@@ -34,7 +34,7 @@ pwsh scripts\pack.ps1
 
 Both scripts operate the real app with temporary settings, so don't touch the mouse or keyboard while they run. They start only after the PC has been idle for 10 seconds with no full-screen program in front. If that doesn't happen within 5 minutes, they stop with exit code 2.
 
-- `verify.ps1`: opening, closing and the right-click menu. It also measures response time and smoothness. Takes about a minute.
+- `verify.ps1`: opening, closing, the right-click menu, the dots under open apps and switching to their windows. It also measures response time and smoothness. Takes about a minute and a half. The dots and switching are checked with a small program that the script compiles itself, so your own apps are left alone.
 - `verify-settings.ps1`: the three settings pages, the three themes, every way to open the window, starting in the background, the notification area icon and changing the language. Takes about three minutes and shows one extra notification area icon while it runs.
   - `-Screenshots <folder>` saves a screenshot of each page.
   - `-BackgroundOnly` checks only that the notification area icon appears and disappears. It takes about 10 seconds, opens no windows and doesn't take focus, so you can keep using the PC.

@@ -69,20 +69,41 @@ public sealed class OpenWindowsTests : IDisposable
     }, useTaskbarRules);
 
     [Fact]
-    public void Files_folders_urls_and_broken_shortcuts_have_no_identity() => Run(windows =>
+    public void Files_folders_and_urls_have_no_identity() => Run(windows =>
     {
         File.WriteAllText(_temp.File("README.md"), "");
-        File.WriteAllText(_temp.File("壞掉.lnk"), "not a shortcut");
         Directory.CreateDirectory(_temp.File("資料夾.exe"));
 
         Assert.Equal(AppIdentity.None, windows.IdentityOf(PathItem(_temp.File("README.md"))));
         Assert.Equal(AppIdentity.None, windows.IdentityOf(PathItem(_temp.File("資料夾.exe"))));
         Assert.Equal(AppIdentity.None, windows.IdentityOf(PathItem("https://example.com/a.exe")));
-        Assert.Equal(AppIdentity.None, windows.IdentityOf(PathItem(_temp.File("壞掉.lnk"))));
-        Assert.Equal(AppIdentity.None, windows.IdentityOf(PathItem(_temp.File("沒有.lnk"))));
         Assert.Equal(AppIdentity.None, windows.IdentityOf(PathItem(Shortcut(_temp.File("README.md"), ""))));
         Assert.Equal(AppIdentity.None, windows.IdentityOf(PathItem(Shortcut(_temp.Path, ""))));
     });
+
+    [Fact]
+    public void Unreadable_shortcuts_are_marked_as_not_found() => Run(windows =>
+    {
+        File.WriteAllText(_temp.File("壞掉.lnk"), "not a shortcut");
+        var notFound = new AppIdentity(null, null, NotFound: true);
+
+        Assert.Equal(notFound, windows.IdentityOf(PathItem(_temp.File("壞掉.lnk"))));
+        Assert.Equal(notFound, windows.IdentityOf(PathItem(_temp.File("沒有.lnk"))));
+    });
+
+    [Fact]
+    public async Task Invalid_paths_have_no_identity_and_do_not_stop_the_others()
+    {
+        var withNull = PathItem("C:\\X\\a\0b.exe");
+        var tooLong = PathItem($@"C:\X\{new string('a', 40000)}.lnk");
+        var normal = PathItem(Notepad);
+
+        var search = await WindowSwitcher.SearchAsync([withNull, tooLong, normal], CancellationToken.None);
+
+        Assert.Equal(AppIdentity.None, search.Identities[withNull]);
+        Assert.Equal(AppIdentity.None, search.Identities[tooLong]);
+        Assert.Equal(new AppIdentity(null, Notepad, IsPath: true), search.Identities[normal]);
+    }
 
     // Windows 內建的捷徑：命令提示字元沒有參數，「Windows 工具」有。
     [Fact]
@@ -100,9 +121,9 @@ public sealed class OpenWindowsTests : IDisposable
     });
 
     [Fact]
-    public void Unknown_app_id_is_still_compared_by_id() => Run(windows =>
+    public void Unknown_app_id_is_still_compared_by_id_and_marked_as_not_found() => Run(windows =>
         Assert.Equal(
-            new AppIdentity("TaskbarPop.Tests.NoSuchApp", null),
+            new AppIdentity("TaskbarPop.Tests.NoSuchApp", null, NotFound: true),
             windows.IdentityOf(new PopItem("舊 App", "TaskbarPop.Tests.NoSuchApp", null))));
 
     /* ---------- 識別碼裡的已知資料夾 ---------- */
