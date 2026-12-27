@@ -18,6 +18,8 @@ public class AppPathsTests
             Assert.Equal(temp.Path, AppPaths.Home);
             Assert.Equal(temp.File("groups.json"), AppPaths.GroupsFile);
             Assert.Equal(temp.File("settings.json"), AppPaths.SettingsFile);
+            Assert.Equal(temp.File("updates"), AppPaths.UpdatesFolder);
+            Assert.Equal(temp.File("app-old"), AppPaths.OldAppFolder);
 
             Environment.SetEnvironmentVariable(AppPaths.HomeVariable, null);
             var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -47,6 +49,30 @@ public class AppPathsTests
             var expected = real ? Environment.ExpandEnvironmentVariables(@"%APPDATA%\Microsoft\Windows\Start Menu\Programs\TaskbarPop") : null;
             Assert.Equal(expected, AppPaths.StartMenuFolder);
             Assert.Equal(expected, TaskbarPop.Settings.SettingsFiles.ForCurrentUser().StartMenu);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AppPaths.HomeVariable, before);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, @"%USERPROFILE%\.taskbarpop\app\TaskbarPop.exe", true)]
+    [InlineData(@"%USERPROFILE%\.taskbarpop", @"%USERPROFILE%\.TaskbarPop\APP\taskbarpop.exe", true)]
+    [InlineData(null, @"%USERPROFILE%\.taskbarpop\app-old\TaskbarPop.exe", false)]
+    [InlineData(null, @"%USERPROFILE%\.taskbarpop\app\x\TaskbarPop.exe", false)]
+    [InlineData(null, @"%USERPROFILE%\repos\TaskbarPop\bin\TaskbarPop.exe", false)]
+    [InlineData(null, null, false)]
+    [InlineData(@"%TEMP%\taskbarpop-test", @"%TEMP%\taskbarpop-test\app\TaskbarPop.exe", false)]
+    [InlineData(@"%TEMP%\taskbarpop-test", @"%USERPROFILE%\.taskbarpop\app\TaskbarPop.exe", false)]
+    public void Only_the_installed_app_in_the_default_home_can_update(string? home, string? exePath, bool expected)
+    {
+        var before = Environment.GetEnvironmentVariable(AppPaths.HomeVariable);
+        try
+        {
+            Environment.SetEnvironmentVariable(AppPaths.HomeVariable, home is null ? null : Environment.ExpandEnvironmentVariables(home));
+
+            Assert.Equal(expected, AppPaths.CanUpdateFrom(exePath is null ? null : Environment.ExpandEnvironmentVariables(exePath)));
         }
         finally
         {

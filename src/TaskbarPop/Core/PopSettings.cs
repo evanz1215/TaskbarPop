@@ -34,9 +34,16 @@ internal enum RunningChoice
     Launch,
 }
 
+/// <summary>On 時自己檢查、下載並安裝新版；Off 時不會自己連線。</summary>
+internal enum AutoUpdateChoice
+{
+    On,
+    Off,
+}
+
 internal sealed record PopSettings(
     PopStyle Style, PopFeel Feel, ThemeChoice Theme = ThemeChoice.System, LanguageChoice Language = LanguageChoice.System,
-    RunningChoice WhenRunning = RunningChoice.Switch)
+    RunningChoice WhenRunning = RunningChoice.Switch, AutoUpdateChoice AutoUpdate = AutoUpdateChoice.On)
 {
     /// <summary>不丟例外；讀不到或不認得的欄位各自用預設值。</summary>
     public static PopSettings Load(string path) => TryLoad(path) ?? new PopSettings(PopStyle.Circle, PopFeel.Soft);
@@ -65,7 +72,7 @@ internal sealed record PopSettings(
         return new PopSettings(
             Pick(fields, "style", PopStyle.Circle, NameOf), Pick(fields, "feel", PopFeel.Soft, NameOf),
             Pick(fields, "theme", ThemeChoice.System, NameOf), Pick(fields, "language", LanguageChoice.System, Languages.ValueOf),
-            Pick(fields, "whenRunning", RunningChoice.Switch, NameOf));
+            Pick(fields, "whenRunning", RunningChoice.Switch, NameOf), Pick(fields, "autoUpdate", AutoUpdateChoice.On, NameOf));
     }
 
     /// <summary>
@@ -91,6 +98,10 @@ internal sealed record PopSettings(
     /// <summary>只改點開著的 App 時要做什麼，其他和 SaveStyle 相同。</summary>
     public static void SaveWhenRunning(string path, RunningChoice whenRunning, Action? beforeRetry = null) =>
         Save(path, "whenRunning", NameOf(whenRunning), beforeRetry);
+
+    /// <summary>只改要不要自動更新，其他和 SaveStyle 相同。</summary>
+    public static void SaveAutoUpdate(string path, AutoUpdateChoice autoUpdate, Action? beforeRetry = null) =>
+        Save(path, "autoUpdate", NameOf(autoUpdate), beforeRetry);
 
     private static void Save(string path, string field, string value, Action? beforeRetry)
     {
