@@ -31,7 +31,10 @@ internal sealed class SettingsScreen : IDisposable
         Window = new SettingsWindow(
             files, id => Task.FromResult(findPin?.Invoke(id) ?? pin), taskbar ?? new FakePin(),
             new AutoStart($@"{_root}\Run", $@"{_root}\StartupApproved\Run", @"C:\x\TaskbarPop.exe"),
-            $@"{_root}\Taskband", $@"{_root}\Personalize", startBackground, installed, () => IsForeground)
+            $@"{_root}\Taskband", $@"{_root}\Personalize", startBackground, installed, () => IsForeground,
+            new UpdateActions(
+                request => throw new InvalidOperationException($"不能送出 {request}"),
+                (_, page) => throw new InvalidOperationException($"不能打開 {page}")))
         {
             ShowActivated = false,
             ShowInTaskbar = false,

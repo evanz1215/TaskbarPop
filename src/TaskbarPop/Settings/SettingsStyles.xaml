@@ -57,6 +57,29 @@
         </Setter>
     </Style>
 
+    <!-- 看起來像連結的按鈕，Content 是文字，用來打開網頁。 -->
+    <Style x:Key="Link" TargetType="Button">
+        <Setter Property="OverridesDefaultStyle" Value="True" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="Transparent">
+                        <TextBlock x:Name="Label" Text="{TemplateBinding Content}" LineHeight="18" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Label" Property="TextDecorations" Value="Underline" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- 外觀頁的一個選項，Content 是名稱，HelpText 是說明。 -->
     <Style x:Key="Choice" TargetType="RadioButton">
         <Setter Property="OverridesDefaultStyle" Value="True" />

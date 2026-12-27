@@ -249,7 +249,7 @@ public class TextsTests
     {
         var texts = AllOf(Languages.TextsFor(LanguageChoice.Fr));
 
-        Assert.DoesNotContain(texts.Values, t => Regex.IsMatch(t, "(?<!\u00A0)[:;?!»]|«(?!\u00A0)"));
+        Assert.DoesNotContain(texts.Values, t => Regex.IsMatch(t, "(?<!\u00A0)[:;?!%»]|«(?!\u00A0)"));
         Assert.Equal("Impossible d’ouvrir «\u00A0<name>\u00A0»\u00A0: <reason>", texts[nameof(Texts.CannotOpen)]);
     }
 
@@ -307,11 +307,12 @@ public class TextsTests
             [LanguageChoice.Fr] =
             [
                 nameof(Texts.Pages), nameof(Texts.Ok), nameof(Texts.CountOfMax), nameof(Texts.Style), nameof(Texts.StyleFan),
-                nameof(Texts.Feel),
+                nameof(Texts.Feel), nameof(Texts.VersionLabel),
             ],
             [LanguageChoice.De] =
             [
                 nameof(Texts.Ok), nameof(Texts.GroupName), nameof(Texts.CountOfMax), nameof(Texts.Feel), nameof(Texts.ChatGroup),
+                nameof(Texts.VersionLabel),
             ],
         };
         var english = AllOf(En);
