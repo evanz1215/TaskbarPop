@@ -1,0 +1,6 @@
+# 文字檔在專案裡一律存成 LF，取出時照每台電腦的設定。
+* text=auto
+
+*.gif binary
+*.ico binary
+*.png binary

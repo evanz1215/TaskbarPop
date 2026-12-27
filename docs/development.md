@@ -16,6 +16,20 @@ pwsh scripts\pack.ps1
 
 `pack.ps1` packs the app together with .NET into `artifacts\TaskbarPop-Setup-<version>.exe`. It takes about half a minute and doesn't install anything. The version number is `Version` in `src/TaskbarPop/TaskbarPop.csproj`, so change it before you release. The first run downloads Inno Setup from nuget.org and keeps it in `artifacts`. The license notices for TaskbarPop and .NET are installed in `app\licenses`. Add `-Test` to make a test installer that can only install into the folder set in `TASKBARPOP_HOME`.
 
+## Release a new version
+
+1. Change `Version` in `src/TaskbarPop/TaskbarPop.csproj`, for example to `1.0.1`.
+2. Run `dotnet test -c Release`, then `verify.ps1` and `verify-settings.ps1` (see [Check scripts](#check-scripts)).
+3. Commit and push to `main`. Do this before you build the installer, because the app records the commit it was built from.
+4. Run `pwsh scripts\pack.ps1`, then install the new version over the old one and try it.
+5. Create a draft release with the installer attached. This needs the [GitHub CLI](https://cli.github.com):
+
+   ```powershell
+   gh release create v1.0.1 artifacts\TaskbarPop-Setup-1.0.1.exe --target main --title "TaskbarPop 1.0.1" --generate-notes --draft
+   ```
+
+6. Check the notes on GitHub and publish the draft. The download links in the READMEs always open the latest release, so they don't need to change.
+
 ## Check scripts
 
 Both scripts operate the real app with temporary settings, so don't touch the mouse or keyboard while they run. They start only after the PC has been idle for 10 seconds with no full-screen program in front. If that doesn't happen within 5 minutes, they stop with exit code 2.
@@ -35,7 +49,7 @@ Both scripts operate the real app with temporary settings, so don't touch the mo
 
 ## Specifications
 
-The specifications are in Traditional Chinese: [app](spec.md), [settings window](settings-spec.md) and [languages](i18n-spec.md).
+The specifications are in Traditional Chinese: [app](spec.md), [settings window](settings-spec.md) and [languages](i18n-spec.md). Code comments, script output and commit messages are in Traditional Chinese too. Names in the code are in English.
 
 ## Translations
 

@@ -14,12 +14,28 @@ pwsh scripts\pack.ps1
 
 `pack.ps1` 把程式連同 .NET 做成 `artifacts\TaskbarPop-Setup-<版本>.exe`，約半分鐘，不會安裝。版本號寫在 `src/TaskbarPop/TaskbarPop.csproj` 的 `Version`，發新版前先改它。第一次執行會從 nuget.org 下載 Inno Setup，只放在 `artifacts`。TaskbarPop 與 .NET 的授權聲明會裝在 `app\licenses`。加上 `-Test` 會做測試版，只能裝到 `TASKBARPOP_HOME` 指定的資料夾。
 
+## 發布新版
+
+1. 改 `src/TaskbarPop/TaskbarPop.csproj` 的 `Version`，例如 `1.0.1`。
+2. 執行 `dotnet test -c Release`，再執行 `verify.ps1` 與 `verify-settings.ps1`（見[檢查腳本](#檢查腳本)）。
+3. 提交並上傳到 `main`。要在打包之前做，因為程式會記下自己是用哪一筆提交做的。
+4. 執行 `pwsh scripts\pack.ps1`，把新版裝在舊版上面試用。
+5. 建立附安裝檔的發布草稿，需要 [GitHub CLI](https://cli.github.com)：
+
+   ```powershell
+   gh release create v1.0.1 artifacts\TaskbarPop-Setup-1.0.1.exe --target main --title "TaskbarPop 1.0.1" --generate-notes --draft
+   ```
+
+6. 在 GitHub 看過說明後發布草稿。README 的下載連結會自動指向最新版，不用改。
+
+## 檢查腳本
+
 兩支檢查腳本都用暫存設定檔實際操作，過程中不要動滑鼠和鍵盤。電腦閒置 10 秒、前景也不是全螢幕程式時才會開始；等 5 分鐘還等不到就不執行，結束代碼是 2：
 
 - `verify.ps1`：展開、收合、右鍵選單，並量反應時間與流暢度，約需一分鐘。
 - `verify-settings.ps1`：設定視窗的三個頁面、三種主題、各個入口、背景啟動、右下角的圖示與換語言，約需三分鐘。過程中右下角會暫時多一個圖示。加上 `-Screenshots <資料夾>` 會把各頁截圖存下來。加上 `-BackgroundOnly` 只檢查右下角的圖示會不會出現與消失，約十秒，不開視窗也不搶焦點，執行時可以照常用電腦。加上 `-LanguageOnly` 只檢查換語言，會開視窗也會搶焦點，所以一樣要等電腦閒置。
 
-規格：[程式](spec.md)、[設定視窗](settings-spec.md)、[多國語言](i18n-spec.md)。
+規格：[程式](spec.md)、[設定視窗](settings-spec.md)、[多國語言](i18n-spec.md)。規格、程式註解與提交訊息都是繁體中文，程式裡的名稱用英文。
 
 - 環境變數 `TASKBARPOP_HOME`：改用別的資料夾，不碰正式的設定與開始功能表，所以也不能勾選「顯示在工作列」，右下角也不放圖示。
 - 環境變數 `TASKBARPOP_TRAY=1`：用別的資料夾執行時也放右下角的圖示。
