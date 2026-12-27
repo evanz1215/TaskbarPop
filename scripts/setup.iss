@@ -4,9 +4,11 @@
 #ifdef Test
   #define AppId "TaskbarPop-Test"
   #define Home "{%TASKBARPOP_HOME}"
+  #define SetupMutex "TaskbarPop-Test-Setup"
 #else
   #define AppId "TaskbarPop"
   #define Home "{%USERPROFILE}\.taskbarpop"
+  #define SetupMutex "TaskbarPop-Setup"
 #endif
 
 [Setup]
@@ -31,6 +33,8 @@ ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.22000
 ; 由下面的 StopApp 請程式結束，它會先存好設定。
 CloseApplications=no
+; 程式看到它而且有 app-old，就知道正在換檔案，不會啟動。名稱要和 UpdateInstaller.SetupMutex 相同。
+SetupMutex={#SetupMutex}
 WizardStyle=modern dynamic
 SetupIconFile=..\src\TaskbarPop\TaskbarPop.ico
 UninstallDisplayIcon={app}\TaskbarPop.exe
@@ -63,7 +67,8 @@ Name: "{autoprograms}\TaskbarPop"; Filename: "{app}\TaskbarPop.exe"; AppUserMode
 #endif
 
 [Run]
-Filename: "{app}\TaskbarPop.exe"; Parameters: "--after-install"
+; 這裡比 ssPostInstall 早執行，所以由第一項的 BeforeInstall 記下檔案都換好了。
+Filename: "{app}\TaskbarPop.exe"; Parameters: "--after-install"; BeforeInstall: FinishReplacing
 ; 已經在使用的人，更新後要和之前一樣在背景執行；第一次安裝由最下面那一項打開。
 Filename: "{app}\TaskbarPop.exe"; Parameters: "--background"; Flags: nowait; Check: HasGroups
 ; 最後一頁的選項。兩項只會出現一項：第一次問的時候勾選；問過就不勾，使用者刪掉的桌面捷徑才不會又出現。
@@ -74,13 +79,37 @@ Filename: "{app}\TaskbarPop.exe"; Description: "{cm:LaunchProgram,TaskbarPop}"; 
 [Code]
 const
   ExitChecks = 250; { 每次 0.1 秒。--exit 最久約 20 秒才會放棄 }
+  RetryLimit = 10000; { 毫秒。防毒軟體常會暫時開著剛寫好的檔案 }
   DesktopOffered = 'DesktopShortcutOffered';
+  COPY_FILE_NO_BUFFERING = $1000;
 
 var
   DesktopOfferedBefore: Boolean;
+  Replacing: Boolean; { 開始換檔案了，還沒有全部換好 }
 
 function SetEnvironmentVariable(Name, Value: String): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+function CopyFileEx(ExistingFile, NewFile: String; Progress, Data, Cancel: NativeUInt; Flags: DWORD): BOOL;
+  external 'CopyFileExW@kernel32.dll stdcall';
+function GetTickCount64: Int64;
+  external 'GetTickCount64@kernel32.dll stdcall';
+
+function AppDir: String;
+begin
+  Result := ExpandConstant('{app}');
+end;
+
+{ 換檔案之前留的一份舊程式。它存在，就代表上一次安裝沒有完成 }
+function OldApp: String;
+begin
+  Result := ExtractFileDir(AppDir) + '\app-old';
+end;
+
+{ 還沒複製完，或正在刪除的 app-old }
+function PartialOldApp: String;
+begin
+  Result := OldApp + '.part';
+end;
 
 { 執行中的執行檔不能寫入。不管是誰啟動的、用哪個資料夾，都看得出來 }
 function IsRunning(const Exe: String): Boolean;
@@ -109,38 +138,230 @@ begin
   SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '');
 end;
 
-{ 請裝好的那一份程式結束，等到真的結束才回來。回 False 代表它還在執行，這時不能動任何檔案 }
-function StopApp(const StillRunning: String): Boolean;
+{ 請裝好的那一份程式結束，等到真的結束才回來。等不到時回 False }
+function AskToExit: Boolean;
 var
-  Exe: String;
   I: Integer;
 begin
-  Exe := ExpandConstant('{app}\TaskbarPop.exe');
   Result := True;
-  while FileExists(Exe) do
+  RunApp('--exit', ewNoWait);
+  for I := 1 to ExitChecks do
   begin
-    RunApp('--exit', ewNoWait);
-    for I := 1 to ExitChecks do
+    if not IsRunning(AppDir + '\TaskbarPop.exe') then
     begin
-      if not IsRunning(Exe) then
-      begin
-        Log('TaskbarPop is not running.');
-        Exit;
-      end;
-      Sleep(100);
-    end;
-    Log('TaskbarPop is still running.');
-    if SuppressibleMsgBox(StillRunning, mbError, MB_OKCANCEL, IDCANCEL) <> IDOK then
-    begin
-      Result := False;
+      Log('TaskbarPop is not running.');
       Exit;
     end;
+    Sleep(100);
+  end;
+  Log('TaskbarPop is still running.');
+  Result := False;
+end;
+
+{ 等不到程式結束就問使用者要不要再試。回 False 代表它還在執行，這時不能動任何檔案 }
+function StopApp(const StillRunning: String): Boolean;
+begin
+  Result := True;
+  while Result and FileExists(AppDir + '\TaskbarPop.exe') do
+  begin
+    if AskToExit then
+      Exit;
+    Result := SuppressibleMsgBox(StillRunning, mbError, MB_OKCANCEL, IDCANCEL) = IDOK;
   end;
 end;
 
 function HasGroups: Boolean;
 begin
   Result := FileExists(ExpandConstant('{app}\..\groups.json'));
+end;
+
+{ 已經有一份在執行時，新的那一份會自己結束 }
+procedure StartInBackground;
+begin
+  if HasGroups and FileExists(AppDir + '\TaskbarPop.exe') then
+    RunApp('--background', ewNoWait);
+end;
+
+{ 列出 Root 裡的檔案與資料夾，都是相對路徑，外層的資料夾在前面。有資料夾讀不到時回 False，不能當成是空的 }
+function ListTree(const Root, Folder: String; Files, Folders: TStringList): Boolean;
+var
+  Item: TFindRec;
+begin
+  Result := FindFirst(Root + '\' + Folder + '*', Item);
+  if not Result then
+  begin
+    Log('Could not list ' + Root + '\' + Folder);
+    Exit;
+  end;
+  try
+    repeat
+      if (Item.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        Files.Add(Folder + Item.Name)
+      else if (Item.Name <> '.') and (Item.Name <> '..') then
+      begin
+        Folders.Add(Folder + Item.Name);
+        if not ListTree(Root, Folder + Item.Name + '\', Files, Folders) then
+          Result := False;
+      end;
+    until not FindNext(Item);
+  finally
+    FindClose(Item);
+  end;
+end;
+
+{ 直接寫到磁碟，不留在記憶體裡：接著就斷電時，檔案才會是完整的 }
+function CopyToDisk(const Source, Dest: String): Boolean;
+begin
+  Result := CopyFileEx(Source, Dest, 0, 0, 0, COPY_FILE_NO_BUFFERING);
+  if not Result then
+    Log('Could not copy ' + Source + ' to ' + Dest + ': ' + SysErrorMessage(DLLGetLastError));
+end;
+
+{ 先改名再刪除，刪到一半停下時才不會留下不完整的 app-old }
+function RemoveOldApp: Boolean;
+var
+  Started: Int64;
+begin
+  Started := GetTickCount64;
+  repeat
+    DelTree(PartialOldApp, True, True, True);
+    Result := RenameFile(OldApp, PartialOldApp);
+    if not Result then
+      Sleep(200);
+  until Result or (GetTickCount64 - Started > RetryLimit);
+  if not Result then
+    Log('Could not remove ' + OldApp)
+  else if not DelTree(PartialOldApp, True, True, True) then
+    Log('Could not delete everything in ' + PartialOldApp);
+end;
+
+function CopyApp: Boolean;
+var
+  Files, Folders: TStringList;
+  Started: Int64;
+  I: Integer;
+begin
+  Files := TStringList.Create;
+  Folders := TStringList.Create;
+  try
+    DelTree(PartialOldApp, True, True, True);
+    { 刪不乾淨時不能用，裡面的舊檔案會被當成這一版的 }
+    Result := not DirExists(PartialOldApp) and CreateDir(PartialOldApp) and ListTree(AppDir, '', Files, Folders);
+    for I := 0 to Folders.Count - 1 do
+      Result := Result and CreateDir(PartialOldApp + '\' + Folders[I]);
+    for I := 0 to Files.Count - 1 do
+      Result := Result and CopyToDisk(AppDir + '\' + Files[I], PartialOldApp + '\' + Files[I]);
+  finally
+    Folders.Free;
+    Files.Free;
+  end;
+  Started := GetTickCount64;
+  while Result and not RenameFile(PartialOldApp, OldApp) do
+  begin
+    Sleep(200);
+    Result := GetTickCount64 - Started <= RetryLimit;
+  end;
+  if Result then
+    Log('Backed up to ' + OldApp)
+  else
+  begin
+    Log('Could not back up to ' + OldApp);
+    DelTree(PartialOldApp, True, True, True);
+  end;
+end;
+
+function IsSame(const A, B: String): Boolean;
+begin
+  try
+    Result := FileExists(A) and FileExists(B) and (GetSHA256OfFile(A) = GetSHA256OfFile(B));
+  except
+    Log(GetExceptionMessage);
+    Result := False;
+  end;
+end;
+
+{ 內容相同的檔案不碰，所以被占用而沒有換掉的不影響還原。回 True 代表 app 的每個檔案都和 app-old 相同 }
+function RestoreFiles: Boolean;
+var
+  Files, Folders, OldFiles, OldFolders: TStringList;
+  I: Integer;
+begin
+  Files := TStringList.Create;
+  Folders := TStringList.Create;
+  OldFiles := TStringList.Create;
+  OldFolders := TStringList.Create;
+  try
+    ForceDirectories(AppDir);
+    { 要先確定 app-old 都讀得到，否則沒讀到的會被當成多出來的而刪掉 }
+    Result := ListTree(OldApp, '', OldFiles, OldFolders) and ListTree(AppDir, '', Files, Folders);
+    if not Result then
+      Exit;
+    for I := 0 to OldFolders.Count - 1 do
+      ForceDirectories(AppDir + '\' + OldFolders[I]);
+    for I := 0 to OldFiles.Count - 1 do
+      if not IsSame(OldApp + '\' + OldFiles[I], AppDir + '\' + OldFiles[I]) then
+      begin
+        if CopyToDisk(OldApp + '\' + OldFiles[I], AppDir + '\' + OldFiles[I])
+          and IsSame(OldApp + '\' + OldFiles[I], AppDir + '\' + OldFiles[I]) then
+          Log('Restored ' + OldFiles[I])
+        else
+          Result := False;
+      end;
+    for I := 0 to Files.Count - 1 do
+      if OldFiles.IndexOf(Files[I]) < 0 then
+      begin
+        if DeleteFile(AppDir + '\' + Files[I]) then
+          Log('Deleted ' + Files[I])
+        else
+        begin
+          Log('Could not delete ' + Files[I]);
+          Result := False;
+        end;
+      end;
+    { 裡面的資料夾要先刪 }
+    for I := Folders.Count - 1 downto 0 do
+      if OldFolders.IndexOf(Folders[I]) < 0 then
+        RemoveDir(AppDir + '\' + Folders[I]);
+  finally
+    OldFolders.Free;
+    OldFiles.Free;
+    Folders.Free;
+    Files.Free;
+  end;
+end;
+
+{ 沒有裝完時，把 app 換回 app-old 的內容。換不回去時留著 app-old，再執行一次安裝檔就會修好 }
+procedure RestoreOldApp;
+var
+  Started: Int64;
+  Restored: Boolean;
+begin
+  Log('The installation did not finish. Restoring the previous version.');
+  if FileExists(AppDir + '\TaskbarPop.exe') and IsRunning(AppDir + '\TaskbarPop.exe') then
+    AskToExit;
+  Restored := RestoreFiles;
+  { 第一輪要比對全部的檔案，會花好幾秒，所以比完才開始算 }
+  Started := GetTickCount64;
+  while not Restored and (GetTickCount64 - Started <= RetryLimit) do
+  begin
+    Sleep(500);
+    Restored := RestoreFiles;
+  end;
+  if not Restored then
+    Log('Could not restore the previous version. It is still in ' + OldApp)
+  else if RemoveOldApp then
+  begin
+    Log('Restored the previous version.');
+    StartInBackground;
+  end;
+end;
+
+{ 新的檔案都換好了，執行任何東西之前 }
+procedure FinishReplacing;
+begin
+  Replacing := False;
+  if DirExists(OldApp) then
+    RemoveOldApp;
 end;
 
 function InitializeSetup: Boolean;
@@ -177,12 +398,39 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   StillRunning: String;
+  BackedUp: Boolean;
 begin
+  Result := '';
+  BackedUp := False;
+  { 上一次沒有裝完時 app 裡可能新舊混在一起，之前留的那一份才是完整的 }
+  if DirExists(OldApp) then
+    Log('The previous installation did not finish. Keeping ' + OldApp)
+  else if DirExists(AppDir) then
+  begin
+    BackedUp := CopyApp;
+    if not BackedUp then
+    begin
+      Result := SetupMessage(msgErrorCopying) + #13#10 + OldApp;
+      Exit;
+    end;
+  end;
   StillRunning := FmtMessage(SetupMessage(msgSetupAppRunningError), ['TaskbarPop']);
   if StopApp(StillRunning) then
-    Result := ''
-  else
-    Result := StillRunning;
+  begin
+    Replacing := DirExists(OldApp);
+    Exit;
+  end;
+  Result := StillRunning;
+  { 還沒有動任何檔案。占用執行檔的可能是別的程式，TaskbarPop 自己已經結束了 }
+  if BackedUp and RemoveOldApp then
+    StartInBackground;
+end;
+
+{ 不管有沒有裝完，安裝檔結束前都會呼叫 }
+procedure DeinitializeSetup;
+begin
+  if Replacing then
+    RestoreOldApp;
 end;
 
 #ifdef Test
@@ -213,4 +461,10 @@ begin
     原因寫在 error.log；程式打不開時不會有 error.log，只能看解除安裝的記錄 }
   if CurUninstallStep = usUninstall then
     RunApp('--before-uninstall', ewWaitUntilTerminated);
+  { 不能寫在 [UninstallDelete]：安裝到一半失敗時 Inno 也會照它清理，會先刪掉還原要用的 app-old }
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DelTree(OldApp, True, True, True);
+    DelTree(PartialOldApp, True, True, True);
+  end;
 end;

@@ -15,10 +15,17 @@
     <PathMap>$(MSBuildProjectDirectory)=/_/src/TaskbarPop</PathMap>
   </PropertyGroup>
 
+  <!-- 這兩個只由 pack.ps1 -Test 指定：測試版才會讀測試用的環境變數，公鑰也可以換成測試用的。 -->
+  <PropertyGroup>
+    <DefineConstants Condition="'$(UpdateTest)' == 'true'">$(DefineConstants);UPDATE_TEST</DefineConstants>
+    <UpdatePublicKey Condition="'$(UpdatePublicKey)' == ''">Update\update-key.pub</UpdatePublicKey>
+  </PropertyGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="TaskbarPop.Tests" />
     <Using Include="System.IO" />
     <EmbeddedResource Include="Locales\*.json" LogicalName="Locales/%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="$(UpdatePublicKey)" LogicalName="update-key.pub" WithCulture="false" />
   </ItemGroup>
 
   <!-- 發佈時會附上 .NET，所以也要附上它的授權聲明。檔案由目前使用的 .NET 版本提供。 -->
