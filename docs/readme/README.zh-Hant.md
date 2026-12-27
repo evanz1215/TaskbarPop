@@ -123,3 +123,7 @@ Get-StartApps code
 ## 開發
 
 建置、測試與翻譯的方法請看[開發說明](../development.zh-Hant.md)。
+
+## 授權
+
+TaskbarPop 採用 [MIT 授權條款](../../LICENSE)。

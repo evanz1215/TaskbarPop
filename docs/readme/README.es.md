@@ -123,3 +123,7 @@ Tus grupos y tu configuración se quedan en `%USERPROFILE%\.taskbarpop` por si v
 ## Desarrollo
 
 Consulta la [guía de desarrollo (en inglés)](../development.md) para compilar, probar o traducir TaskbarPop.
+
+## Licencia
+
+TaskbarPop se distribuye bajo la [licencia MIT](../../LICENSE).

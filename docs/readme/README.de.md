@@ -123,3 +123,7 @@ Ihre Gruppen und Einstellungen bleiben für eine spätere Installation in `%USER
 ## Entwicklung
 
 Wie Sie TaskbarPop erstellen, testen oder übersetzen, steht in der [Entwicklungsanleitung (auf Englisch)](../development.md).
+
+## Lizenz
+
+TaskbarPop steht unter der [MIT-Lizenz](../../LICENSE).

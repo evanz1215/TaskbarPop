@@ -123,3 +123,7 @@ Get-StartApps code
 ## 开发
 
 构建、测试和翻译的方法请看[开发说明（英文）](../development.md)。
+
+## 许可证
+
+TaskbarPop 采用 [MIT 许可证](../../LICENSE)。
