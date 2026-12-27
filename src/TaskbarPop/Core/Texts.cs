@@ -182,6 +182,10 @@ internal sealed class Texts(Messages messages)
     public string ShortcutNameTaken(string path) => Say([(nameof(path), path)]);
     public string BackupFailed(string reason) => Say([(nameof(reason), reason)]);
 
+    /* ---------- 展開後的 App，給輔助工具讀 ---------- */
+
+    public string Running => Say();
+
     /* ---------- 選單與訊息視窗 ---------- */
 
     public string SettingsCommand => Say();

@@ -79,6 +79,7 @@ public class TextsTests
         ["Circles／Arc／Icons only"] = [nameof(Texts.StyleCircle), nameof(Texts.StyleFan), nameof(Texts.StyleBare)],
         ["Smooth／Soft／Bouncy"] = [nameof(Texts.FeelSmooth), nameof(Texts.FeelSoft), nameof(Texts.FeelBouncy)],
         ["Light／Dark"] = [nameof(Texts.ThemeLight), nameof(Texts.ThemeDark)],
+        ["Running"] = [nameof(Texts.Running)],
         ["Browsers／Chat／Work／Media／Games／Development／AI & Design"] =
         [
             nameof(Texts.BrowserGroup), nameof(Texts.ChatGroup), nameof(Texts.WorkGroup), nameof(Texts.MediaGroup),

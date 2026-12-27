@@ -113,6 +113,7 @@
   "cannotOpenShortcutsFolder": "Couldn’t open the shortcuts folder: {reason}",
   "shortcutNameTaken": "Another shortcut already exists at “{path}”, so it wasn’t replaced.",
   "backupFailed": "Backup failed. {reason}",
+  "running": "Running",
   "settingsCommand": "Settings…",
   "exitCommand": "Exit",
   "noGroupsInstalled": "There are no groups yet. Open “@:{'settingsTitle'}” to add one.",

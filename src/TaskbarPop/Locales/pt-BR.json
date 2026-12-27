@@ -113,6 +113,7 @@
   "cannotOpenShortcutsFolder": "Não foi possível abrir a pasta de atalhos: {reason}",
   "shortcutNameTaken": "Já existe outro atalho em “{path}”, então ele não foi substituído.",
   "backupFailed": "Falha no backup. {reason}",
+  "running": "Em execução",
   "settingsCommand": "Configurações…",
   "exitCommand": "Sair",
   "noGroupsInstalled": "Ainda não há grupos. Abra “@:{'settingsTitle'}” para adicionar um.",

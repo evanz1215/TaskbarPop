@@ -187,17 +187,20 @@ internal sealed class FanView : Canvas
 
     private static ItemBack BackFor(PopStyle style, PopTheme theme, bool pale, double scale)
     {
+        // 小點放在滑過時放大的圖示與鍵盤外框之間，兩邊都不碰到；有底板的也不超出底板。
+        const double onPlate = 21;
+        const double belowBareIcon = 26;
         var palette = theme.PaletteFor(pale);
         return style switch
         {
             PopStyle.Circle => new ItemBack(
                 PopRaster.Disc(palette.Plate, palette.Edge, 1, scale),
-                PopRaster.Disc(palette.Hover, theme.Accent, 2, scale), FanItem.Radius + 3),
+                PopRaster.Disc(palette.Hover, theme.Accent, 2, scale), FanItem.Radius + 3, onPlate),
             // 底板本身就是深色時，白色圖示不用再墊一層。
             PopStyle.Fan => new ItemBack(
                 pale && theme.IsLight ? PopRaster.FlatDisc(palette.Plate, scale) : null,
-                PopRaster.FlatDisc(palette.Hover, scale), PopTheme.PlateWidth / 2 - 3),
-            _ => new ItemBack(null, null, FanItem.Radius + 3),
+                PopRaster.FlatDisc(palette.Hover, scale), PopTheme.PlateWidth / 2 - 3, onPlate),
+            _ => new ItemBack(null, null, FanItem.Radius + 3, belowBareIcon),
         };
     }
 

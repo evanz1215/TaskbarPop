@@ -127,6 +127,105 @@ public class FanViewTests
         AssertColor(LightPlate, ColorAt(image, 2, 0, 22));
     });
 
+    /// <summary>小點中心在項目中心下方多遠。</summary>
+    private static int DotOffset(PopStyle style) => style == PopStyle.Bare ? 26 : 21;
+
+    /// <summary>顏色不同的像素，座標相對於第 index 個項目的中心。</summary>
+    private static List<(int X, int Y)> Changed(BitmapSource before, BitmapSource after, int index)
+    {
+        var (a, b) = (TestImages.Pixels(before), TestImages.Pixels(after));
+        var center = Frame.Centers[index];
+        return [.. Enumerable.Range(0, a.Length / 4)
+            .Where(i => !a.AsSpan(i * 4, 4).SequenceEqual(b.AsSpan(i * 4, 4)))
+            .Select(i => (i % before.PixelWidth - (int)center.X, i / before.PixelWidth - (int)center.Y))];
+    }
+
+    [Theory]
+    [InlineData("Circle", false)]
+    [InlineData("Circle", true)]
+    [InlineData("Fan", false)]
+    [InlineData("Fan", true)]
+    [InlineData("Bare", false)]
+    [InlineData("Bare", true)]
+    public void Running_apps_get_an_accent_dot_and_the_others_do_not_change(string style, bool light) => Sta.Run(() =>
+    {
+        var view = Create(Enum.Parse<PopStyle>(style), light);
+        var offset = DotOffset(Enum.Parse<PopStyle>(style));
+        var before = Draw(view);
+
+        // 0 是紅色圖示，1 是白色圖示，淺色時墊的底不同。
+        for (var i = 0; i < 2; i++)
+        {
+            view.Items[i].IsRunning = true;
+            view.UpdateLayout();
+            var after = Draw(view);
+
+            AssertColor(Accent, ColorAt(after, i, 0, offset));
+            // 直徑 4 的圓，整張圖只有這 16 個像素會變，其他項目與圖示都不受影響。
+            var dot = from y in Enumerable.Range(offset - 2, 4) from x in Enumerable.Range(-2, 4) select (x, y);
+            Assert.Equal(dot, Changed(before, after, i));
+
+            view.Items[i].IsRunning = false;
+            view.UpdateLayout();
+            Assert.Empty(Changed(before, Draw(view), i));
+        }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Fan_keeps_the_dots_inside_the_plate(bool light) => Sta.Run(() =>
+    {
+        var view = Create(PopStyle.Fan, light);
+        var before = Draw(view);
+        for (var i = 0; i < 3; i++)
+        {
+            view.Items[i].IsRunning = true;
+            view.UpdateLayout();
+            var changed = Changed(before, Draw(view), i);
+
+            Assert.Equal(16, changed.Count);
+            // 畫小點之前，那裡全部是底板的顏色；白色圖示在淺色模式墊的是深色圓。
+            Assert.All(changed, p => AssertColor(light && i != 1 ? LightPlate : DarkPlate, ColorAt(before, i, p.X, p.Y)));
+
+            view.Items[i].IsRunning = false;
+            view.UpdateLayout();
+        }
+    });
+
+    private static string[] Statuses(FanView view) => [.. view.Items.Select(i => new ButtonAutomationPeer(i).GetItemStatus())];
+
+    [Fact]
+    public void Assistive_tools_can_tell_which_apps_are_running() => Sta.Run(() =>
+    {
+        var view = Create(PopStyle.Circle);
+        Assert.Equal(["", "", ""], Statuses(view));
+
+        view.Items[1].IsRunning = true;
+        Assert.Equal(["", "執行中", ""], Statuses(view));
+
+        view.Items[1].IsRunning = false;
+        Assert.Equal(["", "", ""], Statuses(view));
+    });
+
+    /// <summary>換語言的測試不能和其他測試同時跑，所以自成一個類別。</summary>
+    [Collection(TestLanguage.Collection)]
+    public class InEnglish
+    {
+        [Fact]
+        public void Assistive_tools_can_tell_which_apps_are_running()
+        {
+            using var language = new TestLanguage(LanguageChoice.En);
+            Sta.Run(() =>
+            {
+                var view = Create(PopStyle.Circle);
+                view.Items[1].IsRunning = true;
+
+                Assert.Equal(["", "Running", ""], Statuses(view));
+            });
+        }
+    }
+
     [Fact]
     public void Buttons_carry_the_configured_names_in_order() => Sta.Run(() =>
         Assert.Equal(["甲", "乙", "丙"], Create(PopStyle.Circle).Items.Select(AutomationProperties.GetName)));

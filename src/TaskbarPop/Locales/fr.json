@@ -113,6 +113,7 @@
   "cannotOpenShortcutsFolder": "Impossible d’ouvrir le dossier des raccourcis\u00A0: {reason}",
   "shortcutNameTaken": "Un autre raccourci existe déjà à l’emplacement «\u00A0{path}\u00A0», il n’a donc pas été remplacé.",
   "backupFailed": "Échec de la sauvegarde. {reason}",
+  "running": "En cours d’exécution",
   "settingsCommand": "Paramètres…",
   "exitCommand": "Quitter",
   "noGroupsInstalled": "Il n’y a encore aucun groupe. Ouvrez «\u00A0@:{'settingsTitle'}\u00A0» pour en ajouter un.",

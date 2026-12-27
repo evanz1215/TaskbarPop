@@ -10,8 +10,11 @@ namespace TaskbarPop.UI;
 
 internal sealed record PopIcon(BitmapSource Image, bool IsPale);
 
-/// <summary>項目平常與滑過時的底，null 代表沒有底；RingRadius 是用鍵盤選到時外框的半徑。</summary>
-internal sealed record ItemBack(BitmapSource? Normal, BitmapSource? Hover, double RingRadius);
+/// <summary>
+/// 項目平常與滑過時的底，null 代表沒有底；RingRadius 是用鍵盤選到時外框的半徑；
+/// DotOffset 是開著時的小點在項目中心下方多遠。
+/// </summary>
+internal sealed record ItemBack(BitmapSource? Normal, BitmapSource? Hover, double RingRadius, double DotOffset);
 
 /// <summary>展開後的一個 App。</summary>
 internal sealed class FanItem : Button
@@ -19,6 +22,7 @@ internal sealed class FanItem : Button
     public const double Radius = FanLayout.ItemDiameter / 2;
 
     private const double HoverZoom = 1.12;
+    private const double DotRadius = 2;
     private static readonly Point Middle = new(Radius, Radius);
     private static readonly Duration ZoomTime = TimeSpan.FromMilliseconds(120);
 
@@ -33,6 +37,7 @@ internal sealed class FanItem : Button
     private readonly ScaleTransform _zoom = new(1, 1, Radius, Radius);
     private readonly MatrixTransform _pose = new();
     private bool _showRing;
+    private bool _isRunning;
 
     public FanItem(PopItem item, PopPalette palette, BitmapSource icon, ItemBack back, Color accent, double scale, bool animate)
     {
@@ -63,6 +68,20 @@ internal sealed class FanItem : Button
         }
     }
 
+    /// <summary>App 有開著的視窗：下方畫小點，輔助工具也讀得到。展開後才知道結果，所以隨時可以改。</summary>
+    public bool IsRunning
+    {
+        get => _isRunning;
+        set
+        {
+            if (_isRunning == value)
+                return;
+            _isRunning = value;
+            AutomationProperties.SetItemStatus(this, value ? Texts.Current.Running : "");
+            InvalidateVisual();
+        }
+    }
+
     public void Apply(PopPose pose)
     {
         var k = pose.Scale;
@@ -78,6 +97,8 @@ internal sealed class FanItem : Button
         context.PushTransform(_zoom);
         context.DrawImage(_icon, Around(_icon));
         context.Pop();
+        if (_isRunning)
+            context.DrawEllipse(_ring.Brush, null, Middle + new Vector(0, _back.DotOffset), DotRadius, DotRadius);
         if (_showRing)
             context.DrawEllipse(null, _ring, Middle, _back.RingRadius, _back.RingRadius);
     }

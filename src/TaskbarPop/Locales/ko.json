@@ -113,6 +113,7 @@
   "cannotOpenShortcutsFolder": "바로 가기 폴더를 열 수 없습니다: {reason}",
   "shortcutNameTaken": "“{path}”에 이미 다른 바로 가기가 있어서 덮어쓰지 않았습니다.",
   "backupFailed": "백업하지 못했습니다. {reason}",
+  "running": "실행 중",
   "settingsCommand": "설정…",
   "exitCommand": "종료",
   "noGroupsInstalled": "아직 그룹이 없습니다. “@:{'settingsTitle'}”을 열어 추가하세요.",

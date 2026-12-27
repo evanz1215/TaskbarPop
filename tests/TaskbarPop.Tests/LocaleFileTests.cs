@@ -88,7 +88,7 @@ public class LocaleFileTests
     [MemberData(nameof(EveryLanguage))]
     public void Every_sentence_matches_its_member(string language)
     {
-        Assert.Equal(144, Members.Count);
+        Assert.Equal(145, Members.Count);
         Assert.Empty(ProblemsIn(language, Encoding.UTF8.GetString(Read(language))));
     }
 

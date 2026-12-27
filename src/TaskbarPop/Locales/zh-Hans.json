@@ -113,6 +113,7 @@
   "cannotOpenShortcutsFolder": "无法打开快捷方式文件夹：{reason}",
   "shortcutNameTaken": "“{path}”处已有另一个快捷方式，因此没有替换。",
   "backupFailed": "备份失败。{reason}",
+  "running": "正在运行",
   "settingsCommand": "设置…",
   "exitCommand": "退出",
   "noGroupsInstalled": "还没有分组。请打开“@:{'settingsTitle'}”添加。",

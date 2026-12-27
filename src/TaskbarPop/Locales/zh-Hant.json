@@ -113,6 +113,7 @@
   "cannotOpenShortcutsFolder": "打不開「捷徑資料夾」：{reason}",
   "shortcutNameTaken": "「{path}」已經有別的捷徑，沒有覆寫。",
   "backupFailed": "備份失敗，{reason}",
+  "running": "執行中",
   "settingsCommand": "設定…",
   "exitCommand": "結束",
   "noGroupsInstalled": "還沒有任何群組。請打開「@:{'settingsTitle'}」加入。",

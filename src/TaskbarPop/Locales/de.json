@@ -113,6 +113,7 @@
   "cannotOpenShortcutsFolder": "Der Verknüpfungsordner konnte nicht geöffnet werden: {reason}",
   "shortcutNameTaken": "Unter „{path}“ ist bereits eine andere Verknüpfung vorhanden, daher wurde sie nicht ersetzt.",
   "backupFailed": "Sicherung fehlgeschlagen. {reason}",
+  "running": "Wird ausgeführt",
   "settingsCommand": "Einstellungen…",
   "exitCommand": "Beenden",
   "noGroupsInstalled": "Es gibt noch keine Gruppen. Öffnen Sie „@:{'settingsTitle'}“, um eine hinzuzufügen.",

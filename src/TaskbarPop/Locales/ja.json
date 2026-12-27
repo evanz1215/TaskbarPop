@@ -113,6 +113,7 @@
   "cannotOpenShortcutsFolder": "ショートカットのフォルダーを開けませんでした：{reason}",
   "shortcutNameTaken": "「{path}」には既に別のショートカットがあるため、置き換えませんでした。",
   "backupFailed": "バックアップに失敗しました。{reason}",
+  "running": "実行中",
   "settingsCommand": "設定…",
   "exitCommand": "終了",
   "noGroupsInstalled": "グループはまだありません。「@:{'settingsTitle'}」を開いて追加してください。",
