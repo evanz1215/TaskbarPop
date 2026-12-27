@@ -62,6 +62,11 @@ if (Test-Path $app) { Remove-Item $app -Recurse -Force }
 dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true "-p:Version=$Version" -o $app --nologo
 if ($LASTEXITCODE -ne 0) { throw '建置失敗，原因請看上面的訊息。' }
 
+# 少了任何一份就不能散布。
+foreach ($license in 'TaskbarPop\LICENSE.txt', 'Microsoft.NETCore.App\LICENSE.txt', 'Microsoft.NETCore.App\THIRD-PARTY-NOTICES.txt', 'Microsoft.WindowsDesktop.App\LICENSE.txt') {
+    if (-not (Test-Path (Join-Path $app "licenses\$license"))) { throw "缺少授權聲明 licenses\$license，沒有製作安裝檔。" }
+}
+
 $name = "TaskbarPop-Setup-$Version"
 $options = @('/Qp', "/DAppVersion=$Version", "/DSource=$app", "/O$artifacts")
 if ($Test) {

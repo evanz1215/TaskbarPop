@@ -133,6 +133,7 @@
 ## 安裝檔
 
 - `scripts/pack.ps1`：先發佈（win-x64、自帶 .NET、ReadyToRun），再用 Inno Setup 編譯 `scripts/setup.iss`，產生 `artifacts\TaskbarPop-Setup-<版本>.exe`，不超過 80 MB。編譯器取自 NuGet 的 `Tools.InnoSetup`，版本與雜湊寫在腳本裡，只放在 `artifacts`。`-Version` 可以改版本號，`-Test` 做測試版。
+- 裝好的 `app\licenses` 有 TaskbarPop 與 .NET 的授權聲明，少任何一份就不製作安裝檔。執行檔裡的原始碼路徑一律換成 `/_/src/TaskbarPop`，不會帶到建置的人電腦上的路徑。
 - 不需要系統管理員，固定裝到 `%USERPROFILE%\.taskbarpop\app`，不問位置。只支援 Windows 11 x64。安裝時不跳出選擇語言的視窗，每次都照現在 Windows 的語言，9 種和介面相同，都不符合時用英文。從雙擊到裝完最多按兩下。
 - 安裝：
   1. 執行檔已經存在時，用它執行 `--exit`，再等到執行檔可以寫入，最多 25 秒。只看執行檔能不能寫入，所以不管是誰啟動的、用哪個資料夾都算；程式壞掉而打不開時會直接通過，也不會跳出 .NET 的訊息。

@@ -12,7 +12,7 @@ pwsh scripts\verify-settings.ps1
 pwsh scripts\pack.ps1
 ```
 
-`pack.ps1` 把程式連同 .NET 做成 `artifacts\TaskbarPop-Setup-<版本>.exe`，約半分鐘，不會安裝。版本號寫在 `src/TaskbarPop/TaskbarPop.csproj` 的 `Version`，發新版前先改它。第一次執行會從 nuget.org 下載 Inno Setup，只放在 `artifacts`。加上 `-Test` 會做測試版，只能裝到 `TASKBARPOP_HOME` 指定的資料夾。
+`pack.ps1` 把程式連同 .NET 做成 `artifacts\TaskbarPop-Setup-<版本>.exe`，約半分鐘，不會安裝。版本號寫在 `src/TaskbarPop/TaskbarPop.csproj` 的 `Version`，發新版前先改它。第一次執行會從 nuget.org 下載 Inno Setup，只放在 `artifacts`。TaskbarPop 與 .NET 的授權聲明會裝在 `app\licenses`。加上 `-Test` 會做測試版，只能裝到 `TASKBARPOP_HOME` 指定的資料夾。
 
 兩支檢查腳本都用暫存設定檔實際操作，過程中不要動滑鼠和鍵盤。電腦閒置 10 秒、前景也不是全螢幕程式時才會開始；等 5 分鐘還等不到就不執行，結束代碼是 2：
 

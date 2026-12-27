@@ -14,7 +14,7 @@ pwsh scripts\pack.ps1
 
 ## Build the installer
 
-`pack.ps1` packs the app together with .NET into `artifacts\TaskbarPop-Setup-<version>.exe`. It takes about half a minute and doesn't install anything. The version number is `Version` in `src/TaskbarPop/TaskbarPop.csproj`, so change it before you release. The first run downloads Inno Setup from nuget.org and keeps it in `artifacts`. Add `-Test` to make a test installer that can only install into the folder set in `TASKBARPOP_HOME`.
+`pack.ps1` packs the app together with .NET into `artifacts\TaskbarPop-Setup-<version>.exe`. It takes about half a minute and doesn't install anything. The version number is `Version` in `src/TaskbarPop/TaskbarPop.csproj`, so change it before you release. The first run downloads Inno Setup from nuget.org and keeps it in `artifacts`. The license notices for TaskbarPop and .NET are installed in `app\licenses`. Add `-Test` to make a test installer that can only install into the folder set in `TASKBARPOP_HOME`.
 
 ## Check scripts
 

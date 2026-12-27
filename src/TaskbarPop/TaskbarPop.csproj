@@ -11,6 +11,8 @@
     <ApplicationIcon>TaskbarPop.ico</ApplicationIcon>
     <Version>1.0.0</Version>
     <Company>TaskbarPop</Company>
+    <!-- 執行檔裡會記下原始碼的位置，換成固定的名稱，才不會帶到建置者電腦上的路徑。 -->
+    <PathMap>$(MSBuildProjectDirectory)=/_/src/TaskbarPop</PathMap>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,5 +20,19 @@
     <Using Include="System.IO" />
     <EmbeddedResource Include="Locales\*.json" LogicalName="Locales/%(Filename)%(Extension)" WithCulture="false" />
   </ItemGroup>
+
+  <!-- 發佈時會附上 .NET，所以也要附上它的授權聲明。檔案由目前使用的 .NET 版本提供。 -->
+  <Target Name="PublishLicenses" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="ResolveFrameworkReferences"
+          Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <_RuntimePack Include="@(ResolvedRuntimePack->'%(PackageDirectory)')" Name="%(ResolvedRuntimePack.FrameworkName)"
+                    Condition="'%(ResolvedRuntimePack.FrameworkName)' != 'Microsoft.AspNetCore.App'" />
+    </ItemGroup>
+    <ItemGroup>
+      <_RuntimeLicense Include="%(_RuntimePack.Identity)\LICENSE*;%(_RuntimePack.Identity)\THIRD-PARTY-NOTICES*" Pack="%(_RuntimePack.Name)" />
+      <ResolvedFileToPublish Include="@(_RuntimeLicense)" RelativePath="licenses\%(_RuntimeLicense.Pack)\%(Filename).txt" />
+      <ResolvedFileToPublish Include="..\..\LICENSE" RelativePath="licenses\TaskbarPop\LICENSE.txt" />
+    </ItemGroup>
+  </Target>
 
 </Project>
