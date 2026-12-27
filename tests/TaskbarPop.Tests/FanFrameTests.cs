@@ -6,9 +6,9 @@ namespace TaskbarPop.Tests;
 
 public class FanFrameTests
 {
-    private static PopAnchor Anchor(double iconX, double scale = 1)
+    private static PopAnchor Anchor(double iconX, double scale = 1, double taskbar = 48)
     {
-        var screen = new ScreenInfo(new Rect(0, 0, 2560, 1440), new Rect(0, 0, 2560, 1440 - 48 * scale), scale, 8.33);
+        var screen = new ScreenInfo(new Rect(0, 0, 2560, 1440), new Rect(0, 0, 2560, 1440 - taskbar * scale), scale, 8.33);
         return PopAnchor.FromCursor(new Point(iconX, 1400), screen);
     }
 
@@ -18,11 +18,49 @@ public class FanFrameTests
         var frame = FanFrame.Compute(1, Anchor(1000));
 
         // 一個項目：外框寬 80，左右各加 60。項目最高點（含滑過時的邊）在圖示中心上方 205，
-        // 彈到最遠是 1.1478 × 1.0529 倍，減掉圖示在工作列上緣下方的 24，上方要 224。
-        Assert.Equal(new Int32Rect(900, 1168, 200, 224), frame.Pixels);
-        Assert.Equal(new Point(100, 248), frame.Icon);
-        Assert.Equal([new Point(100, 74)], frame.Centers);
-        Assert.Equal(new Point(100, 206), Assert.Single(frame.Arcs).Center);
+        // 彈到最遠是 1.1478 × 1.0529 倍，減掉圖示在工作列上緣下方的 24，上方要 224；
+        // 項目上緣在 179，再加名稱與停留提示的 49 是 228。
+        Assert.Equal(new Int32Rect(900, 1164, 200, 228), frame.Pixels);
+        Assert.Equal(new Point(100, 252), frame.Icon);
+        Assert.Equal([new Point(100, 78)], frame.Centers);
+        Assert.Equal(new Point(100, 210), Assert.Single(frame.Arcs).Center);
+    }
+
+    /// <param name="before">還沒有停留提示時的視窗高度，實體像素。</param>
+    /// <param name="highest">那時最高的項目中心在工作列上緣上方多遠，實體像素。</param>
+    [Theory]
+    [InlineData(1, 32, 1, 223, 228, 150)]
+    [InlineData(3, 32, 1, 223, 228, 150)]
+    [InlineData(5, 32, 1, 223, 228, 150)]
+    [InlineData(6, 32, 1, 223, 224, 146)]
+    [InlineData(8, 32, 1, 312, 312, 221)]
+    [InlineData(12, 32, 1, 312, 312, 224)]
+    [InlineData(1, 48, 1, 224, 228, 150)]
+    [InlineData(5, 48, 1, 224, 228, 150)]
+    [InlineData(6, 48, 1, 224, 224, 146)]
+    [InlineData(8, 48, 1, 314, 314, 221)]
+    [InlineData(12, 48, 1, 314, 314, 224)]
+    [InlineData(1, 32, 1.5, 334, 342, 225)]
+    [InlineData(5, 32, 1.5, 334, 342, 225)]
+    [InlineData(6, 32, 1.5, 334, 336, 218)]
+    [InlineData(8, 32, 1.5, 468, 468, 332)]
+    [InlineData(1, 48, 1.5, 336, 342, 225)]
+    [InlineData(6, 48, 1.5, 336, 336, 218)]
+    [InlineData(12, 48, 1.5, 470, 470, 336)]
+    // 125% 時最高的項目剛好落在兩個像素中間，只加高視窗會讓它差 1 像素。
+    [InlineData(1, 32, 1.25, 278, 285, 188)]
+    [InlineData(5, 48, 1.25, 280, 285, 188)]
+    public void Room_for_the_hint_only_raises_the_top(int count, double taskbar, double scale, int before, int height, int highest)
+    {
+        var anchor = Anchor(1280, scale, taskbar);
+        var frame = FanFrame.Compute(count, anchor);
+
+        Assert.Equal(height, frame.Pixels.Height);
+        Assert.InRange((height - before) / scale, 0, 6);
+        Assert.Equal(anchor.TaskbarTop, frame.Pixels.Y + height);
+        Assert.Equal(anchor.TaskbarTop - highest, frame.Pixels.Y + frame.Centers.Min(c => c.Y) * scale, 0.001);
+        Assert.Equal(anchor.IconCenter.Y, frame.Pixels.Y + frame.Icon.Y * scale, 0.001);
+        Assert.All(frame.Arcs, a => Assert.Equal(anchor.TaskbarTop - 18 * scale, frame.Pixels.Y + a.Center.Y * scale, 0.001));
     }
 
     [Theory]

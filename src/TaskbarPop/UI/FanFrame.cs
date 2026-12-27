@@ -14,6 +14,8 @@ internal sealed record FanFrame(
     // 名稱比項目寬，左右要多留；上方要放得下名稱。
     private const double SidePadding = 60;
     private const double TopPadding = 24;
+    // 最上面的項目上方還要放得下停留提示：名稱 24 與間隔 4、提示 19、間隔 2。
+    private const double HintPadding = 49;
 
     public double Width => Pixels.Width / Scale;
     public double Height => Pixels.Height / Scale;
@@ -32,15 +34,19 @@ internal sealed record FanFrame(
         var pixelLeft = (int)Math.Max(Math.Floor(icon.X + left * scale), screen.Bounds.Left);
         var pixelRight = (int)Math.Min(Math.Ceiling(icon.X + right * scale), screen.Bounds.Right);
         var pixelBottom = (int)Math.Round(anchor.TaskbarTop);
-        var pixelTop = (int)Math.Max(pixelBottom - Math.Ceiling(-top * scale), screen.Bounds.Top);
+        var bodyTop = (int)Math.Max(pixelBottom - Math.Ceiling(-top * scale), screen.Bounds.Top);
+        var hintTop = pixelBottom - Math.Ceiling((HintPadding + reach - layout.Items.Min(p => p.Y)) * scale);
+        var pixelTop = (int)Math.Max(Math.Min(bodyTop, hintTop), screen.Bounds.Top);
 
         var iconX = (icon.X - pixelLeft) / scale;
         var taskbarY = (pixelBottom - pixelTop) / scale;
+        // 先照加高前的高度對齊像素再往下移，加高才不會讓項目在螢幕上差 1 像素。
+        var (bodyY, raised) = ((pixelBottom - bodyTop) / scale, (bodyTop - pixelTop) / scale);
         return new FanFrame(
             new Int32Rect(pixelLeft, pixelTop, pixelRight - pixelLeft, pixelBottom - pixelTop),
             scale,
             new Point(iconX, (icon.Y - pixelTop) / scale),
-            [.. layout.Items.Select(p => new Point(Snap(iconX + p.X, scale), Snap(taskbarY + p.Y, scale)))],
+            [.. layout.Items.Select(p => new Point(Snap(iconX + p.X, scale), Snap(bodyY + p.Y, scale) + raised))],
             [.. layout.Arcs.Select(a => a with { Center = new Point(iconX + a.Center.X, taskbarY + a.Center.Y) })]);
     }
 

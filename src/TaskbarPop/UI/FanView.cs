@@ -8,6 +8,8 @@ namespace TaskbarPop.UI;
 /// <summary>視窗裡的內容：底板、項目、名稱，以及把動畫姿勢套上去。三種風格只差在底板與圖示大小。</summary>
 internal sealed class FanView : Canvas
 {
+    private static readonly TimeSpan HintDelay = TimeSpan.FromSeconds(0.5);
+
     private readonly PopStyle _style;
     private readonly PopFeel _feel;
     private readonly FanFrame _frame;
@@ -17,14 +19,25 @@ internal sealed class FanView : Canvas
     private readonly Image? _plate;
     private readonly MatrixTransform _platePose = new();
     private readonly NameTag _tag = new();
+    private readonly HintTag _hint;
+    private readonly bool _clickSwitches;
+    private readonly TimeProvider _clock;
+    private CancellationTokenSource _resting = new();
+    private FanItem? _hovered;
+    private bool _rested;
     private PopPose _plateNow;
     private PopPose _plateClosingFrom;
     private bool _keyboardMode;
     private bool _nudged;
 
-    public FanView(PopGroup group, IReadOnlyList<PopIcon> icons, PopSettings settings, PopTheme theme, FanFrame frame, bool animate)
+    /// <param name="clock">停留提示用的時間，測試用。</param>
+    public FanView(PopGroup group, IReadOnlyList<PopIcon> icons, PopSettings settings, PopTheme theme, FanFrame frame, bool animate,
+        TimeProvider? clock = null)
     {
         var style = settings.Style;
+        _clickSwitches = settings.WhenRunning == RunningChoice.Switch;
+        _clock = clock ?? TimeProvider.System;
+        _hint = new HintTag(theme.Palette);
         (_style, _feel, _frame) = (style, settings.Feel, frame);
         _origins = [.. frame.Centers.Select(c => frame.Icon - c)];
         _poses = new PopPose[frame.Centers.Count];
@@ -55,8 +68,12 @@ internal sealed class FanView : Canvas
                 back, theme.Accent, frame.Scale, animate);
             SetLeft(item, frame.Centers[i].X - FanItem.Radius);
             SetTop(item, frame.Centers[i].Y - FanItem.Radius);
-            item.MouseEnter += (_, _) => UpdateTag();
-            item.MouseLeave += (_, _) => UpdateTag();
+            item.MouseEnter += (_, _) => Hover(item);
+            item.MouseLeave += (_, _) =>
+            {
+                StopHovering();
+                UpdateTag();
+            };
             item.GotKeyboardFocus += (_, _) => UpdateTag();
             item.LostKeyboardFocus += (_, _) => UpdateTag();
             items.Add(item);
@@ -64,6 +81,7 @@ internal sealed class FanView : Canvas
         }
         Items = items;
         Children.Add(_tag);
+        Children.Add(_hint);
         Settle();
     }
 
@@ -121,6 +139,7 @@ internal sealed class FanView : Canvas
         _poses.CopyTo(_closingFrom, 0);
         _plateClosingFrom = _plateNow;
         IsHitTestVisible = false;
+        StopHovering();
         _tag.Visibility = Visibility.Collapsed;
     }
 
@@ -169,10 +188,58 @@ internal sealed class FanView : Canvas
     {
         foreach (var item in Items)
             item.ShowRing = _keyboardMode && item.IsKeyboardFocused;
-        var owner = Items.FirstOrDefault(i => i.IsMouseOver) ?? Items.FirstOrDefault(i => i.ShowRing);
+        var owner = _hovered ?? Items.FirstOrDefault(i => i.ShowRing);
         _tag.Show(owner, _frame.Width);
         if (owner is not null)
             FollowOwner(owner);
+    }
+
+    private async void Hover(FanItem item)
+    {
+        StopHovering();
+        _hovered = item;
+        UpdateTag();
+        var stop = (_resting = new CancellationTokenSource()).Token;
+        await Task.Delay(HintDelay, _clock, stop)
+            .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        if (stop.IsCancellationRequested)
+            return;
+        _rested = true;
+        UpdateHint();
+    }
+
+    /// <summary>滑鼠離開項目，或這個畫面不再使用：收起停留提示，也不再計時。</summary>
+    public void StopHovering()
+    {
+        _resting.Cancel();
+        (_hovered, _rested) = (null, false);
+        UpdateHint();
+    }
+
+    /// <summary>
+    /// 停留夠久而且直接點會切換視窗時，在整組正上方提示怎麼開新視窗；放不下就不顯示。
+    /// 小點可能比停留還晚到，所以改了 IsRunning 之後也要呼叫。
+    /// </summary>
+    public void UpdateHint()
+    {
+        if (!_rested || !_clickSwitches || _hovered is not { IsRunning: true })
+        {
+            _hint.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (_hint.Visibility == Visibility.Visible)
+            return;
+        // 展開群組時不會重讀語言，所以顯示前才讀。
+        _hint.Show(Texts.Reload());
+        var size = _hint.DesiredSize;
+        var right = _frame.Width - Math.Ceiling(size.Width * _frame.Scale) / _frame.Scale;
+        var highestTag = _frame.Centers.Min(c => c.Y) - FanItem.Radius - NameTag.Gap - _tag.DesiredSize.Height;
+        if (right < 0 || highestTag < size.Height)
+        {
+            _hint.Visibility = Visibility.Collapsed;
+            return;
+        }
+        SetLeft(_hint, FanFrame.Snap(Math.Clamp(_frame.Arcs[0].Center.X - size.Width / 2, 0, right), _frame.Scale));
     }
 
     private void FollowOwner(FanItem owner)
@@ -204,27 +271,39 @@ internal sealed class FanView : Canvas
         };
     }
 
-    /// <summary>項目上方的名稱。</summary>
-    private sealed class NameTag : Border
+    /// <summary>不擋滑鼠的一行文字。</summary>
+    private abstract class TextTag : Border
     {
-        public const double Gap = 4;
-
-        private readonly TextBlock _text = new()
+        protected TextTag(double fontSize, double lineHeight, double padding)
         {
-            FontSize = 12,
-            LineHeight = 18,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        };
-
-        public NameTag()
-        {
-            Padding = new Thickness(9, 2, 9, 2);
+            Text = new TextBlock { FontSize = fontSize, LineHeight = lineHeight };
+            Padding = new Thickness(9, padding, 9, padding);
             BorderThickness = new Thickness(1);
             CornerRadius = new CornerRadius(5);
             IsHitTestVisible = false;
             Visibility = Visibility.Collapsed;
-            Child = _text;
+            Child = Text;
         }
+
+        protected TextBlock Text { get; }
+
+        protected void Paint(PopPalette palette)
+        {
+            Text.Foreground = new SolidColorBrush(palette.Text);
+            Background = new SolidColorBrush(palette.Plate);
+            BorderBrush = new SolidColorBrush(palette.Edge);
+        }
+
+        /// <summary>量出需要的大小，放在 DesiredSize；收起時量不到，所以要先顯示。</summary>
+        protected void MeasureNow() => Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+    }
+
+    /// <summary>項目上方的名稱。</summary>
+    private sealed class NameTag : TextTag
+    {
+        public const double Gap = 4;
+
+        public NameTag() : base(fontSize: 12, lineHeight: 18, padding: 2) => Text.TextTrimming = TextTrimming.CharacterEllipsis;
 
         public FanItem? Owner { get; private set; }
 
@@ -234,12 +313,27 @@ internal sealed class FanView : Canvas
             Visibility = owner is null ? Visibility.Collapsed : Visibility.Visible;
             if (owner is null)
                 return;
-            _text.Text = owner.Item.Name;
-            _text.Foreground = new SolidColorBrush(owner.Palette.Text);
-            Background = new SolidColorBrush(owner.Palette.Plate);
-            BorderBrush = new SolidColorBrush(owner.Palette.Edge);
+            Text.Text = owner.Item.Name;
+            Paint(owner.Palette);
             MaxWidth = maxWidth;
-            Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            MeasureNow();
+        }
+    }
+
+    /// <summary>視窗最上面的停留提示。</summary>
+    private sealed class HintTag : TextTag
+    {
+        public HintTag(PopPalette palette) : base(fontSize: 11, lineHeight: 15, padding: 1) => Paint(palette);
+
+        public void Show(Texts texts)
+        {
+            Text.Text = texts.OpenNewWindowHint;
+            if (Languages.FontFor(texts) is { } font)
+                Text.FontFamily = new FontFamily(font);
+            else
+                Text.ClearValue(TextBlock.FontFamilyProperty);
+            Visibility = Visibility.Visible;
+            MeasureNow();
         }
     }
 }

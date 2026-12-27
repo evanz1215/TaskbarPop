@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using TaskbarPop.Core;
@@ -223,6 +224,194 @@ public class FanViewTests
 
                 Assert.Equal(["", "Running", ""], Statuses(view));
             });
+        }
+    }
+
+    /// <summary>滑鼠移到項目上或離開；IsMouseOver 由真的滑鼠決定，測試改不了。</summary>
+    internal static void Mouse(FanItem item, bool enter) => item.RaiseEvent(new MouseEventArgs(InputManager.Current.PrimaryMouseDevice, 0)
+    {
+        RoutedEvent = enter ? UIElement.MouseEnterEvent : UIElement.MouseLeaveEvent,
+    });
+
+    /// <summary>正在顯示的名稱與停留提示，名稱在前。</summary>
+    internal static List<Border> Tags(FanView view) =>
+        [.. view.Children.OfType<Border>().Where(t => t.Visibility == Visibility.Visible)];
+
+    internal static TextBlock TextOf(Border tag) => (TextBlock)tag.Child;
+
+    internal static string[] TagTexts(FanView view) => [.. Tags(view).Select(t => TextOf(t).Text)];
+
+    /// <summary>停留提示的位置與大小，每種語言用各自的字型。換語言的測試自成一個類別。</summary>
+    [Collection(TestLanguage.Collection)]
+    public class Hint
+    {
+        private const string LongName = "Visual Studio Code Insiders (64-bit)";
+
+        private static FanView CreateRow(int count, FanFrame frame, FakeClock clock, bool light = false)
+        {
+            var group = new PopGroup("dev", "開發",
+                [.. Enumerable.Range(0, count).Select(i => new PopItem(i == 0 ? LongName : $"App {i}", $"{i}", null))]);
+            var icons = Enumerable.Repeat(new PopIcon(TestImages.Solid(Colors.Red), false), count).ToList();
+            var view = new FanView(group, icons, new PopSettings(PopStyle.Circle, PopFeel.Soft, WhenRunning: RunningChoice.Switch),
+                new PopTheme(light, Accent), frame, animate: false, clock);
+            foreach (var item in view.Items)
+                item.IsRunning = true;
+            Layout(view, frame);
+            return view;
+        }
+
+        private static void Layout(FanView view, FanFrame frame)
+        {
+            view.Measure(new Size(frame.Width, frame.Height));
+            view.Arrange(new Rect(0, 0, frame.Width, frame.Height));
+            view.UpdateLayout();
+        }
+
+        private static FanFrame FrameFor(int count, double iconX, double taskbar = 48, double scale = 1) =>
+            FanFrame.Compute(count, PopAnchor.FromCursor(new Point(iconX, 1430), new ScreenInfo(
+                new Rect(0, 0, 2560, 1440), new Rect(0, 0, 2560, 1440 - taskbar * scale), scale, 8.33)));
+
+        /// <summary>停在第 index 個項目上半秒。</summary>
+        private static void Rest(FanView view, FanFrame frame, FakeClock clock, int index)
+        {
+            Mouse(view.Items[index], enter: true);
+            clock.Advance(TimeSpan.FromSeconds(0.5));
+            Layout(view, frame);
+        }
+
+        private static Rect Area(FanView view, FrameworkElement element) =>
+            element.TransformToAncestor(view).TransformBounds(new Rect(element.RenderSize));
+
+        /// <summary>不受限制時，這句話需要多寬。</summary>
+        private static double WidthOf(TextBlock text)
+        {
+            var copy = new TextBlock { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize };
+            copy.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            return copy.DesiredSize.Width;
+        }
+
+        /// <summary>提示在視窗裡、沒有截斷，也不碰到任何項目與名稱。</summary>
+        private static void AssertClear(FanView view, FanFrame frame)
+        {
+            var (name, hint) = (Area(view, Tags(view)[0]), Area(view, Tags(view)[1]));
+            var text = TextOf(Tags(view)[1]);
+            const double rounding = 0.001;
+            Assert.Equal(19, hint.Height, rounding);
+            Assert.InRange(hint.Left, -rounding, frame.Width);
+            Assert.InRange(hint.Right, 0, frame.Width + rounding);
+            Assert.Equal(0, hint.Top, rounding);
+            Assert.True(text.ActualWidth >= WidthOf(text) - rounding, $"{text.Text} 要 {WidthOf(text)}，只有 {text.ActualWidth}");
+            Assert.True(name.Top >= hint.Bottom + 1, $"{text.Text} 的下緣 {hint.Bottom}，名稱的上緣 {name.Top}");
+            // 圓形底滑過時有 2 的邊。
+            Assert.All(frame.Centers, c => Assert.True(c.Y - 31 > hint.Bottom));
+        }
+
+        public static TheoryData<int, double, double> Rows()
+        {
+            var data = new TheoryData<int, double, double>();
+            foreach (var count in new[] { 1, 3, 5, 6, 8, 12 })
+            foreach (var taskbar in new[] { 32, 48 })
+            foreach (var scale in new[] { 1, 1.5 })
+                data.Add(count, taskbar, scale);
+            return data;
+        }
+
+        [Theory]
+        [MemberData(nameof(Rows))]
+        public void Fits_above_the_group_in_every_language(int count, double taskbar, double scale)
+        {
+            var frame = FrameFor(count, 1280, taskbar, scale);
+            var highest = frame.Centers.ToList().FindIndex(c => c.Y == frame.Centers.Min(p => p.Y));
+            foreach (var (choice, texts) in Languages.All)
+            {
+                using var language = new TestLanguage(choice);
+                Ui.Run(() =>
+                {
+                    var clock = new FakeClock();
+                    var view = CreateRow(count, frame, clock);
+                    foreach (var index in new[] { 0, highest, count - 1 })
+                    {
+                        Rest(view, frame, clock, index);
+
+                        Assert.Equal([view.Items[index].Item.Name, texts.OpenNewWindowHint], TagTexts(view));
+                        AssertClear(view, frame);
+                        var hint = Area(view, Tags(view)[1]);
+                        Assert.Equal((frame.Centers.Min(c => c.X) + frame.Centers.Max(c => c.X)) / 2, (hint.Left + hint.Right) / 2, 1.0);
+                        Assert.Equal(
+                            Languages.FontFor(texts) ?? SystemFonts.MessageFontFamily.Source, TextOf(Tags(view)[1]).FontFamily.Source);
+                        if (index == 0 && (taskbar, scale) == (48, 1))
+                            Save($"hint-{count}-{Languages.ValueOf(choice)}", view, frame);
+
+                        Mouse(view.Items[index], enter: false);
+                        Assert.Empty(TagTexts(view));
+                    }
+                });
+            }
+        }
+
+        [Theory]
+        [InlineData(24)]
+        [InlineData(2536)]
+        public void Near_an_edge_only_the_hints_that_fit_are_shown(double iconX)
+        {
+            var shown = new List<string>();
+            foreach (var count in new[] { 1, 5 })
+            {
+                var frame = FrameFor(count, iconX);
+                foreach (var (choice, texts) in Languages.All)
+                {
+                    using var language = new TestLanguage(choice);
+                    Ui.Run(() =>
+                    {
+                        var clock = new FakeClock();
+                        var view = CreateRow(count, frame, clock);
+                        Rest(view, frame, clock, 0);
+
+                        Assert.Equal(LongName, TagTexts(view)[0]);
+                        if (Tags(view).Count == 1)
+                            return;
+                        AssertClear(view, frame);
+                        shown.Add($"{count} {Languages.ValueOf(choice)}");
+                    });
+                }
+            }
+
+            // 一個項目時視窗只剩 140 寬；五個項目時每種語言都放得下。
+            Assert.DoesNotContain("1 de", shown);
+            Assert.Equal(Languages.All.Select(l => $"5 {Languages.ValueOf(l.Choice)}"), shown.Where(s => s[0] == '5'));
+        }
+
+        [Fact]
+        public void Does_not_block_the_mouse() => Ui.Run(() =>
+        {
+            var (frame, clock) = (FrameFor(1, 1280), new FakeClock());
+            var view = CreateRow(1, frame, clock);
+            Rest(view, frame, clock, 0);
+            var hint = Area(view, Tags(view)[1]);
+
+            Assert.Null(view.InputHitTest(new Point(hint.Left + hint.Width / 2, hint.Top + hint.Height / 2)));
+        });
+
+        /// <summary>環境變數 TASKBARPOP_SCREENS 是資料夾時，順便存成圖給人看。</summary>
+        private static void Save(string name, FanView view, FanFrame frame)
+        {
+            if (Environment.GetEnvironmentVariable("TASKBARPOP_SCREENS") is not { Length: > 0 } folder)
+                return;
+            const int Scale = 2;
+            var area = new Rect(0, 0, frame.Width, frame.Height);
+            var drawing = new DrawingVisual();
+            using (var context = drawing.RenderOpen())
+            {
+                // 展開的視窗是透明的，墊一個接近桌面的顏色才看得清楚。
+                context.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x2F, 0x7F, 0xC9)), null, area);
+                context.DrawRectangle(new VisualBrush(view) { Viewbox = area, ViewboxUnits = BrushMappingMode.Absolute }, null, area);
+            }
+            var image = new RenderTargetBitmap(
+                (int)(frame.Width * Scale), (int)(frame.Height * Scale), 96 * Scale, 96 * Scale, PixelFormats.Pbgra32);
+            image.Render(drawing);
+            Directory.CreateDirectory(folder);
+            using var file = File.Create(Path.Combine(folder, $"{name}.png"));
+            new PngBitmapEncoder { Frames = { BitmapFrame.Create(image) } }.Save(file);
         }
     }
 

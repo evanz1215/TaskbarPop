@@ -18,12 +18,13 @@ public class FanWindowTests
 
     private static readonly Dictionary<PopItem, nint> OnlyA = new() { [A] = 11 };
 
-    private static FanWindow Create(RunningChoice whenRunning = RunningChoice.Switch, bool shift = false, bool animate = false)
+    private static FanWindow Create(RunningChoice whenRunning = RunningChoice.Switch, bool shift = false, bool animate = false,
+        TimeProvider? clock = null)
     {
         PopIcon icon = new(TestImages.Solid(Colors.Red), false);
         var settings = new PopSettings(PopStyle.Circle, PopFeel.Soft, WhenRunning: whenRunning);
         return new FanWindow(new PopGroup("dev", "開發", [A, B]), [icon, icon], settings,
-            new PopTheme(false, Colors.Blue), Anchor, animate, requested: 0, () => shift);
+            new PopTheme(false, Colors.Blue), Anchor, animate, requested: 0, () => shift, clock);
     }
 
     private static IReadOnlyList<FanItem> Items(FanWindow window) => ((FanView)window.Content).Items;
@@ -216,4 +217,209 @@ public class FanWindowTests
         Assert.Equal(expected, string.Join("、", events));
         window.Close();
     });
+
+    /* ---------- 停留提示 ---------- */
+
+    private const string NewWindowHint = "按住 Shift 點可開新視窗";
+
+    private static void Enter(FanWindow window, int index) => FanViewTests.Mouse(Items(window)[index], enter: true);
+
+    private static void Leave(FanWindow window, int index) => FanViewTests.Mouse(Items(window)[index], enter: false);
+
+    /// <summary>正在顯示的名稱與停留提示。</summary>
+    private static string[] Shown(FanWindow window) => FanViewTests.TagTexts((FanView)window.Content);
+
+    private static void Advance(FakeClock clock, int milliseconds) => clock.Advance(TimeSpan.FromMilliseconds(milliseconds));
+
+    [Fact]
+    public void Hint_appears_after_half_a_second_on_an_open_app() => Ui.Run(() =>
+    {
+        var clock = new FakeClock();
+        var window = Create(clock: clock);
+        window.SetRunning(OnlyA);
+
+        Enter(window, 0);
+        Assert.Equal(["甲"], Shown(window));
+        Advance(clock, 499);
+        Assert.Equal(["甲"], Shown(window));
+        Advance(clock, 1);
+        Assert.Equal(["甲", NewWindowHint], Shown(window));
+
+        Leave(window, 0);
+        Assert.Empty(Shown(window));
+        Advance(clock, 1000);
+        Assert.Empty(Shown(window));
+    });
+
+    [Fact]
+    public void Moving_to_another_app_hides_the_hint_and_starts_over() => Ui.Run(() =>
+    {
+        var clock = new FakeClock();
+        var window = Create(clock: clock);
+        window.SetRunning(new Dictionary<PopItem, nint> { [A] = 11, [B] = 22 });
+
+        // 還沒滿就換，前一個停留的時間不能算進來。
+        Enter(window, 0);
+        Advance(clock, 400);
+        Leave(window, 0);
+        Enter(window, 1);
+        Advance(clock, 499);
+        Assert.Equal(["乙"], Shown(window));
+        Advance(clock, 1);
+        Assert.Equal(["乙", NewWindowHint], Shown(window));
+
+        Leave(window, 1);
+        Enter(window, 0);
+        Assert.Equal(["甲"], Shown(window));
+        Advance(clock, 499);
+        Assert.Equal(["甲"], Shown(window));
+        Advance(clock, 1);
+        Assert.Equal(["甲", NewWindowHint], Shown(window));
+    });
+
+    [Theory]
+    [InlineData("Switch", 1, "乙")]
+    [InlineData("Launch", 0, "甲")]
+    public void No_hint_when_a_click_already_launches(string whenRunning, int index, string name) => Ui.Run(() =>
+    {
+        var clock = new FakeClock();
+        var window = Create(Enum.Parse<RunningChoice>(whenRunning), clock: clock);
+        window.SetRunning(OnlyA);
+
+        Enter(window, index);
+        Advance(clock, 1000);
+
+        Assert.Equal([name], Shown(window));
+    });
+
+    [Fact]
+    public void No_hint_when_only_the_keyboard_is_used() => Ui.Run(() =>
+    {
+        var clock = new FakeClock();
+        var window = Create(clock: clock);
+        window.SetRunning(OnlyA);
+
+        ((FanView)window.Content).MoveFocus(1);
+        Advance(clock, 1000);
+
+        Assert.DoesNotContain(NewWindowHint, Shown(window));
+    });
+
+    [Fact]
+    public void Hint_follows_a_dot_that_arrives_late() => Ui.Run(() =>
+    {
+        var clock = new FakeClock();
+        var window = Create(clock: clock);
+        Enter(window, 0);
+        Advance(clock, 1000);
+        Assert.Equal(["甲"], Shown(window));
+
+        window.SetRunning(OnlyA);
+        Assert.Equal(["甲", NewWindowHint], Shown(window));
+
+        window.SetRunning(new Dictionary<PopItem, nint>());
+        Assert.Equal(["甲"], Shown(window));
+    });
+
+    [Fact]
+    public void Collapsing_hides_the_hint_at_once() => Ui.Run(() =>
+    {
+        var clock = new FakeClock();
+        var window = Create(animate: true, clock: clock);
+        window.SetRunning(OnlyA);
+        Enter(window, 0);
+        Advance(clock, 500);
+        Assert.Equal(["甲", NewWindowHint], Shown(window));
+
+        window.Collapse();
+        Assert.Empty(Shown(window));
+        Advance(clock, 1000);
+        Assert.Empty(Shown(window));
+        window.Close();
+    });
+
+    [Theory]
+    [InlineData("離開")]
+    [InlineData("收合")]
+    [InlineData("關閉")]
+    [InlineData("換風格")]
+    public void Nothing_keeps_counting_after(string what) => Ui.Run(() =>
+    {
+        var clock = new CountingClock();
+        var window = Create(animate: true, clock: clock);
+        window.SetRunning(OnlyA);
+        Enter(window, 0);
+        Assert.Equal(1, clock.Running);
+
+        switch (what)
+        {
+            case "離開": Leave(window, 0); break;
+            case "收合": window.Collapse(); break;
+            case "關閉": window.Close(); break;
+            default: ChangeStyle(window); break;
+        }
+
+        Assert.Equal(0, clock.Running);
+        window.Close();
+    });
+
+    /// <summary>不會響，只記有幾個計時器還沒停掉。</summary>
+    private sealed class CountingClock : TimeProvider
+    {
+        public int Running { get; private set; }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Running++;
+            return new Timer(() => Running--);
+        }
+
+        private sealed class Timer(Action stopped) : ITimer
+        {
+            private Action? _stopped = stopped;
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose() => Interlocked.Exchange(ref _stopped, null)?.Invoke();
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
+    /// <summary>換語言的測試不能和其他測試同時跑，所以自成一個類別。</summary>
+    [Collection(TestLanguage.Collection)]
+    public class HintLanguage
+    {
+        [Fact]
+        public void Next_hint_uses_the_new_language_and_its_font()
+        {
+            using var language = new TestLanguage(LanguageChoice.ZhHant);
+            Ui.Run(() =>
+            {
+                var clock = new FakeClock();
+                var window = Create(clock: clock);
+                window.SetRunning(OnlyA);
+                var system = SystemFonts.MessageFontFamily.Source;
+
+                Assert.Equal((NewWindowHint, system), NextHint());
+                Texts.ReadChoice = () => LanguageChoice.Ja;
+                Assert.Equal(("Shift + クリックで新しいウィンドウ", "Yu Gothic UI"), NextHint());
+                Texts.ReadChoice = () => LanguageChoice.De;
+                Assert.Equal(("Umschalt + Klick: neues Fenster", system), NextHint());
+
+                (string, string) NextHint()
+                {
+                    Enter(window, 0);
+                    Advance(clock, 500);
+                    var hint = FanViewTests.TextOf(FanViewTests.Tags((FanView)window.Content)[1]);
+                    Leave(window, 0);
+                    return (hint.Text, hint.FontFamily.Source);
+                }
+            });
+        }
+    }
 }

@@ -26,6 +26,7 @@ internal sealed class FanWindow : Window
     private readonly bool _animate;
     private readonly long _requested;
     private readonly Func<bool> _isShiftDown;
+    private readonly TimeProvider? _clock;
     private readonly DispatcherTimer _poll;
     private readonly PressWatch _presses = new(NativeMethods.GetAsyncKeyState);
     private readonly List<FrameTrace> _traces = [];
@@ -45,9 +46,11 @@ internal sealed class FanWindow : Window
 
     /// <param name="requested">收到開啟要求時的 Stopwatch 時間，用來記錄開啟耗時。</param>
     /// <param name="isShiftDown">現在有沒有按住 Shift，測試用。</param>
+    /// <param name="clock">停留提示用的時間，測試用。</param>
     public FanWindow(PopGroup group, IReadOnlyList<PopIcon> icons, PopSettings settings, PopTheme theme,
-        PopAnchor anchor, bool animate, long requested, Func<bool>? isShiftDown = null)
+        PopAnchor anchor, bool animate, long requested, Func<bool>? isShiftDown = null, TimeProvider? clock = null)
     {
+        _clock = clock;
         // 視窗不一定拿得到焦點，所以直接問按鍵現在的狀態。
         _isShiftDown = isShiftDown ?? (() => NativeMethods.GetAsyncKeyState(ShiftKey) < 0);
         (Group, _icons, _theme, _anchor, _animate, _requested) = (group, icons, theme, anchor, animate, requested);
@@ -146,6 +149,7 @@ internal sealed class FanWindow : Window
     {
         foreach (var item in view.Items)
             item.IsRunning = _running.ContainsKey(item.Item);
+        view.UpdateHint();
     }
 
     public void Collapse()
@@ -187,6 +191,7 @@ internal sealed class FanWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _poll.Stop();
+        _view.StopHovering();
         StopMoving();
         base.OnClosed(e);
     }
@@ -236,7 +241,7 @@ internal sealed class FanWindow : Window
     private (FanView, GroupMenu) Build(PopSettings settings)
     {
         _settings = settings;
-        var view = new FanView(Group, _icons, settings, _theme, _frame, _animate);
+        var view = new FanView(Group, _icons, settings, _theme, _frame, _animate, _clock);
         // 等選單收完再重畫，否則正在關閉的選單會失去它所屬的項目。
         var menu = PopMenu.Create(
             settings.Style, _theme, chosen => Dispatcher.BeginInvoke(() => ChangeStyle(chosen)), OpenSettings);
@@ -297,6 +302,7 @@ internal sealed class FanWindow : Window
         {
             var focused = _view.KeyboardMode ? _view.FocusedIndex : -1;
             StopMoving();
+            _view.StopHovering();
             _phase = Phase.Open;
             (_view, _menu) = Build(_settings with { Style = style });
             if (focused >= 0)
