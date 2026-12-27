@@ -73,6 +73,8 @@
   "playAgain": "Reproduzir novamente",
   "autoStart": "Iniciar com o Windows",
   "autoStartHint": "Agiliza o primeiro clique após a inicialização do Windows. Quando desativado, esse clique leva cerca de 1 segundo.",
+  "switchToOpenWindows": "Alternar para janelas abertas",
+  "switchToOpenWindowsHint": "Clicar em um aplicativo já aberto traz a janela dele para a frente. Shift + clique inicia o aplicativo novamente. Quando desativado, cada clique inicia o aplicativo.",
   "on": "Ativado",
   "off": "Desativado",
   "groupShortcuts": "Atalhos dos grupos",

@@ -73,6 +73,8 @@
   "playAgain": "Rejouer",
   "autoStart": "Démarrer avec Windows",
   "autoStartHint": "Accélère le premier clic après le démarrage de Windows. Si cette option est désactivée, ce clic prend environ 1 seconde.",
+  "switchToOpenWindows": "Basculer vers les fenêtres ouvertes",
+  "switchToOpenWindowsHint": "Cliquer sur une application déjà ouverte affiche sa fenêtre. Maj + clic relance l’application. Si cette option est désactivée, chaque clic lance l’application.",
   "on": "Activé",
   "off": "Désactivé",
   "groupShortcuts": "Raccourcis des groupes",

@@ -185,6 +185,53 @@ public class PopSettingsTests
         Assert.Equal([path], Directory.GetFileSystemEntries(temp.Path));
     }
 
+    [Theory]
+    [InlineData(null, "Circle", "Switch")]
+    [InlineData("{ \"style\": \"fan\" }", "Fan", "Switch")]
+    [InlineData("{ \"style\": \"fan\", \"whenRunning\": \"x\" }", "Fan", "Switch")]
+    [InlineData("{ \"style\": \"fan\", \"whenRunning\": true }", "Fan", "Switch")]
+    [InlineData("{ \"style\": \"fan\", \"whenRunning\": \"Launch\" }", "Fan", "Switch")]
+    [InlineData("{ \"style\": \"fan\", \"whenRunning\": \"switch\" }", "Fan", "Switch")]
+    [InlineData("{ \"style\": \"fan\", \"whenRunning\": \"launch\" }", "Fan", "Launch")]
+    [InlineData("{ \"style\": \"x\", \"whenRunning\": \"launch\" }", "Circle", "Launch")]
+    [InlineData("{", "Circle", "Switch")]
+    public void When_running_is_read_separately_and_defaults_to_switch(string? content, string style, string whenRunning)
+    {
+        using var temp = new TempFolder();
+        var path = temp.File("settings.json");
+        if (content is not null)
+            File.WriteAllText(path, content);
+
+        Assert.Equal(
+            new PopSettings(
+                Enum.Parse<PopStyle>(style), PopFeel.Soft, ThemeChoice.System, LanguageChoice.System, Enum.Parse<RunningChoice>(whenRunning)),
+            PopSettings.Load(path));
+    }
+
+    [Theory]
+    [InlineData("Switch", "switch")]
+    [InlineData("Launch", "launch")]
+    public void Saving_when_running_changes_nothing_else_and_other_fields_keep_it(string choiceName, string stored)
+    {
+        using var temp = new TempFolder();
+        var path = temp.File("settings.json");
+        File.WriteAllText(
+            path, """{ "style": "fan", "whenRunning": "x", "note": { "字": [1, 2.0] }, "feel": "bouncy", "theme": "dark", "language": "ja" }""");
+
+        PopSettings.SaveWhenRunning(path, Enum.Parse<RunningChoice>(choiceName));
+
+        Assert.Equal(
+            $$$"""{ "style": "fan", "whenRunning": "{{{stored}}}", "note": { "字": [1, 2.0] }, "feel": "bouncy", "theme": "dark", "language": "ja" }""" + "\n",
+            File.ReadAllText(path));
+
+        PopSettings.SaveTheme(path, ThemeChoice.Light);
+
+        Assert.Equal(
+            $$$"""{ "style": "fan", "whenRunning": "{{{stored}}}", "note": { "字": [1, 2.0] }, "feel": "bouncy", "theme": "light", "language": "ja" }""" + "\n",
+            File.ReadAllText(path));
+        Assert.Equal([path], Directory.GetFileSystemEntries(temp.Path));
+    }
+
     [Fact]
     public void Unreadable_file_is_not_mistaken_for_the_defaults()
     {

@@ -106,8 +106,21 @@ public sealed partial class SettingsLayoutTests : IDisposable
             Ui.Until(() => stage is { View: not null, IsPlaying: false }, "預覽播完");
             CheckSizes("appearance", root);
 
-            screen.General();
+            var general = screen.General();
             CheckSizes("general", root);
+            // 最小的視窗要捲動才看得到最下面；開關關掉時文字的寬度不同，也一起看。
+            var openWindows = (ToggleButton)general.FindName("OpenWindowsSwitch");
+            Assert.True(openWindows.IsChecked);
+            openWindows.IsChecked = false;
+            (screen.Window.Width, screen.Window.Height) = (720, 520);
+            Ui.Settle();
+            SettingsScreen.All<ScrollViewer>(general).First().ScrollToEnd();
+            Ui.Settle();
+            _case = $"{language}-720x520";
+            Check("general-bottom", root);
+            var shown = SettingsScreen.All<TextBlock>(general).Select(t => t.Text).ToList();
+            Assert.Contains(Texts.Current.SwitchToOpenWindows, shown);
+            Assert.Contains(Texts.Current.SwitchToOpenWindowsHint, shown);
 
             list.SelectedIndex = 1;
             screen.Groups();

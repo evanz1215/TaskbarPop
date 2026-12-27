@@ -252,6 +252,25 @@ public sealed partial class SettingsLanguageTests : IDisposable
         Assert.False(stage.IsPlaying);
     });
 
+    [Fact]
+    public void Preview_ignores_what_a_click_on_an_open_app_does() => Run(screen =>
+    {
+        // 先建立一般頁，它的開關變了就表示視窗已經收到檔案的變動。
+        var openWindows = (System.Windows.Controls.Primitives.ToggleButton)screen.General().FindName("OpenWindowsSwitch");
+        var stage = screen.Look().Stage;
+        Ui.Until(() => stage is { View: not null, IsPlaying: false }, "預覽播完");
+        var view = stage.View;
+
+        File.WriteAllText(_files.Settings, """{ "language": "zh-Hant", "whenRunning": "launch" }""");
+        Ui.Until(() => openWindows.IsChecked == false, "視窗跟上");
+
+        Assert.Same(view, stage.View);
+        Assert.False(stage.IsPlaying);
+        Ui.Wait(300);
+        Assert.Same(view, stage.View);
+        Assert.False(stage.IsPlaying);
+    });
+
     /* ---------- 設定檔讀不到或存不進去 ---------- */
 
     [Fact]

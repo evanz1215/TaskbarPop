@@ -73,6 +73,8 @@
   "playAgain": "Play again",
   "autoStart": "Start with Windows",
   "autoStartHint": "Makes the first click after startup fast. When off, the first click takes about 1 second.",
+  "switchToOpenWindows": "Switch to open windows",
+  "switchToOpenWindowsHint": "Clicking an app that’s already open brings its window to the front. Shift + click launches it again. When off, every click launches the app.",
   "on": "On",
   "off": "Off",
   "groupShortcuts": "Group shortcuts",

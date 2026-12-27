@@ -31,8 +31,8 @@ internal sealed partial class LookPage : UserControl
 
     public PreviewStage Stage { get; }
 
-    /// <summary>只有這一頁會用到的設定；換語言不會變，預覽才不會重畫或重播。</summary>
-    private PopSettings Look => _look.Current with { Language = LanguageChoice.System };
+    /// <summary>只有這一頁會用到的設定；換語言或改了點開著的 App 時要做什麼都不會變，預覽才不會重畫或重播。</summary>
+    private PopSettings Look => _look.Current with { Language = LanguageChoice.System, WhenRunning = RunningChoice.Switch };
 
     /// <summary>切換到這一頁時呼叫，預覽會播一次。</summary>
     public void Enter()

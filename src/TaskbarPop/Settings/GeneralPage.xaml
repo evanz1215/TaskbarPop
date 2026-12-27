@@ -45,6 +45,16 @@
                 </Border>
                 <Border Style="{StaticResource Row}">
                     <DockPanel>
+                        <ToggleButton x:Name="OpenWindowsSwitch" DockPanel.Dock="Right" Margin="14,0,0,0" Style="{StaticResource Switch}"
+                                      AutomationProperties.Name="{Binding Now.SwitchToOpenWindows}" Checked="OnOpenWindowsSwitched" Unchecked="OnOpenWindowsSwitched" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Now.SwitchToOpenWindows}" LineHeight="21" />
+                            <TextBlock Text="{Binding Now.SwitchToOpenWindowsHint}" Style="{StaticResource Detail}" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border Style="{StaticResource Row}">
+                    <DockPanel>
                         <Button DockPanel.Dock="Right" Margin="14,0,0,0" Content="{Binding Now.OpenFolder}" Click="OnOpenShortcuts" />
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="{Binding Now.GroupShortcuts}" LineHeight="21" />

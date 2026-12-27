@@ -27,8 +27,16 @@ internal enum ThemeChoice
     Dark,
 }
 
+/// <summary>點已經開著的 App 時要做什麼：切換到它的視窗，或照樣啟動。</summary>
+internal enum RunningChoice
+{
+    Switch,
+    Launch,
+}
+
 internal sealed record PopSettings(
-    PopStyle Style, PopFeel Feel, ThemeChoice Theme = ThemeChoice.System, LanguageChoice Language = LanguageChoice.System)
+    PopStyle Style, PopFeel Feel, ThemeChoice Theme = ThemeChoice.System, LanguageChoice Language = LanguageChoice.System,
+    RunningChoice WhenRunning = RunningChoice.Switch)
 {
     /// <summary>不丟例外；讀不到或不認得的欄位各自用預設值。</summary>
     public static PopSettings Load(string path) => TryLoad(path) ?? new PopSettings(PopStyle.Circle, PopFeel.Soft);
@@ -56,7 +64,8 @@ internal sealed record PopSettings(
         }
         return new PopSettings(
             Pick(fields, "style", PopStyle.Circle, NameOf), Pick(fields, "feel", PopFeel.Soft, NameOf),
-            Pick(fields, "theme", ThemeChoice.System, NameOf), Pick(fields, "language", LanguageChoice.System, Languages.ValueOf));
+            Pick(fields, "theme", ThemeChoice.System, NameOf), Pick(fields, "language", LanguageChoice.System, Languages.ValueOf),
+            Pick(fields, "whenRunning", RunningChoice.Switch, NameOf));
     }
 
     /// <summary>
@@ -78,6 +87,10 @@ internal sealed record PopSettings(
     /// <summary>只改語言，其他和 SaveStyle 相同。</summary>
     public static void SaveLanguage(string path, LanguageChoice language, Action? beforeRetry = null) =>
         Save(path, "language", Languages.ValueOf(language), beforeRetry);
+
+    /// <summary>只改點開著的 App 時要做什麼，其他和 SaveStyle 相同。</summary>
+    public static void SaveWhenRunning(string path, RunningChoice whenRunning, Action? beforeRetry = null) =>
+        Save(path, "whenRunning", NameOf(whenRunning), beforeRetry);
 
     private static void Save(string path, string field, string value, Action? beforeRetry)
     {

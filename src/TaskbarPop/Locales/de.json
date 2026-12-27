@@ -73,6 +73,8 @@
   "playAgain": "Erneut abspielen",
   "autoStart": "Mit Windows starten",
   "autoStartHint": "Beschleunigt den ersten Klick nach dem Windows-Start. Ist die Option ausgeschaltet, dauert dieser Klick etwa 1 Sekunde.",
+  "switchToOpenWindows": "Zu geöffneten Fenstern wechseln",
+  "switchToOpenWindowsHint": "Ein Klick auf eine bereits geöffnete App holt ihr Fenster in den Vordergrund. Umschalt + Klick startet die App erneut. Ist die Option ausgeschaltet, startet jeder Klick die App.",
   "on": "Ein",
   "off": "Aus",
   "groupShortcuts": "Gruppenverknüpfungen",

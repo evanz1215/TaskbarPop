@@ -135,6 +135,8 @@ internal sealed class Texts(Messages messages)
 
     public string AutoStart => Say();
     public string AutoStartHint => Say();
+    public string SwitchToOpenWindows => Say();
+    public string SwitchToOpenWindowsHint => Say();
     public string On => Say();
     public string Off => Say();
     public string GroupShortcuts => Say();

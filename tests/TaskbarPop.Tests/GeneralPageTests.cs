@@ -101,6 +101,67 @@ public sealed class GeneralPageTests : IDisposable
         Assert.Null(Read("Run"));
     });
 
+    private static ToggleButton OpenWindows(GeneralPage page) => (ToggleButton)page.FindName("OpenWindowsSwitch");
+
+    [Fact]
+    public void Switching_to_open_windows_is_on_by_default_and_saved_both_ways() => Run((page, _) =>
+    {
+        var openWindows = OpenWindows(page);
+        Assert.True(openWindows.IsChecked);
+        Assert.False(File.Exists(_files.Settings));
+
+        openWindows.IsChecked = false;
+        Assert.Equal("{ \"whenRunning\": \"launch\" }\n", File.ReadAllText(_files.Settings));
+        Assert.False(openWindows.IsChecked);
+
+        openWindows.IsChecked = true;
+        Assert.Equal("{ \"whenRunning\": \"switch\" }\n", File.ReadAllText(_files.Settings));
+        Assert.True(openWindows.IsChecked);
+    });
+
+    [Fact]
+    public void Switching_to_open_windows_follows_the_file() => Run((page, _) =>
+    {
+        var openWindows = OpenWindows(page);
+        const string Launch = "{ \"style\": \"fan\", \"whenRunning\": \"launch\" }";
+
+        File.WriteAllText(_files.Settings, Launch);
+        Ui.Until(() => openWindows.IsChecked == false, "開關跟著檔案關掉");
+        // 只是更新畫面，不能又存一次。
+        Assert.Equal(Launch, File.ReadAllText(_files.Settings));
+
+        File.WriteAllText(_files.Settings, "{ \"style\": \"fan\" }");
+        Ui.Until(() => openWindows.IsChecked == true, "開關跟著檔案打開");
+        Assert.Equal("{ \"style\": \"fan\" }", File.ReadAllText(_files.Settings));
+    });
+
+    [Theory]
+    [InlineData("switch", true)]
+    [InlineData("launch", false)]
+    public void Switching_to_open_windows_goes_back_when_it_cannot_be_saved(string stored, bool on)
+    {
+        // 存不進去會寫 error.log，不能寫到使用者的那一份。
+        using var home = new TestHome(_temp);
+        var content = $"{{ \"whenRunning\": \"{stored}\" }}";
+        File.WriteAllText(_files.Settings, content);
+        Run((page, _) =>
+        {
+            var openWindows = OpenWindows(page);
+            var notices = new List<string>();
+            page.Noticed += n => notices.Add(n.Text);
+            Assert.Equal(on, openWindows.IsChecked);
+
+            File.SetAttributes(_files.Settings, FileAttributes.ReadOnly);
+            try { openWindows.IsChecked = !on; }
+            finally { File.SetAttributes(_files.Settings, FileAttributes.Normal); }
+
+            Assert.Equal(on, openWindows.IsChecked);
+            Assert.Equal(["沒有存下來：檔案正在被其他程式使用，或沒有寫入權限。"], notices);
+            Assert.Equal(content, File.ReadAllText(_files.Settings));
+            Assert.Contains("System.UnauthorizedAccessException", TestHome.ErrorLog);
+        });
+    }
+
     [Fact]
     public void Opening_the_file_needs_a_file() => Run((page, _) =>
     {

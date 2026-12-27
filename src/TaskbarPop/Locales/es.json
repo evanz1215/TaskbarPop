@@ -73,6 +73,8 @@
   "playAgain": "Reproducir de nuevo",
   "autoStart": "Iniciar con Windows",
   "autoStartHint": "Acelera el primer clic después de iniciar Windows. Si está desactivado, ese clic tarda alrededor de 1 segundo.",
+  "switchToOpenWindows": "Cambiar a las ventanas abiertas",
+  "switchToOpenWindowsHint": "Al hacer clic en una aplicación ya abierta, se muestra su ventana. Mayús + clic vuelve a iniciarla. Si está desactivado, cada clic inicia la aplicación.",
   "on": "Activado",
   "off": "Desactivado",
   "groupShortcuts": "Accesos directos de los grupos",

@@ -73,6 +73,8 @@
   "playAgain": "重新播放",
   "autoStart": "开机时自动启动",
   "autoStartHint": "开机后第一次点击分组时反应会很快。关闭时，第一次点击大约需要 1 秒。",
+  "switchToOpenWindows": "切换到已打开的窗口",
+  "switchToOpenWindowsHint": "点击已经打开的应用会回到它的窗口。按住 Shift 键并点击会再次启动。关闭时，每次点击都会启动。",
   "on": "开",
   "off": "关",
   "groupShortcuts": "分组快捷方式",

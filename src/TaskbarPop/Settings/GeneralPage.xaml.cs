@@ -22,7 +22,7 @@ internal sealed class LanguageOption(LanguageChoice choice, Func<string> name) :
     public override string ToString() => Name;
 }
 
-/// <summary>一般頁：語言、開機時自動啟動，以及打開捷徑資料夾與設定檔。</summary>
+/// <summary>一般頁：語言、開機時自動啟動、切換到已開的視窗，以及打開捷徑資料夾與設定檔。</summary>
 internal sealed partial class GeneralPage : UserControl
 {
     private readonly SettingsFiles _files;
@@ -56,6 +56,7 @@ internal sealed partial class GeneralPage : UserControl
         LanguageBox.SelectedIndex = _languages.FindIndex(l => l.Choice == _look.Current.Language);
         AutoStartSwitch.IsEnabled = AutoStart.CanChange;
         AutoStartSwitch.IsChecked = IsAutoStartOn();
+        OpenWindowsSwitch.IsChecked = _look.Current.WhenRunning == RunningChoice.Switch;
         OpenGroups.IsEnabled = File.Exists(_files.Groups);
         _refreshing = false;
     }
@@ -72,18 +73,30 @@ internal sealed partial class GeneralPage : UserControl
 
     private void OnLanguageChosen(object sender, SelectionChangedEventArgs e)
     {
-        if (_refreshing || LanguageBox.SelectedItem is not LanguageOption chosen)
+        if (!_refreshing && LanguageBox.SelectedItem is LanguageOption chosen)
+            Save(() => PopSettings.SaveLanguage(_look.Path, chosen.Choice));
+    }
+
+    private void OnOpenWindowsSwitched(object sender, RoutedEventArgs e)
+    {
+        if (_refreshing)
             return;
+        var choice = OpenWindowsSwitch.IsChecked == true ? RunningChoice.Switch : RunningChoice.Launch;
+        Save(() => PopSettings.SaveWhenRunning(_look.Path, choice));
+    }
+
+    private void Save(Action save)
+    {
         try
         {
-            PopSettings.SaveLanguage(_look.Path, chosen.Choice);
+            save();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             ErrorLog.Write(ex);
             Report(Texts.Current.NotSaved(SafeFile.Reason(ex)));
         }
-        // 換語言由視窗處理；沒存成時，選單要回到原本的選項。
+        // 換語言由視窗處理；沒存成時，選單與開關要回到原本的樣子。
         _look.Reload();
         Refresh();
     }

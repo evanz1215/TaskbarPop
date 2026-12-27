@@ -176,7 +176,7 @@ public class TextsTests
                 LanguageChoice.De => "Umschalt",
                 _ => "Shift",
             };
-            foreach (var hint in new[] { texts.GroupShortcutsHint, texts.PinFromFolderHint })
+            foreach (var hint in new[] { texts.GroupShortcutsHint, texts.PinFromFolderHint, texts.SwitchToOpenWindowsHint })
                 Assert.Equal([key], Regex.Matches(hint, "Shift|Mayús|Maj|Umschalt").Select(m => m.Value));
         }
     }

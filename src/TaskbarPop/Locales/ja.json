@@ -73,6 +73,8 @@
   "playAgain": "もう一度再生",
   "autoStart": "Windows の起動時に自動的に開始",
   "autoStartHint": "Windows の起動後、最初のクリックにすばやく反応します。オフの場合、最初のクリックには約 1 秒かかります。",
+  "switchToOpenWindows": "開いているウィンドウに切り替える",
+  "switchToOpenWindowsHint": "既に開いているアプリをクリックすると、そのウィンドウに切り替わります。Shift キーを押しながらクリックすると、もう一度起動します。オフの場合、クリックするたびに起動します。",
   "on": "オン",
   "off": "オフ",
   "groupShortcuts": "グループのショートカット",
