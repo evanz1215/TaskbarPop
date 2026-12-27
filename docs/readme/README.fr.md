@@ -8,6 +8,7 @@ Regroupez les applications de la barre des tâches. Cliquez sur l’icône d’u
 
 - **Moins d’encombrement.** Une seule icône réunit jusqu’à 12 applications, fichiers, dossiers ou sites web.
 - **Rapide à configurer.** Au premier lancement, TaskbarPop repère les applications courantes de votre PC et propose des groupes.
+- **Retour à vos fenêtres.** Les applications déjà ouvertes ont un petit point en dessous. Cliquez sur l’une d’elles pour revenir à sa fenêtre.
 - **À votre goût.** Trois styles, trois animations et un thème clair ou sombre.
 - **9 langues.** TaskbarPop suit la langue d’affichage de Windows, ou celle que vous choisissez.
 
@@ -49,10 +50,13 @@ Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez «
 | Pour | Faites ceci |
 |---|---|
 | Ouvrir ou fermer un groupe | Cliquez sur son icône. Échap ou un clic ailleurs le ferme aussi. |
-| Ouvrir une application | Cliquez dessus, ou sélectionnez-la avec les flèches gauche et droite, puis appuyez sur Entrée. |
+| Ouvrir une application | Cliquez dessus, ou sélectionnez-la avec les flèches gauche et droite, puis appuyez sur Entrée. Si elle est déjà ouverte, sa fenêtre s’affiche. |
+| Relancer une application ouverte | Maintenez la touche Maj enfoncée et cliquez dessus. |
 | Changer de style | Faites un clic droit sur une application d’un groupe ouvert et choisissez « Cercles », « Arc » ou « Icônes seules ». |
 | Ouvrir les paramètres | Cliquez sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches, ou ouvrez TaskbarPop depuis le menu Démarrer. |
 | Quitter | Faites un clic droit sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches et choisissez « Quitter ». Un clic sur un groupe le relance. |
+
+Un petit point sous une application indique qu’elle a une fenêtre ouverte. Si elle en a plusieurs, vous revenez à la dernière utilisée, et cliquer de nouveau fait défiler les autres à tour de rôle. Une application qui n’a qu’une icône à l’extrémité droite de la barre des tâches, sans fenêtre, n’a pas de point. Cliquer dessus la lance comme d’habitude.
 
 ## Paramètres
 
@@ -62,7 +66,7 @@ Les modifications sont enregistrées automatiquement et s’appliquent à la pro
 
 - **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe.
 - **Apparence :** choisissez le style, l’animation et le thème, avec un aperçu.
-- **Général :** choisissez la langue et le démarrage de TaskbarPop avec Windows.
+- **Général :** choisissez la langue, si TaskbarPop démarre avec Windows et si un clic sur une application ouverte bascule vers sa fenêtre.
 
 Si vous renommez un groupe déjà épinglé, désépinglez-le puis épinglez-le de nouveau pour mettre à jour son nom dans la barre des tâches.
 
@@ -104,7 +108,7 @@ Les changements d’applications apparaissent à la prochaine ouverture du group
 
 TaskbarPop sauvegarde `groups.json` dans `%USERPROFILE%\.taskbarpop\backups` avant de le modifier depuis la fenêtre des paramètres. Les commentaires et la mise en forme du fichier sont alors perdus.
 
-Le style, l’animation, le thème et la langue se trouvent dans `settings.json`, dans le même dossier :
+Le style, l’animation, le thème, la langue et l’effet d’un clic sur une application ouverte se trouvent dans `settings.json`, dans le même dossier :
 
 | Paramètre | Valeurs |
 |---|---|
@@ -112,6 +116,7 @@ Le style, l’animation, le thème et la langue se trouvent dans `settings.json`
 | `feel` | `smooth`, `soft`, `bouncy` |
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
+| `whenRunning` | `switch`, `launch` |
 
 ## Désinstallation
 

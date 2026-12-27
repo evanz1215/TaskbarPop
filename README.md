@@ -8,6 +8,7 @@ Group your taskbar apps. Click a group icon and its apps pop up above it in an a
 
 - **Less clutter.** One taskbar icon holds up to 12 apps, files, folders or websites.
 - **Quick to set up.** The first run finds common apps on your PC and suggests groups.
+- **Back to your windows.** Apps that are already open have a small dot below them. Click one to go back to its window.
 - **Your look.** Three styles, three animations, and light or dark theme.
 - **9 languages.** It follows your Windows display language, or you can choose one.
 
@@ -49,10 +50,13 @@ Open TaskbarPop from the Start menu, select a group and turn on “Show on taskb
 | Goal | How |
 |---|---|
 | Open or close a group | Click its icon. Esc or a click anywhere else also closes it. |
-| Open an app | Click it, or select it with the Left and Right keys and press Enter. |
+| Open an app | Click it, or select it with the Left and Right keys and press Enter. If the app is already open, this switches to its window. |
+| Launch an open app again | Hold Shift and click it. |
 | Change the style | Right-click an app in an open group and choose “Circles”, “Arc” or “Icons only”. |
 | Open settings | Click the TaskbarPop icon at the right end of the taskbar, or open TaskbarPop from the Start menu. |
 | Exit | Right-click the TaskbarPop icon at the right end of the taskbar and choose “Exit”. Clicking any group starts it again. |
+
+A small dot below an app means it has a window open. If it has more than one, you go back to the one you used last, and clicking again goes through the others in turn. An app that only has an icon at the right end of the taskbar, with no window, has no dot. Clicking it launches it as usual.
 
 ## Settings
 
@@ -62,7 +66,7 @@ Changes are saved automatically and apply the next time you open a group.
 
 - **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group.
 - **Appearance:** choose the style, animation and theme, with a live preview.
-- **General:** choose the language and whether TaskbarPop starts with Windows.
+- **General:** choose the language, whether TaskbarPop starts with Windows and whether clicking an open app switches to its window.
 
 If you rename a group that is already pinned, unpin it and pin it again to update its name on the taskbar.
 
@@ -104,7 +108,7 @@ Changes to apps show the next time you open the group. After you add, delete or 
 
 TaskbarPop backs up `groups.json` to `%USERPROFILE%\.taskbarpop\backups` before the settings window changes it. Comments and formatting in the file are lost when the settings window changes it.
 
-Style, animation, theme and language are in `settings.json` in the same folder:
+Style, animation, theme, language and what clicking an open app does are in `settings.json` in the same folder:
 
 | Setting | Values |
 |---|---|
@@ -112,6 +116,7 @@ Style, animation, theme and language are in `settings.json` in the same folder:
 | `feel` | `smooth`, `soft`, `bouncy` |
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
+| `whenRunning` | `switch`, `launch` |
 
 ## Uninstall
 

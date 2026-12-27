@@ -8,6 +8,7 @@ Fassen Sie die Apps in der Taskleiste zu Gruppen zusammen. Klicken Sie auf ein G
 
 - **Mehr Ordnung.** Ein Symbol fasst bis zu 12 Apps, Dateien, Ordner oder Websites zusammen.
 - **Schnell eingerichtet.** Beim ersten Start findet TaskbarPop gängige Apps auf Ihrem PC und schlägt Gruppen vor.
+- **Zurück zum Fenster.** Geöffnete Apps haben unten einen kleinen Punkt. Ein Klick auf die App holt ihr Fenster in den Vordergrund.
 - **Ganz nach Geschmack.** Drei Stile, drei Animationen und helles oder dunkles Design.
 - **9 Sprachen.** TaskbarPop folgt der Anzeigesprache von Windows, oder Sie wählen selbst.
 
@@ -49,10 +50,13 @@ TaskbarPop läuft im Hintergrund weiter und zeigt am rechten Ende der Taskleiste
 | Ziel | So geht’s |
 |---|---|
 | Gruppe öffnen oder schließen | Klicken Sie auf das Symbol. Esc oder ein Klick an eine andere Stelle schließt sie ebenfalls. |
-| App öffnen | Klicken Sie darauf, oder wählen Sie sie mit den Pfeiltasten links und rechts aus und drücken Sie die Eingabetaste. |
+| App öffnen | Klicken Sie darauf, oder wählen Sie sie mit den Pfeiltasten links und rechts aus und drücken Sie die Eingabetaste. Ist die App bereits geöffnet, wechseln Sie so zu ihrem Fenster. |
+| Geöffnete App erneut starten | Halten Sie die Umschalttaste gedrückt und klicken Sie auf die App. |
 | Stil ändern | Klicken Sie in einer geöffneten Gruppe mit der rechten Maustaste auf eine App und wählen Sie „Kreise“, „Bogen“ oder „Nur Symbole“. |
 | Einstellungen öffnen | Klicken Sie am rechten Ende der Taskleiste auf das TaskbarPop-Symbol, oder öffnen Sie TaskbarPop über das Startmenü. |
 | Beenden | Klicken Sie am rechten Ende der Taskleiste mit der rechten Maustaste auf das TaskbarPop-Symbol und wählen Sie „Beenden“. Ein Klick auf eine Gruppe startet es wieder. |
+
+Ein kleiner Punkt unter einer App bedeutet, dass sie ein geöffnetes Fenster hat. Sind es mehrere, wechseln Sie zum zuletzt verwendeten, und jeder weitere Klick wechselt der Reihe nach zu den anderen. Eine App, die nur ein Symbol am rechten Ende der Taskleiste und kein Fenster hat, hat keinen Punkt. Ein Klick startet sie wie gewohnt.
 
 ## Einstellungen
 
@@ -62,7 +66,7 @@ TaskbarPop läuft im Hintergrund weiter und zeigt am rechten Ende der Taskleiste
 
 - **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen.
 - **Darstellung:** Stil, Animation und Design mit Vorschau auswählen.
-- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet.
+- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet und ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt.
 
 Wenn Sie eine bereits angeheftete Gruppe umbenennen, lösen Sie sie und heften Sie sie erneut an, damit der Name in der Taskleiste aktualisiert wird.
 
@@ -104,7 +108,7 @@ Get-StartApps code
 
 Bevor das Einstellungsfenster `groups.json` ändert, legt TaskbarPop eine Sicherung in `%USERPROFILE%\.taskbarpop\backups` an. Kommentare und Formatierung der Datei gehen bei der Änderung verloren.
 
-Stil, Animation, Design und Sprache stehen im selben Ordner in `settings.json`:
+Stil, Animation, Design, Sprache und das Verhalten beim Klick auf eine geöffnete App stehen im selben Ordner in `settings.json`:
 
 | Einstellung | Werte |
 |---|---|
@@ -112,6 +116,7 @@ Stil, Animation, Design und Sprache stehen im selben Ordner in `settings.json`:
 | `feel` | `smooth`, `soft`, `bouncy` |
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
+| `whenRunning` | `switch`, `launch` |
 
 ## Deinstallation
 

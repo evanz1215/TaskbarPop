@@ -674,10 +674,11 @@ function Check-Language {
     $null = Wait-Until { Find-Named '語言（Language）' 'ComboBox' }
     $box = Find-Named '語言（Language）' 'ComboBox'
     $before = Get-PageWords
-    $state = if ($before -ccontains '開啟') { 'On' } else { 'Off' }
+    # 兩個開關都會顯示「開啟」，所以直接讀這一個的狀態。
+    $state = if ((Find-Named '開機時自動啟動' 'Button').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On') { 'On' } else { 'Off' }
     Switch-Language $box 'English' '跟隨系統' 'en' 'TaskbarPop Settings'
     # ’ 在 PowerShell 裡也是單引號，要寫兩個。
-    Check-Words '換成英文的導覽與一般頁' ('Groups', 'Appearance', 'General', 'Changes apply right away', 'Language', 'Changes apply right away. Group and app names aren’’t translated.', 'Start with Windows', 'Makes the first click after startup fast. When off, the first click takes about 1 second.', $state, 'Group shortcuts', 'You can also Shift + right-click a shortcut and choose “Pin to taskbar”.', 'Open folder', 'Settings file', 'For editing the text file yourself. This window updates when you save it.', 'Open groups.json') (Get-PageWords)
+    Check-Words '換成英文的導覽與一般頁' ('Groups', 'Appearance', 'General', 'Changes apply right away', 'Language', 'Changes apply right away. Group and app names aren’’t translated.', 'Start with Windows', 'Makes the first click after startup fast. When off, the first click takes about 1 second.', $state, 'Switch to open windows', 'Clicking an app that’’s already open brings its window to the front. Shift + click launches it again. When off, every click launches the app.', 'On', 'Group shortcuts', 'You can also Shift + right-click a shortcut and choose “Pin to taskbar”.', 'Open folder', 'Settings file', 'For editing the text file yourself. This window updates when you save it.', 'Open groups.json') (Get-PageWords)
     Check-Menus '換成英文' $icon 'Settings…,Exit' 'Circles,Arc,Icons only,Settings…'
 
     $null = Start-Pop '--group', 'gone'
@@ -1047,7 +1048,7 @@ try {
     $switch = Find-Named '開機時自動啟動' 'Button'
     # 這裡讀到的是使用者真正的狀態，開或關都有可能；用暫存資料夾執行，所以一定不能按。
     $state = if ($switch.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On') { '開啟' } else { '關閉' }
-    Check-Words '一般頁' ('群組', '外觀', '一般', '變更會立即生效', '語言（Language）', '改了會馬上生效。群組和 App 的名稱不會翻譯。', '開機時自動啟動', '開機後第一次點群組就會很快。關閉時，第一次大約要等 1 秒。', $state, '群組捷徑', '也可以在捷徑上按 Shift + 右鍵，選「釘選到工作列」。', '打開資料夾', '設定檔', '想直接編輯文字檔時使用，存檔後這裡會跟著更新。', '打開 groups.json') (Get-Words)
+    Check-Words '一般頁' ('群組', '外觀', '一般', '變更會立即生效', '語言（Language）', '改了會馬上生效。群組和 App 的名稱不會翻譯。', '開機時自動啟動', '開機後第一次點群組就會很快。關閉時，第一次大約要等 1 秒。', $state, '切換到已開的視窗', '點開著的 App 會回到它的視窗；按住 Shift 點會再啟動一次。關閉時，每次點都會啟動。', '開啟', '群組捷徑', '也可以在捷徑上按 Shift + 右鍵，選「釘選到工作列」。', '打開資料夾', '設定檔', '想直接編輯文字檔時使用，存檔後這裡會跟著更新。', '打開 groups.json') (Get-Words)
     Check '用暫存資料夾執行時，開機啟動的開關不能按' (-not $switch.Current.IsEnabled -and (Find-Named '打開 groups.json' 'Button').Current.IsEnabled)
     Save-Shot '一般'
 

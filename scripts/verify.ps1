@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-用暫存設定檔實際操作 TaskbarPop：量反應時間，再檢查三種手感、展開、收合、選單與啟動。約需一分鐘，過程中請不要動滑鼠和鍵盤。等電腦閒置 10 秒、前景也不是全螢幕程式才開始；等 5 分鐘還等不到就不執行，用結束代碼 2 離開（檢查有失敗是 1）。
+用暫存設定檔實際操作 TaskbarPop：量反應時間，再檢查三種手感、展開、收合、啟動、切換到開著的視窗與選單。約需一分半鐘，過程中會短暫出現兩個檢查用的小視窗，請不要動滑鼠和鍵盤。等電腦閒置 10 秒、前景也不是全螢幕程式才開始；等 5 分鐘還等不到就不執行，用結束代碼 2 離開（檢查有失敗是 1）。
 .PARAMETER Exe
 要檢查的 TaskbarPop.exe。
 .PARAMETER Screenshot
@@ -29,6 +29,10 @@ public static class PopVerify {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+    // 7 是最小化，而且不讓別的視窗變成前景。
+    public static bool Minimize(IntPtr window) { return ShowWindowAsync(window, 7); }
     // 以隱藏方式啟動的程序，第一次 ShowWindow 會被啟動設定換成隱藏；SetWindowPos 不受影響。
     public static bool Reveal(IntPtr window) { return SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40); }
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
@@ -146,14 +150,104 @@ function Open-Menu([string]$name) {
     Wait-Until { @(Get-MenuItems).Count -gt 0 }
 }
 function Get-Checked { @(Get-MenuItems | Select-Object -First 3 | ForEach-Object { $_.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState }) -join ',' }
-function Write-Groups([string[]]$names) {
+function Write-Groups([string[]]$names, [object[]]$more = @()) {
     $items = $names | ForEach-Object {
         $cmd = Join-Path $temp "$_.cmd"
         Set-Content $cmd "@echo ok> `"%~dp0$_.marker`"" -Encoding ascii
         @{ name = "App $_"; path = $cmd }
     }
-    $groups = @(@{ id = 'dev'; name = '開發'; items = @($items) }, @{ id = 'chat'; name = '通訊'; items = @($items[0]) })
+    $groups = @(@{ id = 'dev'; name = '開發'; items = @($items) + $more }, @{ id = 'chat'; name = '通訊'; items = @($items[0]) })
     [IO.File]::WriteAllText((Join-Path $temp 'groups.json'), (@{ groups = $groups } | ConvertTo-Json -Depth 5))
+}
+
+# ---- 切換到開著的視窗 ----
+$probe = Join-Path $temp 'Probe.exe'
+$probeHandles = Join-Path $temp 'probe-windows.txt'
+$probeLaunches = Join-Path $temp 'probe-launches.txt'
+# 檢查用的小程式：帶 --windows 時開兩個視窗；由群組啟動時不帶參數，只記下一次就結束。
+function Build-Probe {
+    $source = Join-Path $temp 'Probe.cs'
+    [IO.File]::WriteAllText($source, @'
+using System;
+using System.Drawing;
+using System.IO;
+using System.Windows.Forms;
+static class Probe {
+    static Form Open(int left) {
+        var form = new Form { Text = "TaskbarPop 檢查", StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(left, 60, 260, 160) };
+        form.Show();
+        return form;
+    }
+    [STAThread] static void Main(string[] args) {
+        string folder = AppDomain.CurrentDomain.BaseDirectory;
+        if (args.Length == 0) { File.AppendAllText(Path.Combine(folder, "probe-launches.txt"), "launch\n"); return; }
+        Form first = Open(60), second = Open(340);
+        File.WriteAllText(Path.Combine(folder, "probe-windows.txt"), first.Handle.ToInt64() + "," + second.Handle.ToInt64());
+        // 平常由檢查腳本關掉；腳本意外中斷時最多留兩分鐘。
+        var life = new Timer { Interval = 120000 };
+        life.Tick += delegate { Application.Exit(); };
+        life.Start();
+        Application.Run();
+    }
+}
+'@)
+    # PowerShell 7 的 Add-Type 不能產生 exe，改用 Windows 內建的編譯器。
+    $output = & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:winexe /codepage:65001 "/out:$probe" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll $source
+    if ($LASTEXITCODE -ne 0) { throw "檢查用的程式編譯失敗：$output" }
+}
+function Get-Front { [PopVerify]::GetForegroundWindow().ToInt64() }
+function Wait-Front([long[]]$wanted) { Wait-Until { $wanted -contains (Get-Front) } 3000 }
+function Get-Launches { if (Test-Path $probeLaunches) { @(Get-Content $probeLaunches).Count } else { 0 } }
+# 等到啟動後再多等一下，才看得出是不是只啟動一次。
+function Wait-Launched([int]$before) {
+    $launched = Wait-Until { (Get-Launches) -gt $before }
+    Start-Sleep -Milliseconds 500
+    $launched -and (Get-Launches) -eq $before + 1
+}
+function Get-Probe { if (Find-Pop '開發') { Get-Items '開發' | Where-Object { $_.Current.Name -eq 'App Probe' } } }
+function Wait-Marked($item) { $item -and (Wait-Until { try { $item.Current.ItemStatus -ceq '執行中' } catch { $false } }) }
+function Test-PopFocused {
+    $window = Find-Pop '開發'
+    $window -and [PopVerify]::GetForegroundWindow() -eq [IntPtr]$window.Current.NativeWindowHandle
+}
+# 展開群組，等小點出現後用滑鼠點它，或按 Enter；回傳有沒有收合。按鍵與點擊都要確定會送到自己的視窗才送，否則重來。
+function Invoke-Probe([switch]$Enter, [switch]$Shift) {
+    for ($try = 1; $try -le 3; $try++) {
+        $null = Open-Pop '開發' { $null = Start-Pop '--group', 'dev' }
+        $item = Get-Probe
+        $marked = Wait-Marked $item
+        $focused = Test-PopFocused
+        $onTop = $false
+        if ($marked -and $focused -and $Enter) {
+            $item.SetFocus()
+            if ((Wait-Until { try { $item.Current.HasKeyboardFocus } catch { $false } } 1000) -and (Test-PopFocused)) {
+                [PopVerify]::keybd_event(13, 0, 0, [UIntPtr]::Zero)
+                [PopVerify]::keybd_event(13, 0, 2, [UIntPtr]::Zero)
+                return Wait-Closed '開發'
+            }
+        }
+        elseif ($marked -and $focused) {
+            $at = $item.Current.BoundingRectangle
+            $x, $y = [int]($at.X + $at.Width / 2), [int]($at.Y + $at.Height / 2)
+            $onTop = [PopVerify]::ProcessAt($x, $y) -eq $item.Current.ProcessId
+            if ($onTop) {
+                $cursor = [Windows.Forms.Cursor]::Position
+                try {
+                    if ($Shift) { [PopVerify]::keybd_event(0x10, 0x2A, 0, [UIntPtr]::Zero) }
+                    [PopVerify]::Click($x, $y)
+                    return Wait-Closed '開發'
+                }
+                finally {
+                    # 中途出錯或被中斷也要放開，否則使用者的鍵盤會像一直按著 Shift。
+                    if ($Shift) { [PopVerify]::keybd_event(0x10, 0x2A, 2, [UIntPtr]::Zero) }
+                    [Windows.Forms.Cursor]::Position = $cursor
+                }
+            }
+        }
+        Write-Host "  第 $try 次還不能操作：有小點=$marked，有焦點=$focused，滑鼠點得到=$onTop"
+        Close-Pop '開發'
+    }
+    $false
 }
 
 # 還沒建立暫存資料夾、改環境變數或啟動程式，等不到就直接離開。
@@ -170,7 +264,7 @@ $startMenu = Get-StartMenu
 $previous = $env:TASKBARPOP_HOME, $env:TASKBARPOP_TRACE
 $env:TASKBARPOP_HOME = $temp
 $env:TASKBARPOP_TRACE = '1'
-$outside = $null
+$outside = $probeWindows = $null
 try {
     Write-Groups A, B, C
     $install = Start-Pop '--install', '--no-open'
@@ -286,6 +380,54 @@ try {
 
     Close-Pop '通訊'
 
+    Write-Host '--- 切換到開著的視窗'
+    Build-Probe
+    Write-Settings '{ "language": "zh-Hant" }'
+    Write-Groups A, B -more @{ name = 'App Probe'; path = $probe }
+    $probeWindows = Start-Process $probe -ArgumentList '--windows' -PassThru
+    $own = [long[]]@()
+    if (Wait-Until { (Test-Path $probeHandles) -and (Get-Content $probeHandles -Raw) -match '^\d+,\d+$' } 10000) {
+        $own = [long[]]((Get-Content $probeHandles -Raw) -split ',')
+    }
+    $null = Open-Pop '開發' { $null = Start-Pop '--group', 'dev' }
+    $null = Wait-Marked (Get-Probe)
+    $states = @(Get-Items '開發' | ForEach-Object { "$($_.Current.Name)=$($_.Current.ItemStatus)" }) -join ','
+    Check '開著的 App 才有小點與「執行中」' ($states -ceq 'App A=,App B=,App Probe=執行中') $states
+    Close-Pop '開發'
+
+    # 收合後 Windows 會回到原本的前景視窗，所以每次都要換到不同的視窗才算切換成功。
+    $before = Get-Front
+    $closed = Invoke-Probe
+    $front = Wait-Front ($own -ne $before)
+    Check '用滑鼠點開著的 App 會切換到它的視窗，不會再啟動' ($closed -and $front -and (Get-Launches) -eq 0) "收合=$closed，在最前面=$front，啟動 $(Get-Launches) 次"
+
+    $before = Get-Front
+    $closed = Invoke-Probe -Enter
+    $front = $own -contains $before -and (Wait-Front ($own -ne $before))
+    Check '已經在最前面時，按 Enter 會換到它的另一個視窗' ($closed -and $front -and (Get-Launches) -eq 0) "收合=$closed，換到另一個=$front，啟動 $(Get-Launches) 次"
+
+    # 從自己的兩個視窗裡挑，不會動到使用者的視窗。
+    $hidden = [IntPtr][long]@($own -ne (Get-Front))[0]
+    $null = [PopVerify]::Minimize($hidden)
+    $minimized = Wait-Until { [PopVerify]::IsIconic($hidden) }
+    $closed = Invoke-Probe
+    $front = Wait-Front $hidden.ToInt64()
+    $restored = -not [PopVerify]::IsIconic($hidden)
+    Check '最小化的視窗會還原並切換過去' ($minimized -and $closed -and $front -and $restored -and (Get-Launches) -eq 0) "先最小化=$minimized，收合=$closed，在最前面=$front，已還原=$restored，啟動 $(Get-Launches) 次"
+
+    $before = Get-Launches
+    $closed = Invoke-Probe -Shift
+    $launched = Wait-Launched $before
+    Check '按住 Shift 點開著的 App 會多啟動一次' ($closed -and $launched) "收合=$closed，啟動 $((Get-Launches) - $before) 次"
+
+    Write-Settings '{ "language": "zh-Hant", "whenRunning": "launch" }'
+    $before = Get-Launches
+    $closed = Invoke-Probe
+    $launched = Wait-Launched $before
+    Check 'whenRunning 是 launch 時照樣有小點，點了會啟動' ($closed -and $launched) "收合=$closed，啟動 $((Get-Launches) - $before) 次"
+    Stop-Process -InputObject $probeWindows -ErrorAction SilentlyContinue
+    Write-Groups A, B, C, D
+
     $settings = '{ "style": "circle", "feel": "bouncy", "note": 1, "language": "zh-Hant" }'
     Write-Settings $settings
     $null = Open-Pop '開發' { $null = Start-Pop '--group', 'dev' }
@@ -330,6 +472,11 @@ try {
 }
 finally {
     if ($outside -and -not $outside.HasExited) { Stop-Process -InputObject $outside }
+    if ($probeWindows) {
+        if (-not $probeWindows.HasExited) { Stop-Process -InputObject $probeWindows }
+        # 還沒結束時不能刪掉它的執行檔。
+        $probeWindows.WaitForExit()
+    }
     $exit = Start-Pop '--exit'
     $exit.WaitForExit()
     $env:TASKBARPOP_HOME, $env:TASKBARPOP_TRACE = $previous

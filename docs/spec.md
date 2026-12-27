@@ -41,7 +41,7 @@
 - 群組名稱會當檔名：另提供把檔名不允許的字元換成 `_` 的方法；兩個群組換完同名時加上 ` (id)`。
 
 ### PopSettings
-`settings.json`：`{ "style": "circle", "feel": "soft", "theme": "system", "language": "system" }`，`style` 為 `circle`／`fan`／`bare`，`feel` 為 `smooth`／`soft`／`bouncy`，`theme` 為 `system`／`light`／`dark`，`language` 為 `system` 或 9 種語言之一（值見 `docs/i18n-spec.md`）。檔案不存在、壞掉、值不認得 → `circle`、`soft`、`system` 與 `system`，四欄各自判斷，不丟例外。儲存用先寫暫存檔再取代，只改自己那一欄，其他內容不動。
+`settings.json`：`{ "style": "circle", "feel": "soft", "theme": "system", "language": "system", "whenRunning": "switch" }`，`style` 為 `circle`／`fan`／`bare`，`feel` 為 `smooth`／`soft`／`bouncy`，`theme` 為 `system`／`light`／`dark`，`language` 為 `system` 或 9 種語言之一（值見 `docs/i18n-spec.md`），`whenRunning` 為 `switch`／`launch`（見「開著的 App」）。檔案不存在、壞掉、值不認得 → `circle`、`soft`、`system`、`system` 與 `switch`，五欄各自判斷，不丟例外。儲存用先寫暫存檔再取代，只改自己那一欄，其他內容不動。
 
 ### FanLayout（純函式，單位 DIP）
 輸入：項目數 1..12、圖示中心 X、工作區左右邊界、項目直徑 58。輸出：每個項目中心相對「圖示中心 X、工作列上緣 Y」的位置（Y 向上為負）、每圈的弧（圓心、半徑、起迄角，供扇形底板用）、整體外框。
@@ -71,14 +71,33 @@
 ## UI
 
 - `TaskbarLocator`：在 `Shell_TrayWnd` 與 `Shell_SecondaryTrayWnd` 下用 UI Automation 找 ClassName `Taskbar.TaskListButtonAutomationPeer` 且 AutomationId 為 `Appid: TaskbarPop.Group.<id>` 的按鈕；多個時取離游標最近的。找不到或逾時 400ms → 用游標位置，工作列上緣取該螢幕工作區下緣。座標是實體像素，要依該螢幕 DPI 換算。只處理底部工作列。
-- `FanWindow`：無邊框、透明、Topmost、ShowInTaskbar=false，Title 為 `TaskbarPop - {群組名稱}`。視窗下緣對齊工作列上緣，讓項目從工作列後方冒出。項目是 Button，AutomationProperties.Name 為設定檔的名稱。
+- `FanWindow`：無邊框、透明、Topmost、ShowInTaskbar=false，Title 為 `TaskbarPop - {群組名稱}`。視窗下緣對齊工作列上緣，讓項目從工作列後方冒出。項目是 Button，AutomationProperties.Name 為設定檔的名稱，AutomationProperties.ItemStatus 在 App 開著時是 `執行中`（跟著語言），沒開時是空的。
 - 動畫用 `CompositionTarget.Rendering` 依實際經過時間計算，只改 RenderTransform 與 Opacity。動畫中不要用即時運算的 DropShadowEffect，陰影預先畫成點陣圖或用 BitmapCache。
 - `SystemParameters.ClientAreaAnimation` 為 false 時直接顯示與關閉。
 - 收合條件：失焦、Esc、點 App、同圖示再點、開啟別的群組。展開途中收合從當下位置折返。若視窗沒拿到焦點，展開期間每 30ms 檢查滑鼠按鍵，在視窗項目外按下就收合。
-- 鍵盤：左右鍵移動、Enter 啟動、Esc 收合；用鍵盤時要看得到焦點框。
+- 鍵盤：左右鍵移動、Enter 等於點選、Esc 收合；用鍵盤時要看得到焦點框。
 - 三種風格的尺寸如下，顏色見 `UI/PopTheme`：圓形底 58 圓、圖示 32；扇形底板寬 56、圖示 32；只有圖示 42。深淺色照 `settings.json` 的主題：`light`、`dark` 直接決定，`system` 才跟 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize` 的 `SystemUsesLightTheme`；強調色不管哪個主題都用系統強調色。白色圖示在淺色模式的圓形底與扇形底板上改用深色圓底。滑過顯示名稱並放大圖示 1.12。
 - 右鍵：選單有「圓形底／扇形底板／只有圖示」（目前的打勾），選了立即以新風格重畫並存檔；分隔線下面的「設定…」會收合並打開設定視窗。選單開著時不能因失焦而收合視窗。
 - 記錄每次動畫的畫面間隔，環境變數 `TASKBARPOP_TRACE=1` 時附加到 `trace.log`：開啟耗時、畫面數、間隔中位數、p95、螢幕更新週期。
+
+## 開著的 App
+
+開著的 App 下面有一個小點，點了就把它的視窗叫到最前面，不再啟動一次。視窗與 App 的比對、挑選規則在 `Core/WindowMatch`，列視窗在 `Shell/OpenWindows`，切換在 `Shell/WindowSwitcher`。只讀視窗的識別碼、執行檔路徑與狀態，不讀標題。
+
+- 點群組時，查詢視窗和找工作列按鈕同時在背景開始，展開不等查詢；結果晚到時小點直接出現，已經在收合就不理會。點的時候還沒有結果，就照沒有開著處理。查詢失敗時當作都沒開，原因寫進 `error.log`。
+- 項目的識別碼和圖示一樣先查好並暫存，groups.json 變了才重查；視窗每次展開都重新列。預演不畫小點。
+- 小點只在展開時決定，展開後才開或才關的 App 要下次展開才對。
+- 算開著的視窗：會出現在工作列上的。看得到，而且不是工具視窗、不能啟用的視窗或有擁有者的視窗，除非 App 自己要求放上工作列。被 Windows 隱藏的（cloak 為 2）要有虛擬桌面編號才算，也就是在別的虛擬桌面；沒有編號的是 App 關閉後留下的。App 自己隱藏的不算。所以縮到右下角、沒有視窗的 App 沒有小點，點了照常啟動。
+- 視窗的識別碼用工作列自己的判斷方式（`IApplicationResolver`）。它不是正式的 API，不能用時改用視窗自己設定的識別碼，再來是套件的識別碼。識別碼開頭是 `{GUID}\` 的已知資料夾時，換成實際路徑再比。
+- 視窗屬於哪個項目，依序看，對到就停，都不分大小寫：
+  1. 視窗的識別碼等於項目的識別碼。
+  2. 項目的啟動目標不帶參數，而且視窗的識別碼等於那個目標的路徑。
+  3. 項目是 `.exe`，或不帶參數、指向 `.exe` 的捷徑時，視窗的執行檔等於那個路徑。appId 項目不比執行檔，否則 Edge 的網頁 App 會被當成 Edge；只有查不到視窗的識別碼時才比。
+- 啟動目標帶參數的項目（例如遊戲啟動器）只比識別碼，因為好幾個項目可能共用同一個執行檔。檔案、資料夾與網址對不到任何視窗，照常開啟。
+- 有好幾個視窗時：由前到後第一個不是置頂、也不是最小化的視窗，當成最前面的視窗（點群組時前景已經是工作列，不能用前景視窗判斷）。它不屬於這個 App 時，選這個 App 排在最前的，也就是最近用的；它就是這個 App 的時，選這個 App 其他視窗裡排最後的，所以連點會輪流換，沒有別的就還是它。
+- 切換：最小化的先還原，最多等 0.5 秒；視窗被自己的對話框擋住時，叫出來的是對話框。要在使用者點選的當下做，展開的視窗還在前景時 Windows 才允許。視窗已經關掉、還原不了或 Windows 不允許時，改成照常啟動。
+- 照常啟動，不切換：按住 Shift 點，或 `whenRunning` 是 `launch`。`launch` 時小點照樣顯示，Shift 沒有作用。
+- 小點在項目中心下方，半徑 2；圓形底與扇形底板是 21，只有圖示是 26，不碰到放大的圖示與鍵盤的焦點框。設定視窗的預覽不畫小點。
 
 ## 執行方式
 
@@ -107,8 +126,9 @@
 - 預先暖機：常駐程式啟動後（包括由第一次點擊啟動、該次收合之後），在看不見、不搶焦點、不影響使用者的情況下完整跑過一次展開與收合，讓程式碼先編譯、圖示先載入、UI Automation 先連上。目標是之後第一次展開的開頭不再有一格 16ms 以上的停頓。暖機期間收到開啟要求時立刻讓路。
 - 反應時間：從用戶端程序啟動（程序建立時間）算到第一格真正移動，10 次的中位數要在 300ms 以內，數字全部列出。用戶端把自己的程序建立時間傳給常駐程式，記在 trace.log。
 - 實測時管道與 Mutex 名稱要跟 `TASKBARPOP_HOME` 有關（例如加上路徑的雜湊），暫存環境的測試才不會碰到使用者正式在跑的那一份。
-- 量測腳本約一分鐘內要跑完；互不相依的檢查可以同時跑，但量測動畫流暢度或反應時間時不要同時跑別的工作，以免數字失真。
+- 量測腳本約一分半鐘內要跑完；互不相依的檢查可以同時跑，但量測動畫流暢度或反應時間時不要同時跑別的工作，以免數字失真。
 - 「展開開頭不再有 16ms 以上停頓」改為觀察值：照樣記錄與列出，但不判定通過或失敗。流暢度以 p95 不超過更新週期 1.5 倍判定，`scripts/verify.ps1` 要對每次展開與收合檢查這一項。
+- 切換視窗的檢查用 `scripts/verify.ps1` 自己編譯的小程式，不碰使用者的 App：它開兩個視窗；由群組啟動時不開視窗，只記下一次。依序看小點與 ItemStatus、滑鼠點、按 Enter 換到另一個視窗、還原最小化的視窗、按住 Shift 點、`whenRunning` 為 `launch`。展開的視窗在前景、滑鼠要點的位置也確定是它，才送出按鍵與點擊；Shift 在收合後一定放開。
 
 ## 建議的群組
 

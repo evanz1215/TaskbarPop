@@ -127,4 +127,15 @@ public class LocaleFileTests
         Assert.DoesNotMatch(@"(?<!\\)(?:\\\\)*\\u(?!00A0)", json);
         Assert.Equal(language == "fr", Regex.IsMatch(json, @"(?<!\\)(?:\\\\)*\\u00A0"));
     }
+
+    [Theory]
+    [MemberData(nameof(EveryLanguage))]
+    public void Every_readme_lists_what_a_click_on_an_open_app_can_do(string language)
+    {
+        var readme = language == "en"
+            ? Path.Combine(Repository.Root, "README.md")
+            : Path.Combine(Repository.Root, "docs", "readme", $"README.{language}.md");
+
+        Assert.Equal(["| `whenRunning` | `switch`, `launch` |"], File.ReadLines(readme).Where(line => line.Contains("`whenRunning`")));
+    }
 }

@@ -40,10 +40,10 @@
 
 ### settings.json
 
-- `{ "style": "circle|fan|bare", "feel": "smooth|soft|bouncy", "theme": "system|light|dark", "language": "system|zh-Hant|en|zh-Hans|ja|ko|es|pt-BR|fr|de" }`。四欄各自判斷，沒寫或不認得時分別用 `circle`、`soft`、`system` 與 `system`。
+- `{ "style": "circle|fan|bare", "feel": "smooth|soft|bouncy", "theme": "system|light|dark", "language": "system|zh-Hant|en|zh-Hans|ja|ko|es|pt-BR|fr|de", "whenRunning": "switch|launch" }`。五欄各自判斷，沒寫或不認得時分別用 `circle`、`soft`、`system`、`system` 與 `switch`。
 - 寫入時先重讀，只改自己那一欄，其他屬性原樣留著。檔案壞掉（不是 JSON 物件）時，先把原檔位元組存到 `backups\settings-yyyyMMdd-HHmmss.json`，再寫新的。
 - 檔案被占用時的重試和 `groups.json` 相同；每次重做都重新讀檔再改自己那一欄，等待期間別處改的其他欄會留著。壞掉的檔案內容沒變時只備份一次。
-- 展開視窗右鍵換風格的路徑也走同一個方法，不能把手感、主題與語言蓋掉。
+- 展開視窗右鍵換風格的路徑也走同一個方法，不能把其他欄蓋掉。
 
 ### 主題
 
@@ -232,16 +232,19 @@
 
 ### 一般頁
 
-標題 `一般`，四列，左邊是名稱與說明，右邊是控制項：
+標題 `一般`，五列，左邊是名稱與說明，右邊是控制項：
 
 | 名稱 | 說明 | 控制項 |
 |---|---|---|
 | `語言（Language）` | `改了會馬上生效。群組和 App 的名稱不會翻譯。` | 下拉選單：`跟隨系統`、`繁體中文`、`English`、`简体中文`、`日本語`、`한국어`、`Español`、`Português (Brasil)`、`Français`、`Deutsch` |
 | `開機時自動啟動` | `開機後第一次點群組就會很快。關閉時，第一次大約要等 1 秒。` | 開關，旁邊顯示 `開啟`／`關閉` |
+| `切換到已開的視窗` | `點開著的 App 會回到它的視窗；按住 Shift 點會再啟動一次。關閉時，每次點都會啟動。` | 開關，旁邊顯示 `開啟`／`關閉`；預設開啟 |
 | `群組捷徑` | `也可以在捷徑上按 Shift + 右鍵，選「釘選到工作列」。` | 按鈕 `打開資料夾` |
 | `設定檔` | `想直接編輯文字檔時使用，存檔後這裡會跟著更新。` | 按鈕 `打開 groups.json` |
 
 `打開 groups.json` 用系統預設的程式開啟；沒有指定程式時用記事本。檔案不存在時按鈕停用。
+
+`切換到已開的視窗` 存在 `settings.json` 的 `whenRunning`，開啟是 `switch`，關閉是 `launch`，下次展開就生效，行為見 `docs/spec.md` 的「開著的 App」。沒存成時開關回到原本的樣子並提示 `沒有存下來：{原因}`。在別處改了 `settings.json` 也會跟著更新。
 
 ## 實測
 

@@ -8,6 +8,7 @@ Agrupe os aplicativos da barra de tarefas. Clique no ícone de um grupo e os apl
 
 - **Menos bagunça.** Um único ícone reúne até 12 aplicativos, arquivos, pastas ou sites.
 - **Rápido de configurar.** Na primeira vez, ele encontra aplicativos comuns no seu PC e sugere grupos.
+- **De volta às suas janelas.** Os aplicativos já abertos têm um pequeno ponto embaixo. Clique em um deles para voltar à janela dele.
 - **Do seu jeito.** Três estilos, três animações e tema claro ou escuro.
 - **9 idiomas.** Segue o idioma do Windows, ou você escolhe outro.
 
@@ -49,10 +50,13 @@ Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na b
 | Para | Faça isto |
 |---|---|
 | Abrir ou fechar um grupo | Clique no ícone. Esc ou um clique em outro lugar também fecha. |
-| Abrir um aplicativo | Clique nele, ou selecione com as setas para a esquerda e para a direita e pressione Enter. |
+| Abrir um aplicativo | Clique nele, ou selecione com as setas para a esquerda e para a direita e pressione Enter. Se ele já estiver aberto, a janela dele vem para a frente. |
+| Iniciar novamente um aplicativo aberto | Mantenha a tecla Shift pressionada e clique nele. |
 | Mudar o estilo | Clique com o botão direito em um aplicativo de um grupo aberto e escolha “Círculos”, “Arco” ou “Só ícones”. |
 | Abrir as configurações | Clique no ícone do TaskbarPop no canto direito da barra de tarefas ou abra o TaskbarPop pelo menu Iniciar. |
 | Sair | Clique com o botão direito no ícone do TaskbarPop no canto direito da barra de tarefas e escolha “Sair”. Clicar em qualquer grupo inicia o programa de novo. |
+
+Um pequeno ponto embaixo de um aplicativo indica que ele tem uma janela aberta. Se houver várias, você volta à última que usou, e clicar de novo passa pelas outras, uma de cada vez. Um aplicativo que só tem um ícone no canto direito da barra de tarefas, sem nenhuma janela, não tem ponto. Clicar nele inicia o aplicativo normalmente.
 
 ## Configurações
 
@@ -62,7 +66,7 @@ As mudanças são salvas automaticamente e valem na próxima vez que você abrir
 
 - **Grupos:** crie, renomeie e exclua grupos. Adicione, remova e reordene aplicativos. Você também pode arrastar arquivos e atalhos para um grupo.
 - **Aparência:** escolha o estilo, a animação e o tema, com prévia.
-- **Geral:** escolha o idioma e se o TaskbarPop inicia com o Windows.
+- **Geral:** escolha o idioma, se o TaskbarPop inicia com o Windows e se clicar em um aplicativo aberto alterna para a janela dele.
 
 Se você renomear um grupo já fixado, desafixe e fixe de novo para atualizar o nome na barra de tarefas.
 
@@ -104,7 +108,7 @@ Mudanças nos aplicativos aparecem na próxima vez que você abrir o grupo. Depo
 
 O TaskbarPop faz backup de `groups.json` em `%USERPROFILE%\.taskbarpop\backups` antes de alterá-lo pela janela de configurações. Nessa alteração, os comentários e a formatação do arquivo se perdem.
 
-O estilo, a animação, o tema e o idioma ficam em `settings.json`, na mesma pasta:
+O estilo, a animação, o tema, o idioma e o que acontece ao clicar em um aplicativo aberto ficam em `settings.json`, na mesma pasta:
 
 | Opção | Valores |
 |---|---|
@@ -112,6 +116,7 @@ O estilo, a animação, o tema e o idioma ficam em `settings.json`, na mesma pas
 | `feel` | `smooth`, `soft`, `bouncy` |
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
+| `whenRunning` | `switch`, `launch` |
 
 ## Desinstalação
 
