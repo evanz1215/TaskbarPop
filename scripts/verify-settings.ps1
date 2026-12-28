@@ -43,16 +43,17 @@ function Get-SettingsLine { @(Get-CimInstance Win32_Process -Filter "Name = 'Tas
 function Get-OwnWindow([string]$name) {
     $ids = @(Get-All | ForEach-Object Id)
     $condition = New-Object Windows.Automation.PropertyCondition $automation::NameProperty, $name
-    @($automation::RootElement.FindAll('Children', $condition) | Where-Object { $ids -contains $_.Current.ProcessId })[0]
+    # 查到一半有視窗關閉時會丟出例外，當成沒有查到，由呼叫的人再查一次。
+    try { @($automation::RootElement.FindAll('Children', $condition) | Where-Object { $ids -contains $_.Current.ProcessId })[0] } catch { }
 }
 function Test-Focused($window) { $window -and [PopVerify]::GetForegroundWindow() -eq [IntPtr]$window.Current.NativeWindowHandle }
 function Get-Window { Get-OwnWindow $settingsName }
 # 標題出現後還要等它畫好，裡面的控制項才查得到。
 function Wait-Settings { (Wait-Until { Get-Window } 10000) -and (Wait-Until { Find-Named '群組' 'ListItem' } 5000) -and ((-not [PopVerify]::OnScreen()) -or (Wait-Until { Test-Focused (Get-Window) })) }
 function Close-Window($window) { if ($window) { $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() } }
-function Close-Settings { Close-Window (Get-Window); $null = Wait-Until { @(Get-SettingsProcess).Count -eq 0 } }
-# 訊息視窗的內容，沒有出現時是空的。
-function Get-Message { Get-Resident | ForEach-Object { [PopVerify]::Message($_.Id) } }
+function Close-Settings { Close-Window (Wait-Found { Get-Window }); $null = Wait-Until { @(Get-SettingsProcess).Count -eq 0 } }
+# 訊息視窗的內容，沒有出現時是空的。正在轉交指令的程序也查得到，它沒有訊息，要濾掉，否則兩個空值會被當成有訊息。
+function Get-Message { Get-Resident | ForEach-Object { [PopVerify]::Message($_.Id) } | Where-Object { $_ } }
 function Close-Message { Get-Resident | ForEach-Object { [PopVerify]::CloseMessage($_.Id) } }
 function Get-Trace([string]$pattern) { if (Test-Path $trace) { @(Get-Content $trace -Encoding UTF8 | Where-Object { $_ -match $pattern }) } }
 function Get-Number([string]$line, [string]$name) { [double]([regex]::Match($line, "(?:^| )$name=([\d.]+)").Groups[1].Value) }
@@ -62,10 +63,15 @@ function Find-Named([string]$name, [string]$type) {
     $condition = New-Object Windows.Automation.AndCondition (New-Object Windows.Automation.PropertyCondition $automation::NameProperty, $name), (New-Object Windows.Automation.PropertyCondition $automation::ControlTypeProperty, $controlType::$type)
     $window.FindFirst('Descendants', $condition)
 }
+# 應該要在的視窗或控制項。Windows 偶爾有一瞬間列不出任何視窗，所以等到拿到為止，等不到就停下。
+function Wait-Found([scriptblock]$find) {
+    $found = [pscustomobject]@{ Element = $null }
+    if (-not (Wait-Until { $found.Element = & $find; $found.Element })) { throw "找不到：$find" }
+    $found.Element
+}
 # 選項、開關與按鈕給輔助工具的操作方式不同，有哪一種就用哪一種。
 function Use-Named([string]$name, [string]$type) {
-    $element = Find-Named $name $type
-    if (-not $element) { throw "找不到「$name」" }
+    $element = Wait-Found { Find-Named $name $type }
     $pattern = $null
     if ($element.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { $pattern.Select() }
     elseif ($element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
@@ -297,10 +303,10 @@ function Check-Entries {
     Start-Process (Join-Path $temp "shortcuts\$settingsName.lnk")
     Check '從捷徑打開設定視窗，拿到焦點' (Wait-Settings)
     $first = @(Get-SettingsProcess)[0].Id
-    (Get-Window).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState('Minimized')
+    (Wait-Found { Get-Window }).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState('Minimized')
     Start-Sleep -Milliseconds 500
     $second = Invoke-Pop '--settings', 'dev'
-    $focused = (Wait-Settings) -and -not [PopVerify]::IsIconic([IntPtr](Get-Window).Current.NativeWindowHandle)
+    $focused = (Wait-Settings) -and -not [PopVerify]::IsIconic([IntPtr](Wait-Found { Get-Window }).Current.NativeWindowHandle)
     Check '再開一次會把原本的視窗帶回最前面' ($second -eq 0 -and $focused -and @(Get-SettingsProcess).Count -eq 1 -and @(Get-SettingsProcess)[0].Id -eq $first)
     $code = Invoke-Pop '--exit'
     Check '--exit：只有設定視窗' ($code -eq 0 -and @(Get-All).Count -eq 0) "結束碼 $code"
@@ -357,7 +363,7 @@ function Check-Pages {
     $null = Start-Pop '--settings', 'dev'
     $null = Wait-Settings
     Save-Shot '群組'
-    $at = (Find-Named '調整「App A」的順序' 'Button').Current.BoundingRectangle
+    $at = (Wait-Found { Find-Named '調整「App A」的順序' 'Button' }).Current.BoundingRectangle
     $front = Test-Focused (Get-Window)
     if ($front) {
         $cursor = [Windows.Forms.Cursor]::Position
@@ -414,8 +420,7 @@ function Check-Pages {
     $null = Invoke-Pop '--settings', 'dev'
     $null = Wait-Settings
     Use-Named '群組' 'ListItem'
-    $null = Wait-Until { Find-Named '名稱' 'Edit' }
-    $box = Find-Named '名稱' 'Edit'
+    $box = Wait-Found { Find-Named '名稱' 'Edit' }
     $box.SetFocus()
     $box.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('馬上結束')
     $code = Invoke-Pop '--exit'
