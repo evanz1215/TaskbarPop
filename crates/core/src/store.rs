@@ -76,4 +76,14 @@ mod tests {
         assert_eq!(store.not_found("zz").lines().count(), 2);
         assert_eq!(store.take_errors(), None);
     }
+
+    #[test]
+    fn file_with_only_empty_groups_is_not_read_again_but_a_missing_one_is() {
+        let temp = TempFolder::new();
+        let path = temp.file("groups.json");
+        let mut store = GroupStore::new(path.clone());
+        assert!(store.refresh() && store.refresh());
+        std::fs::write(&path, r#"{"groups":[{"id":"a","items":[]}]}"#).unwrap();
+        assert!(store.refresh() && !store.refresh());
+    }
 }

@@ -163,4 +163,37 @@ mod tests {
         assert!(!send_or_start(|| false, start, Duration::from_millis(50)));
         assert!(!send_or_start(|| false, || Err(io::Error::other("壞了")), Duration::from_secs(60)));
     }
+
+    #[test]
+    fn every_update_status_has_its_text_button_and_link() {
+        use taskbarpop_update::manifest::Manifest;
+        let texts = Texts(Language::ZhHant);
+        let manifest = Manifest { version: "1.1.0".into(), size: 1, sha256: "a".repeat(64), signature: "AAAA".into() };
+        let notes = Some(("更新內容", "https://github.com/evanz1215/TaskbarPop/releases/tag/v1.1.0"));
+        let latest = Some(("手動下載", "https://github.com/evanz1215/TaskbarPop/releases/latest"));
+        let up_to_date = texts.up_to_date(&time_in(Language::ZhHant, 0));
+        let (check, now) = (Some(Request::CheckUpdate), Some(Request::UpdateNow));
+        for (status, automatic, text, button, request, link) in [
+            (Status::None, true, "還沒檢查過更新。", "檢查更新", check.clone(), None),
+            (Status::UpToDate, true, up_to_date.as_str(), "檢查更新", check.clone(), None),
+            (Status::Checking, true, "正在檢查更新…", "檢查更新", None, None),
+            (Status::Available, true, "有新版 1.1.0。", "立即更新", now.clone(), notes),
+            (Status::Downloading, true, "正在下載 1.1.0（42%）", "取消", Some(Request::CancelUpdate), notes),
+            (Status::Ready, true, "1.1.0 已下載，會在你沒用電腦時安裝。", "立即更新", now.clone(), notes),
+            (Status::Ready, false, "有新版 1.1.0。", "立即更新", now.clone(), notes),
+            (Status::Installing, true, "正在安裝 1.1.0…", "立即更新", None, None),
+            (Status::CheckFailed, true, "無法檢查更新，請確認網路連線。", "再試一次", check, None),
+            (Status::DownloadFailed, true, "沒有下載成功。", "再試一次", now.clone(), latest),
+            (Status::InstallFailed, true, "1.1.0 沒有裝好。", "再試一次", now, latest),
+        ] {
+            let state = State { status, percent: 42, last_checked: Some(0), manifest: Some(manifest.clone()), ..Default::default() };
+            let expected = UpdateLook {
+                status: text.into(),
+                button: button.into(),
+                request,
+                link: link.map(|(text, address)| (text.into(), address.into())),
+            };
+            assert_eq!(UpdateLook::of(&state, automatic, texts), expected, "{status:?}");
+        }
+    }
 }

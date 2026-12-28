@@ -851,7 +851,7 @@ impl Session {
         let updated = self.shortcuts.update(self.groups.to_vec(), icons_changed, pin);
         let (sender, receiver) = oneshot::channel();
         cx.spawn(async move |this, cx| {
-            let result = updated.await.unwrap_or_else(|_| Err(io::Error::other("更新捷徑的執行緒停止了")));
+            let result = updated.await.unwrap_or_else(|_| Err(io::Error::from_raw_os_error(windows::Win32::Foundation::ERROR_OPERATION_ABORTED.0 as i32)));
             let done = result.is_ok();
             if let Err(error) = result {
                 let _ = this.update(cx, |session, cx| {

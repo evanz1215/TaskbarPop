@@ -38,3 +38,55 @@ pub fn load(name: Option<&str>, size: usize) -> Option<Bitmap> {
     let content = std::fs::read(paths::custom_icons_folder().join(name?)).ok()?;
     Some(image_file::decode(&content).ok()?.fitted(size))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::com::in_sta;
+    use crate::image_file::{encode_png, tests::solid};
+    use crate::testing::TestHome;
+
+    #[test]
+    fn broken_copy_is_ignored_and_choosing_again_makes_a_new_one() {
+        let home = TestHome::new();
+        in_sta(|| {
+            let file = home.0.file("a.png");
+            std::fs::write(&file, encode_png(&solid(0xFFFF0000, 64)).unwrap()).unwrap();
+            let icon = import(&file).unwrap();
+            assert_eq!(load(Some(&icon), 32).unwrap().at(16, 16), 0xFFFF0000);
+            std::fs::write(paths::custom_icons_folder().join(&icon), "壞掉").unwrap();
+            assert!(load(Some(&icon), 32).is_none() && load(Some("沒有.png"), 32).is_none() && load(None, 32).is_none());
+            let again = import(&file).unwrap();
+            assert_ne!(icon, again);
+            assert!(load(Some(&again), 32).is_some());
+        });
+    }
+
+    #[test]
+    fn wide_picture_is_centered_without_cropping() {
+        let home = TestHome::new();
+        in_sta(|| {
+            let mut wide = Bitmap::new(200, 100);
+            wide.pixels.fill(0xFF0000FF);
+            std::fs::write(home.0.file("a.png"), encode_png(&wide).unwrap()).unwrap();
+            let icon = load(Some(&import(&home.0.file("a.png")).unwrap()), 100).unwrap();
+            let blue = |x, y| icon.at(x, y) == 0xFF0000FF;
+            assert!(blue(3, 50) && blue(96, 50) && blue(50, 30) && blue(50, 70));
+            assert_eq!((icon.at(50, 10), icon.at(50, 90)), (0, 0));
+        });
+    }
+
+    #[test]
+    fn files_that_cannot_be_used_leave_nothing_behind() {
+        let home = TestHome::new();
+        in_sta(|| {
+            for (name, content) in [("text.png", Some("text")), ("empty.jpg", Some("")), ("missing.png", None), ("missing.exe", None)] {
+                if let Some(content) = content {
+                    std::fs::write(home.0.file(name), content).unwrap();
+                }
+                assert!(import(&home.0.file(name)).is_err(), "{name}");
+            }
+            assert!(!paths::custom_icons_folder().exists());
+        });
+    }
+}

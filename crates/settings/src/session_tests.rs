@@ -977,3 +977,130 @@ fn settings_shortcut_follows_the_language(cx: &mut TestAppContext) {
     assert_ne!(test.shortcuts(), before);
     assert!(safe_file::read_or_none(&test.bench.files.groups).unwrap().is_some());
 }
+
+#[gpui_kit::test]
+fn typing_after_a_save_is_kept_when_the_file_cannot_be_read_for_a_moment(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.rename("工作");
+    test.save();
+    test.rename("工作二");
+    let held = hold(&test.bench.files.groups);
+    test.act(Session::check_file);
+    drop(held);
+    assert_eq!(test.group_names()[0], "工作二");
+    assert!(test.bench.texts().is_empty());
+    test.save();
+    assert_eq!(test.on_disk()[0].name, "工作二");
+}
+
+#[gpui_kit::test]
+fn only_files_left_out_for_lack_of_room_are_counted(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.act(|s, cx| s.add_apps(&files(1..=8), cx));
+    let dev = test.see(|s| s.selected().unwrap().clone());
+    // 7、8 已經有了，9、10 放得下，11 到 13 放不下。
+    let paths: Vec<String> = files(7..=13).into_iter().map(|item| format!(r"D:\x\{}.exe", item.name)).collect();
+    test.act(|s, cx| s.add_files(&dev, &paths, cx));
+    assert_eq!(test.see(|s| s.selected().unwrap().items.len()), 12);
+    assert_eq!(test.last_notice(), "一個群組最多 12 個，有 3 個沒加入。");
+}
+
+fn settings_shortcut_named_in_english(bench: &Bench) -> String {
+    use taskbarpop_core::language::{Language, LanguageChoice};
+    use taskbarpop_core::texts::Texts;
+    std::fs::create_dir_all(&bench.files.shortcuts).unwrap();
+    Texts::use_language(LanguageChoice::Set(Language::En));
+    let files = bench.files.clone();
+    let path = in_sta(|| shortcuts::write_settings(&files.shortcuts, &files.exe).unwrap());
+    Texts::use_language(LanguageChoice::Set(Language::ZhHant));
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+#[gpui_kit::test]
+fn opening_renames_the_settings_shortcut_but_never_brings_it_back(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| {
+        settings_shortcut_named_in_english(bench);
+    });
+    test.built();
+    assert_eq!(test.shortcuts(), ["TaskbarPop 設定.lnk"]);
+    drop(test);
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.built();
+    assert!(test.shortcuts().is_empty());
+}
+
+#[gpui_kit::test]
+fn settings_shortcut_that_cannot_be_renamed_at_opening_is_only_logged(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| {
+        settings_shortcut_named_in_english(bench);
+        std::fs::write(bench.files.shortcuts.join("TaskbarPop 設定.lnk"), "mine").unwrap();
+    });
+    test.built();
+    assert!(test.bench.texts().is_empty() && !test.bench.error_log().is_empty());
+    assert!(test.shortcuts().contains(&"TaskbarPop Settings.lnk".to_string()));
+    assert_eq!(std::fs::read(test.bench.files.shortcuts.join("TaskbarPop 設定.lnk")).unwrap(), b"mine");
+}
+
+#[gpui_kit::test]
+fn group_that_took_the_settings_name_gives_it_back(cx: &mut TestAppContext) {
+    // 舊版產生的群組捷徑可能用了這個名稱。
+    let mut test = Test::with(cx, Some(&PIN_GROUPS.replace("開發", "TaskbarPop 設定")), |bench| {
+        settings_shortcut_named_in_english(bench);
+        write_shortcut(&bench.files.shortcuts, "dev", "TaskbarPop 設定", &bench.files.exe);
+    });
+    test.built();
+    assert_eq!(test.shortcuts(), ["TaskbarPop 設定 (dev).lnk", "TaskbarPop 設定.lnk", "通訊.lnk"]);
+    assert!(test.bench.error_log().is_empty(), "{}", test.bench.error_log());
+}
+
+#[gpui_kit::test]
+fn group_renamed_while_waiting_keeps_its_shortcut_up_to_date(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.rename("工作");
+    test.save();
+    assert_eq!(test.start_menu(), ["工作.lnk"]);
+    test.answer(true);
+    test.assert_shows(PinState::Pinned);
+    assert_eq!(test.start_menu(), ["工作.lnk"]);
+}
+
+#[gpui_kit::test]
+fn deleted_group_that_got_pinned_comes_back_with_its_shortcut(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.act(Session::remove_group);
+    test.save();
+    test.answer(true);
+    test.undo_last();
+    test.save();
+    assert_eq!(test.start_menu(), ["開發.lnk"]);
+}
+
+#[gpui_kit::test]
+fn unpinning_one_group_does_not_change_another(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| {
+        bench.taskbar.found.set(PinState::Pinned);
+        bench.taskbar.direct.set(true);
+        bench.taskbar.unpin_answer.borrow_mut().push_back(None);
+    });
+    test.act(Session::unpin);
+    test.act(|s, cx| s.select("chat", cx));
+    test.built();
+    test.pass(11_000);
+    test.assert_shows(PinState::Pinned);
+    assert_eq!(*test.bench.taskbar.unpinned.borrow(), ["dev"]);
+}
+
+#[gpui_kit::test]
+fn search_that_ends_after_closing_changes_nothing(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.bench.taskbar.search_time.set(Duration::from_millis(500));
+    test.found(PinState::Pinned);
+    let _ = test.taskbar_changes();
+    test.act(|s, _| s.close());
+    test.bench.events.borrow_mut().clear();
+    test.pass(1000);
+    assert_eq!(test.see(Session::pin), PinState::NotPinned);
+    assert!(test.bench.events.borrow().is_empty());
+}

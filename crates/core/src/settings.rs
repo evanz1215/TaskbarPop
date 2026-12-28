@@ -154,7 +154,7 @@ fn members(content: &[u8]) -> Option<Vec<(String, String)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::TempFolder;
+    use crate::testing::{TempFolder, busy};
 
     fn loaded(content: &str) -> Settings {
         let temp = TempFolder::new();
@@ -210,5 +210,54 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"theme\": \"light\" }\n");
         let backup = std::fs::read_dir(temp.file("backups")).unwrap().next().unwrap().unwrap();
         assert_eq!(std::fs::read(backup.path()).unwrap(), b"oops");
+    }
+
+    #[test]
+    fn unreadable_file_is_not_mistaken_for_the_defaults() {
+        let temp = TempFolder::new();
+        let path = temp.file("settings.json");
+        assert_eq!(try_load(&path), Some(Settings::default()));
+        std::fs::write(&path, r#"{"autoUpdate":"off"}"#).unwrap();
+        let held = busy(&path, None);
+        assert_eq!(try_load(&path), None);
+        held.join().unwrap();
+    }
+
+    #[test]
+    fn field_written_by_the_other_process_while_waiting_is_kept() {
+        let temp = TempFolder::new();
+        let path = temp.file("settings.json");
+        std::fs::write(&path, r#"{"style":"fan"}"#).unwrap();
+        let held = busy(&path, Some(r#"{"style":"bare"}"#));
+        save(&path, Change::Theme(Theme::Dark)).unwrap();
+        held.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ \"style\": \"bare\", \"theme\": \"dark\" }\n");
+    }
+
+    #[test]
+    fn broken_file_stays_when_it_cannot_be_backed_up() {
+        let temp = TempFolder::new();
+        let path = temp.file("settings.json");
+        std::fs::write(&path, "oops").unwrap();
+        std::fs::write(temp.file("backups"), "占用名稱").unwrap();
+        assert!(save(&path, Change::Theme(Theme::Light)).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "oops");
+    }
+
+    #[test]
+    fn broken_file_in_use_is_backed_up_once() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = TempFolder::new();
+        let path = temp.file("settings.json");
+        std::fs::write(&path, "oops").unwrap();
+        // 可以讀、不能取代，所以每次再試都會走到備份那一步。
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(held);
+        });
+        save(&path, Change::Theme(Theme::Light)).unwrap();
+        release.join().unwrap();
+        assert_eq!(std::fs::read_dir(temp.file("backups")).unwrap().count(), 1);
     }
 }

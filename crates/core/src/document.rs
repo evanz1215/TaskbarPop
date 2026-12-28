@@ -372,7 +372,7 @@ fn serialize(root: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::TempFolder;
+    use crate::testing::{TempFolder, busy};
 
     const TWO: &str = r#"{ "$schema": "x", // 註解
         "groups": [
@@ -515,5 +515,92 @@ mod tests {
         assert!(!document.is_up_to_date(Some(b"{}")));
         assert!(matches!(document.save(), SaveResult::ChangedElsewhere));
         assert_eq!(text(&temp), "{}");
+    }
+
+    #[test]
+    fn locked_files_are_never_touched() {
+        let wide = |text: &str, big: bool| -> Vec<u8> {
+            text.encode_utf16().flat_map(|c| if big { c.to_be_bytes() } else { c.to_le_bytes() }).collect()
+        };
+        let many: Vec<String> = (0..13).map(|i| format!(r#"{{"appId":"{i}"}}"#)).collect();
+        for content in [
+            wide("\u{FEFF}{\"groups\":[]}", false),
+            wide("\u{FEFF}{\"groups\":[]}", true),
+            "\u{FEFF}{\"groups\":[]}".chars().flat_map(|c| (c as u32).to_le_bytes()).collect(),
+            format!(r#"{{"groups":[{{"id":"a","items":[{}]}}]}}"#, many.join(",")).into_bytes(),
+        ] {
+            let temp = TempFolder::new();
+            std::fs::write(temp.file("groups.json"), &content).unwrap();
+            let mut document = GroupDocument::load(&temp.file("groups.json"));
+            assert_eq!(document.errors.len(), 1);
+            assert!(document.add_group("x").is_none() && matches!(document.save(), SaveResult::Locked));
+            assert_eq!(std::fs::read(temp.file("groups.json")).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn file_that_cannot_be_read_is_locked_with_a_reason() {
+        let temp = TempFolder::new();
+        std::fs::write(temp.file("groups.json"), "{}").unwrap();
+        let held = busy(&temp.file("groups.json"), None);
+        let mut document = GroupDocument::load(&temp.file("groups.json"));
+        held.join().unwrap();
+        assert_eq!(document.errors, [Texts::current().cannot_read_groups(&Texts::current().file_in_use())]);
+        assert!(document.read_error.is_some() && matches!(document.save(), SaveResult::Locked));
+        assert_eq!(text(&temp), "{}");
+    }
+
+    #[test]
+    fn change_that_leaves_size_and_time_the_same_is_still_noticed() {
+        let (temp, mut document) = open(TWO);
+        document.rename_group("dev", "我的");
+        let time = std::fs::metadata(temp.file("groups.json")).unwrap().modified().unwrap();
+        let other = TWO.replace("開發", "別人");
+        std::fs::write(temp.file("groups.json"), &other).unwrap();
+        std::fs::File::options().write(true).open(temp.file("groups.json")).unwrap().set_modified(time).unwrap();
+        assert!(matches!(document.save(), SaveResult::ChangedElsewhere));
+        assert_eq!(text(&temp), other);
+    }
+
+    #[test]
+    fn deleted_file_is_not_created_again() {
+        let (temp, mut document) = open(TWO);
+        document.rename_group("dev", "我的");
+        std::fs::remove_file(temp.file("groups.json")).unwrap();
+        assert!(matches!(document.save(), SaveResult::ChangedElsewhere));
+        assert!(!temp.file("groups.json").exists());
+    }
+
+    #[test]
+    fn file_changed_while_waiting_is_not_overwritten() {
+        let (temp, mut document) = open(TWO);
+        document.rename_group("dev", "我的");
+        let held = busy(&temp.file("groups.json"), Some("{}"));
+        assert!(matches!(document.save(), SaveResult::ChangedElsewhere));
+        held.join().unwrap();
+        assert_eq!(text(&temp), "{}");
+    }
+
+    #[test]
+    fn no_backup_means_no_save() {
+        let (temp, mut document) = open(TWO);
+        std::fs::write(temp.file("backups"), "占用名稱").unwrap();
+        document.rename_group("dev", "我的");
+        let SaveResult::Failed { reason, .. } = document.save() else { panic!() };
+        assert!(reason.starts_with("備份失敗，"), "{reason}");
+        assert_eq!(text(&temp), TWO);
+    }
+
+    #[test]
+    fn backup_in_use_is_tried_again() {
+        let (temp, mut document) = open(TWO);
+        document.rename_group("dev", "我的");
+        std::fs::create_dir(temp.file("backups")).unwrap();
+        let name = format!("backups/groups-original.json.{}-{}.tmp", std::process::id(), win::thread_id());
+        let held = busy(&temp.file(&name), None);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        held.join().unwrap();
+        assert_eq!(std::fs::read_to_string(temp.file("backups/groups-original.json")).unwrap(), TWO);
+        assert_eq!(std::fs::read_dir(temp.file("backups")).unwrap().count(), 2);
     }
 }

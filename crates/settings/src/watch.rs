@@ -65,24 +65,7 @@ impl Watch {
     pub fn registry(path: &str, cx: &App, changed: impl FnMut(&mut App) + 'static) -> io::Result<Self> {
         let path = path.to_string();
         let first = Registration::new(&path)?;
-        Self::start(cx, changed, move |stop, notify| {
-            let mut current = first;
-            while signaled(stop, current.event.0) {
-                let existed = current.is_target;
-                // Windows 每登記一次只通知一次。先重新登記再通知，中間的變動才不會漏掉。
-                current = match Registration::new(&path) {
-                    Ok(next) => next,
-                    Err(error) => {
-                        let _ = notify.unbounded_send(SETTLE);
-                        return error_log::write(error);
-                    }
-                };
-                // 還在等機碼出現時，上層的其他變動和它無關。
-                if existed || current.is_target {
-                    let _ = notify.unbounded_send(SETTLE);
-                }
-            }
-        })
+        Self::start(cx, changed, move |stop, notify| follow_key(&path, first, stop, notify))
     }
 
     fn start(cx: &App, mut changed: impl FnMut(&mut App) + 'static, look: impl FnOnce(&Handle, &Notify) + Send + 'static) -> io::Result<Self> {
@@ -117,6 +100,25 @@ impl Drop for Watch {
         let _ = unsafe { SetEvent(self.stop.0) };
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+    }
+}
+
+fn follow_key(path: &str, first: Registration, stop: &Handle, notify: &Notify) {
+    let mut current = first;
+    while signaled(stop, current.event.0) {
+        let existed = current.is_target;
+        // Windows 每登記一次只通知一次。先重新登記再通知，中間的變動才不會漏掉。
+        current = match Registration::new(path) {
+            Ok(next) => next,
+            Err(error) => {
+                let _ = notify.unbounded_send(SETTLE);
+                return error_log::write(error);
+            }
+        };
+        // 還在等機碼出現時，上層的其他變動和它無關。
+        if existed || current.is_target {
+            let _ = notify.unbounded_send(SETTLE);
         }
     }
 }
@@ -199,5 +201,66 @@ impl Registration {
                 error => return Err(io::Error::from_raw_os_error(error.0 as i32)),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::executor::block_on;
+    use futures::channel::mpsc::UnboundedReceiver;
+    use taskbarpop_shell::registry;
+
+    struct TestKey(String);
+
+    impl TestKey {
+        fn new() -> Self {
+            Self(format!(r"Software\TaskbarPop-watch-test-{:032x}", windows_core::GUID::new().unwrap().to_u128()))
+        }
+        fn delete(&self) {
+            assert!(self.0.starts_with(r"Software\TaskbarPop-watch-test-"));
+            let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.0)) };
+        }
+        fn write(&self, value: &str) {
+            registry::write_text(HKEY_CURRENT_USER, &format!(r"{}\Run", self.0), "a", value).unwrap();
+        }
+    }
+
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            self.delete();
+        }
+    }
+
+    /// 等到有通知，再等它們停下來。
+    fn noticed(received: &mut UnboundedReceiver<Duration>) {
+        assert!(block_on(received.next()).is_some());
+        std::thread::sleep(Duration::from_millis(50));
+        while received.try_recv().is_ok() {}
+    }
+
+    #[test]
+    fn registry_changes_are_noticed_even_when_the_key_comes_and_goes() {
+        let key = TestKey::new();
+        let path = format!(r"{}\Run", key.0);
+        let stop = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None) }.unwrap()));
+        let (signal, mut received) = unbounded();
+        let first = Registration::new(&path).unwrap();
+        let thread = std::thread::spawn({
+            let stop = stop.clone();
+            move || follow_key(&path, first, &stop, &signal)
+        });
+        assert!(Key::open(&key.0).unwrap().is_none(), "watching doesn't create the key");
+        for change in [Some("出現"), Some("改了"), None, Some("又出現")] {
+            match change {
+                Some(value) => key.write(value),
+                None => key.delete(),
+            }
+            noticed(&mut received);
+        }
+        unsafe { SetEvent(stop.0) }.unwrap();
+        thread.join().unwrap();
+        key.write("沒人看了");
+        assert_eq!(block_on(received.next()), None);
     }
 }

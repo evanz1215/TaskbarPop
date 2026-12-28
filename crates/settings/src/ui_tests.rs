@@ -39,6 +39,8 @@ const GROUPS: &str = r#"{ "groups": [
 struct Calls {
     /// 選檔案的結果，用完之後當成取消。
     chosen: RefCell<VecDeque<Vec<PathBuf>>>,
+    /// 還開著的選檔案視窗。
+    choosing: RefCell<Option<futures::channel::oneshot::Receiver<Vec<PathBuf>>>>,
     asked: RefCell<Vec<Choose>>,
     opened: RefCell<Vec<Open>>,
     open_problem: RefCell<Option<String>>,
@@ -219,8 +221,11 @@ impl Ui {
 fn outside(calls: &Rc<Calls>) -> Outside {
     let [a, b, c, d, e] = std::array::from_fn(|_| calls.clone());
     Outside {
-        choose: Rc::new(move |what, _, _| {
+        choose: Rc::new(move |what, _, cx| {
             a.asked.borrow_mut().push(what);
+            if let Some(answer) = a.choosing.borrow_mut().take() {
+                return cx.background_spawn(async move { answer.await.unwrap_or_default() });
+            }
             Task::ready(a.chosen.borrow_mut().pop_front().unwrap_or_default())
         }),
         open: Rc::new(move |what, _| {
@@ -400,6 +405,21 @@ fn browsed_and_dropped_files_are_added(cx: &mut TestAppContext) {
     assert_eq!(ui.items(), ["甲", "乙", "丙", "一", "二"]);
     assert!(!ui.see(|view, cx| view.groups_page.read(cx).drop_hint));
     assert_eq!(*ui.calls.asked.borrow(), [Choose::Files, Choose::Files]);
+}
+
+#[gpui_kit::test]
+fn browsed_files_go_to_the_group_whose_button_was_pressed(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    let file = ui.bench.home.0.file("一.txt");
+    std::fs::write(&file, "").unwrap();
+    let (sender, receiver) = futures::channel::oneshot::channel();
+    *ui.calls.choosing.borrow_mut() = Some(receiver);
+    ui.click("browse");
+    ui.click(("group", 1usize));
+    sender.send(vec![file]).unwrap();
+    ui.settle();
+    let counts: Vec<_> = ui.saved().iter().map(|group| group.items.len()).collect();
+    assert_eq!(counts, [4, 1, 0]);
 }
 
 #[gpui_kit::test]
@@ -615,6 +635,52 @@ fn update_button_waits_and_reports_no_answer(cx: &mut TestAppContext) {
     sender.send(true).unwrap();
     ui.settle();
     assert_ne!(ui.find("update").disabled(), Some(true));
+}
+
+#[gpui_kit::test]
+fn automatic_updates_are_on_by_default_and_switching_changes_nothing_else(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| {
+        bench.files.update_state = Some(bench.home.0.file("update.json"));
+        std::fs::write(&bench.files.settings, r#"{ "theme": "dark", "other": 1 }"#).unwrap();
+    });
+    ui.go_to(Page::General);
+    assert_eq!(ui.find("auto-update").checked(), Some(true));
+    ui.click("auto-update");
+    assert_eq!(std::fs::read_to_string(&ui.bench.files.settings).unwrap(), "{ \"theme\": \"dark\", \"other\": 1, \"autoUpdate\": \"off\" }\n");
+    ui.click("auto-update");
+    assert_eq!(ui.settings(), Settings { theme: Theme::Dark, ..Default::default() });
+}
+
+#[gpui_kit::test]
+fn update_progress_moves_and_stays_while_the_file_cannot_be_read(cx: &mut TestAppContext) {
+    use taskbarpop_update::{manifest::Manifest, state::{State, Status}};
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
+    ui.go_to(Page::General);
+    let path = ui.bench.files.update_state.clone().unwrap();
+    let manifest = Manifest { version: "9.0.0".into(), size: 2_000_000, sha256: "a".repeat(64), signature: "AAAA".into() };
+    let write = |percent| {
+        let state = State { status: Status::Downloading, percent, manifest: Some(manifest.clone()), process_id: std::process::id(), ..Default::default() };
+        state.write(&path, true).unwrap();
+    };
+    let shown = |ui: &mut Ui| ui.find("update-status").value().unwrap_or_default().to_string();
+    let wait = |ui: &mut Ui, percent: i32| {
+        let started = std::time::Instant::now();
+        while shown(ui) != Texts::current().downloading_update("9.0.0", percent) {
+            assert!(started.elapsed().as_secs() < 20, "{percent}：{}", shown(ui));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            ui.bench.advance(5);
+        }
+    };
+    for percent in 1..=10 {
+        write(percent);
+    }
+    wait(&mut ui, 10);
+    let held = hold(&path);
+    ui.bench.advance(300);
+    assert_eq!(shown(&mut ui), Texts::current().downloading_update("9.0.0", 10));
+    drop(held);
+    write(80);
+    wait(&mut ui, 80);
 }
 
 #[gpui_kit::test]
@@ -835,4 +901,74 @@ fn file_that_already_exists_skips_the_welcome_page(cx: &mut TestAppContext) {
     // 沒有要求第一次啟動時，沒有檔案也不顯示。
     ui = Ui::new(cx, None);
     assert_eq!((ui.step(), ui.calls.started.get()), (None, 0));
+}
+
+#[gpui_kit::test]
+fn groups_that_cannot_be_written_keep_the_first_step(cx: &mut TestAppContext) {
+    let mut ui = welcome(cx, browsers());
+    // 暫存檔的位置被資料夾占用，檔案就寫不進去。
+    let temp = format!("groups.json.{}-{}.tmp", std::process::id(), unsafe { windows::Win32::System::Threading::GetCurrentThreadId() });
+    let temp = ui.bench.home.0.file(&temp);
+    std::fs::create_dir(&temp).unwrap();
+    ui.click("next");
+    assert_eq!((ui.step(), ui.calls.started.get()), (Some(1), 0));
+    assert!(ui.see(|view, cx| !view.welcome.as_ref().unwrap().read(cx).problem.is_empty()));
+    std::fs::remove_dir(&temp).unwrap();
+    ui.click("next");
+    assert_eq!((ui.step(), ui.calls.started.get()), (Some(2), 1));
+    assert_eq!(ui.saved().len(), 1);
+}
+
+#[gpui_kit::test]
+fn file_made_elsewhere_during_the_welcome_page_is_used_and_not_changed(cx: &mut TestAppContext) {
+    let mut ui = welcome(cx, browsers());
+    std::fs::write(&ui.bench.files.groups, GROUPS).unwrap();
+    ui.click("next");
+    assert_eq!((ui.step(), ui.calls.started.get()), (None, 1));
+    assert_eq!(std::fs::read_to_string(&ui.bench.files.groups).unwrap(), GROUPS);
+    assert_eq!(ui.shown_group_name(), "開發");
+}
+
+#[gpui_kit::test]
+fn closing_the_welcome_page_early_writes_nothing(cx: &mut TestAppContext) {
+    let mut ui = welcome(cx, browsers());
+    let view = ui.view.clone();
+    assert!(ui.act(|_, cx| view.update(cx, |view, cx| view.close(false, cx))));
+    assert!(!ui.bench.files.groups.exists() && !ui.bench.files.settings.exists());
+    assert_eq!(ui.calls.started.get(), 0);
+    drop(ui);
+
+    let mut ui = welcome(cx, browsers());
+    ui.click("next");
+    let view = ui.view.clone();
+    assert!(ui.act(|_, cx| view.update(cx, |view, cx| view.close(false, cx))));
+    assert_eq!(GroupDocument::load(&ui.bench.files.groups).groups().len(), 1);
+}
+
+#[gpui_kit::test]
+fn each_group_of_the_welcome_page_remembers_its_own_state(cx: &mut TestAppContext) {
+    let mut ui = welcome(cx, [browsers(), vec![Item::app("Discord", "com.squirrel.Discord.Discord")]].concat());
+    // 只有一部分類別預設勾選，這裡全部都要。
+    for at in 0..2usize {
+        if ui.find(("category", at)).checked() != Some(true) {
+            ui.click(("category", at));
+        }
+    }
+    ui.click("next");
+    assert_eq!(ui.stages(), [PinStage::NotPinned; 2]);
+    ui.click(("put", 0usize));
+    ui.click(("put", 1usize));
+    assert_eq!(ui.stages(), [PinStage::Waiting, PinStage::NotPinned]);
+    assert_eq!(ui.bench.taskbar.requested.borrow().len(), 1);
+    ui.bench.taskbar.answer(0, true);
+    ui.settle();
+    assert_eq!(ui.stages(), [PinStage::Pinned, PinStage::NotPinned]);
+    // 一分鐘沒有回應可以再試；之後才按「是」也算數。
+    ui.click(("put", 1usize));
+    ui.bench.advance(60_100);
+    ui.settle();
+    assert_eq!(ui.stages(), [PinStage::Pinned, PinStage::NotPinned]);
+    ui.bench.taskbar.answer(1, true);
+    ui.settle();
+    assert_eq!(ui.stages(), [PinStage::Pinned; 2]);
 }

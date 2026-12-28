@@ -334,6 +334,9 @@ mod tests {
                 (Item::path("a", r"C:\X\a.txt"), false),
                 (Item::path("a", r"C:\X\沒有.lnk"), false),
                 (shortcut(&temp.file("a.lnk"), &system("notepad.exe"), "a.txt"), true),
+                // 指到網頁的捷徑，就算網址看起來像程式。
+                (shortcut(&temp.file("b.lnk"), "https://example.com", ""), false),
+                (shortcut(&temp.file("c.lnk"), "https://example.com/a.exe", ""), false),
                 (Item::app("a", &format!(r"{SYSTEM}\cmd.exe")), true),
                 (Item::app("a", "Microsoft.Windows.Explorer"), false),
                 (Item::app("a", "TaskbarPop.Tests.NoSuchApp"), false),

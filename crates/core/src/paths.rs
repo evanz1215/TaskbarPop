@@ -1,6 +1,9 @@
 //! 使用者資料夾裡的檔案位置。
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use crate::win;
 
 pub const HOME_VARIABLE: &str = "TASKBARPOP_HOME";
 pub const TRAY_VARIABLE: &str = "TASKBARPOP_TRAY";
@@ -25,7 +28,8 @@ pub fn home() -> PathBuf {
 }
 
 fn default_home() -> PathBuf {
-    PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(HOME_NAME)
+    static PROFILE: OnceLock<PathBuf> = OnceLock::new();
+    PROFILE.get_or_init(|| win::user_profile().unwrap_or_else(|| std::env::var_os("USERPROFILE").unwrap_or_default().into())).join(HOME_NAME)
 }
 
 /// 用路徑判斷而不是看有沒有設定環境變數，因為它也可能指向預設的位置。

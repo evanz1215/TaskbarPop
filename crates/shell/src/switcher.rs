@@ -73,3 +73,22 @@ fn restore_if_minimized(window: HWND) -> bool {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_core::w;
+
+    #[test]
+    fn closed_window_cannot_be_switched_to() {
+        let window = unsafe {
+            let module = GetModuleHandleW(None).unwrap();
+            // 只收訊息的視窗，不會出現在畫面上。
+            CreateWindowExW(Default::default(), w!("STATIC"), None, WS_POPUP, 0, 0, 1, 1, Some(HWND_MESSAGE), None, Some(module.into()), None)
+        }
+        .unwrap();
+        unsafe { DestroyWindow(window) }.unwrap();
+        assert!(!switch_to(window.0 as isize) && !switch_to(0));
+    }
+}

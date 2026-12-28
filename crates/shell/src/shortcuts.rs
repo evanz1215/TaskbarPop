@@ -520,6 +520,55 @@ mod tests {
     }
 
     #[test]
+    fn files_that_only_look_like_the_settings_shortcut_are_not_touched() {
+        in_sta(|| {
+            let place = Place::new();
+            let name = |language| place.at(&format!("{}.lnk", Texts(language).settings_title()));
+            // 使用者自己的檔案、群組，以及指定群組的設定捷徑。
+            std::fs::write(name(Language::Ja), "mine").unwrap();
+            write(&name(Language::De), "dev", &place.exe(), Path::new("")).unwrap();
+            save(&name(Language::Fr), &place.exe(), "--settings dev", Path::new(""), &settings_app_id()).unwrap();
+            let before: Vec<_> = [Language::Ja, Language::De, Language::Fr].map(|l| std::fs::read(name(l)).unwrap()).into();
+            write_settings(&place.shortcuts(), &place.exe()).unwrap();
+            assert!(!rename_settings(&place.shortcuts(), &place.exe()).unwrap());
+            let after: Vec<_> = [Language::Ja, Language::De, Language::Fr].map(|l| std::fs::read(name(l)).unwrap()).into();
+            assert!(before == after);
+        });
+    }
+
+    #[test]
+    fn taken_name_is_left_alone_and_the_old_settings_shortcut_stays() {
+        in_sta(|| {
+            let place = Place::new();
+            let (new, old) = (place.at("TaskbarPop 設定.lnk"), place.at(&format!("{}.lnk", Texts(Language::En).settings_title())));
+            save(&old, &place.exe(), SETTINGS_ARGUMENT, Path::new(""), &settings_app_id()).unwrap();
+            for taken_by in ["檔案", "群組", "指定群組的設定"] {
+                let _ = std::fs::remove_file(&new);
+                match taken_by {
+                    "檔案" => std::fs::write(&new, "mine").unwrap(),
+                    "群組" => write(&new, "dev", &place.exe(), Path::new("")).unwrap(),
+                    _ => save(&new, &place.exe(), "--settings dev", Path::new(""), &settings_app_id()).unwrap(),
+                }
+                let before = (std::fs::read(&new).unwrap(), std::fs::read(&old).unwrap());
+                assert!(rename_settings(&place.shortcuts(), &place.exe()).is_err(), "{taken_by}");
+                assert!((std::fs::read(&new).unwrap(), std::fs::read(&old).unwrap()) == before, "{taken_by}");
+            }
+        });
+    }
+
+    #[test]
+    fn group_never_takes_the_settings_name_of_any_language() {
+        in_sta(|| {
+            let place = Place::new();
+            for language in Language::ALL {
+                let title = Texts(language).settings_title().to_uppercase();
+                let written = place.rebuild(&[group("dev", &title)]);
+                assert_eq!(written["dev"], place.at(&format!("{title} (dev).lnk")));
+            }
+        });
+    }
+
+    #[test]
     fn start_menu_only_has_added_groups_and_follows_them() {
         in_sta(|| {
             let place = Place::new();

@@ -147,4 +147,35 @@ mod tests {
         });
         assert_eq!((tries, error.unwrap_err().raw_os_error()), (1, Some(112)));
     }
+
+    #[test]
+    fn common_windows_errors_are_explained() {
+        let texts = Texts::current();
+        for (code, expected) in [(5, texts.file_in_use()), (32, texts.file_in_use()), (33, texts.file_in_use()), (1224, texts.file_in_use())]
+            .into_iter()
+            .chain([(39, texts.disk_full()), (112, texts.disk_full())])
+        {
+            assert_eq!(reason(&io::Error::from_raw_os_error(code)), expected, "{code}");
+        }
+        let other = reason(&io::Error::from_raw_os_error(3));
+        assert!(!other.is_empty() && !other.contains("os error") && other != texts.file_in_use());
+    }
+
+    #[test]
+    fn read_only_file_is_not_replaced() {
+        let temp = TempFolder::new();
+        let path = temp.file("x.json");
+        std::fs::write(&path, b"old").unwrap();
+        let set = |on| {
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(on);
+            std::fs::set_permissions(&path, permissions).unwrap();
+        };
+        set(true);
+        let result = write(&path, b"new");
+        set(false);
+        assert_eq!(result.map_err(|error| is_in_use(&error)), Err(true));
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert_eq!(files(&temp), ["x.json"]);
+    }
 }

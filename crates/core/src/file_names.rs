@@ -22,3 +22,21 @@ pub fn for_groups(groups: &[Group]) -> Vec<String> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_clashing_names_get_the_id_and_all_stay_unique() {
+        for (groups, expected) in [
+            (vec![("one", "A/B"), ("two", "a:b"), ("dev", "開發")], ["A_B (one)", "a_b (two)", "開發"]),
+            (vec![("a", "X"), ("b", "X"), ("c", "X (a)")], ["X (a) (a)", "X (b)", "X (a) (c)"]),
+            (vec![("a", "a/b:c?開發"), ("b", "\u{1}\\"), ("c", "正常 .")], ["a_b_c_開發", "__", "正常 ."]),
+        ] {
+            let groups: Vec<Group> =
+                groups.into_iter().map(|(id, name)| Group { id: id.into(), name: name.into(), items: vec![], icon: None }).collect();
+            assert_eq!(for_groups(&groups), expected);
+        }
+    }
+}

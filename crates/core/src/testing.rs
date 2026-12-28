@@ -31,6 +31,21 @@ impl Drop for TempFolder {
     }
 }
 
+/// 占用檔案一下子，放開前可以改內容。別人這段時間讀寫都會失敗。
+pub fn busy(path: &Path, change: Option<&'static str>) -> std::thread::JoinHandle<()> {
+    use std::io::{Seek, Write};
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).share_mode(0).open(path).unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        if let Some(text) = change {
+            file.set_len(0).unwrap();
+            file.rewind().unwrap();
+            file.write_all(text.as_bytes()).unwrap();
+        }
+    })
+}
+
 #[track_caller]
 pub fn near(expected: f64, actual: f64, tolerance: f64) {
     assert!((expected - actual).abs() <= tolerance, "expected {expected}, got {actual}");

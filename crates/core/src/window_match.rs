@@ -83,3 +83,113 @@ pub fn choose<'a>(front_to_back: &'a [OpenWindow], app: &AppIdentity) -> Option<
 fn same(a: &Option<String>, b: &Option<String>) -> bool {
     matches!((a, b), (Some(a), Some(b)) if !a.is_empty() && same_text(a, b))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(id: Option<&str>, target: Option<&str>) -> AppIdentity {
+        AppIdentity { id: id.map(Into::into), target: target.map(Into::into), ..Default::default() }
+    }
+
+    fn owns(app: &AppIdentity, id: Option<&str>, exe: Option<&str>) -> bool {
+        belongs(&OpenWindow { id: id.map(Into::into), exe: exe.map(Into::into), ..Default::default() }, app)
+    }
+
+    #[test]
+    fn windows_belong_by_id_then_target_then_executable() {
+        const EXE: &str = r"C:\E\msedge.exe";
+        let edge = app(Some("MSEdge"), Some(EXE));
+        for (id, exe, expected) in [
+            (Some("msedge"), Some(EXE), true),
+            // Edge 的網頁 App 不是 Edge。
+            (Some("MSEdge._crx_abc"), Some(EXE), false),
+            (Some("Other"), Some(EXE), false),
+            (Some(r"c:\e\MSEDGE.EXE"), Some(r"C:\E\other.exe"), true),
+            (None, Some(r"c:\e\MSEDGE.exe"), true),
+            (None, Some(r"C:\E\other.exe"), false),
+        ] {
+            assert_eq!(owns(&edge, id, exe), expected, "{id:?} {exe:?}");
+        }
+        let by_path = AppIdentity { is_path: true, ..app(None, Some(r"D:\P\PTTStar.exe")) };
+        assert!(owns(&by_path, Some("PTTStar.AppID.NoVersion"), Some(r"d:\p\pttstar.EXE")));
+    }
+
+    #[test]
+    fn items_sharing_a_launcher_are_told_apart_only_by_id() {
+        const EXE: &str = r"C:\H\launcher.exe";
+        for is_path in [false, true] {
+            let item = |id| AppIdentity { has_arguments: true, is_path, ..app(Some(id), Some(EXE)) };
+            for id in [None, Some(EXE)] {
+                assert!(!owns(&item("Game.1"), id, Some(EXE)));
+            }
+            assert!(owns(&item("Game.1"), Some("Game.1"), Some(EXE)));
+            assert!(!owns(&item("Game.2"), Some("Game.1"), Some(EXE)));
+        }
+    }
+
+    #[test]
+    fn files_folders_and_urls_have_no_windows() {
+        for (id, exe) in [(None, None), (Some(""), Some("")), (Some("Notepad"), Some(r"C:\W\notepad.exe"))] {
+            assert!(!owns(&AppIdentity::default(), id, exe));
+            assert!(!owns(&AppIdentity { is_path: true, ..app(Some(""), Some("")) }, id, exe));
+        }
+    }
+
+    #[test]
+    fn only_windows_shown_on_the_taskbar_count() {
+        let normal = Traits { visible: true, ..Default::default() };
+        for (cloak, has_desktop, expected) in
+            [(0, false, true), (2, true, true), (2, false, false), (1, true, false), (3, true, false), (4, true, false)]
+        {
+            assert_eq!(is_on_taskbar(Traits { cloak, has_desktop, ..normal }), expected, "{cloak} {has_desktop}");
+        }
+        for hidden in [
+            Traits { tool: true, ..normal },
+            Traits { has_owner: true, ..normal },
+            Traits { no_activate: true, ..normal },
+            Traits { visible: false, ..normal },
+            Traits { forced: true, visible: false, ..normal },
+            Traits { forced: true, cloak: 2, ..normal },
+        ] {
+            assert!(!is_on_taskbar(hidden), "{hidden:?}");
+        }
+        assert!(is_on_taskbar(Traits { forced: true, has_owner: true, tool: true, no_activate: true, ..normal }));
+    }
+
+    // 視窗由前到後，用空格分開。第一個字母是 App；T 開頭是置頂視窗，TA 屬於 A，T1 屬於別的 App；後面加 - 是最小化。
+    #[test]
+    fn chosen_window() {
+        for (front_to_back, wanted, expected) in [
+            ("A1 B1 A2", "B", Some("B1")),
+            ("A1 B1 A2", "A", Some("A2")),
+            ("A1 A2 A3", "A", Some("A3")),
+            ("B1 A1 A2", "A", Some("A1")),
+            ("T1 A1 A2", "A", Some("A2")),
+            ("TA B1 A1", "A", Some("TA")),
+            ("TA A1 B1", "A", Some("TA")),
+            ("A1- A2-", "A", Some("A1-")),
+            ("A1- B1 A2", "A", Some("A1-")),
+            ("A1 A2-", "A", Some("A2-")),
+            ("A1", "A", Some("A1")),
+            ("A1 B1", "A", Some("A1")),
+            ("TA", "A", Some("TA")),
+            ("B1 T1", "A", None),
+            ("", "A", None),
+        ] {
+            let names: Vec<&str> = front_to_back.split_whitespace().collect();
+            let windows: Vec<OpenWindow> = (0..)
+                .zip(&names)
+                .map(|(handle, name)| OpenWindow {
+                    handle,
+                    id: Some(if name.starts_with("TA") { "A" } else { &name[..1] }.into()),
+                    exe: None,
+                    topmost: name.starts_with('T'),
+                    minimized: name.ends_with('-'),
+                })
+                .collect();
+            let chosen = choose(&windows, &app(Some(wanted), None)).map(|window| names[window.handle as usize]);
+            assert_eq!(chosen, expected, "{front_to_back} {wanted}");
+        }
+    }
+}

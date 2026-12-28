@@ -781,3 +781,24 @@ fn it_looks_by_itself_until_it_is_stopped() {
     t.wait();
     assert_eq!(t.requests(), (1, 1));
 }
+
+#[test]
+fn only_the_installed_app_counts() {
+    let app = taskbarpop_core::paths::app_folder();
+    for name in ["TaskbarPop.exe", "TaskbarPopSettings.exe", "TASKBARPOP.EXE"] {
+        assert!(is_installed(&app.join(name)));
+    }
+    for folder in ["app-old", r"app\x", "bin", "."] {
+        assert!(!is_installed(&app.with_file_name(folder).join("TaskbarPop.exe")), "{folder}");
+    }
+}
+
+#[test]
+fn installer_runs_silently_in_the_updates_folder() {
+    let files = UpdateFiles::new(r"C:\使用者 a\updates".into(), r"C:\使用者 a\app-old".into());
+    let command = setup_command(Path::new(r"C:\使用者 a\updates\s.exe"), &files);
+    assert_eq!(command.get_program(), r"C:\使用者 a\updates\s.exe");
+    assert_eq!(command.get_current_dir(), Some(files.folder.as_path()));
+    let arguments: Vec<_> = command.get_args().collect();
+    assert_eq!(arguments, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", r"/LOG=C:\使用者 a\updates\install.log"]);
+}

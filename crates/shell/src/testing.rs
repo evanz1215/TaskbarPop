@@ -24,6 +24,18 @@ impl Drop for TestHome {
     }
 }
 
+/// 測試期間環境變數換成指定的內容，None 是沒有設定。
+pub fn with_home<T>(value: Option<&str>, run: impl FnOnce() -> T) -> T {
+    let _guard = without_home();
+    match value {
+        Some(value) => unsafe { std::env::set_var(paths::HOME_VARIABLE, value) },
+        None => unsafe { std::env::remove_var(paths::HOME_VARIABLE) },
+    }
+    let result = run();
+    unsafe { std::env::remove_var(paths::HOME_VARIABLE) };
+    result
+}
+
 /// 不能改環境變數的測試也要排隊。
 pub fn without_home() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|error| error.into_inner())

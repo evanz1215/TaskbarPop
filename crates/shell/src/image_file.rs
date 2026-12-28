@@ -9,7 +9,7 @@ use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Variant::VT_UI2;
 use windows::Win32::UI::Shell::SHCreateMemStream;
-use windows_core::{Interface, w};
+use windows_core::{GUID, Interface, w};
 
 use crate::com::to_io;
 
@@ -134,14 +134,14 @@ fn turned(image: Bitmap, orientation: u16) -> Bitmap {
 }
 
 pub fn encode_png(image: &Bitmap) -> io::Result<Vec<u8>> {
-    unsafe { encode_with(image) }.map_err(to_io)
+    unsafe { encode_with(image, &GUID_ContainerFormatPng) }.map_err(to_io)
 }
 
-unsafe fn encode_with(image: &Bitmap) -> windows_core::Result<Vec<u8>> {
+unsafe fn encode_with(image: &Bitmap, format: &GUID) -> windows_core::Result<Vec<u8>> {
     unsafe {
         let factory = factory()?;
         let stream = SHCreateMemStream(None).ok_or_else(|| windows_core::Error::from(windows::Win32::Foundation::E_OUTOFMEMORY))?;
-        let encoder = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        let encoder = factory.CreateEncoder(format, std::ptr::null())?;
         encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
         let mut frame = None;
         encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
@@ -226,6 +226,26 @@ pub(crate) mod tests {
             }
         }
         image
+    }
+
+    /// 帶拍攝方向的 JPG，和手機的照片一樣。
+    fn photo(image: &Bitmap, orientation: u8) -> Vec<u8> {
+        let content = unsafe { encode_with(image, &GUID_ContainerFormatJpeg) }.unwrap();
+        let mut exif = b"\xFF\xE1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+        exif.extend([orientation, 0, 0, 0, 0, 0, 0, 0]);
+        [&content[..2], &exif, &content[2..]].concat()
+    }
+
+    #[test]
+    fn direction_is_read_from_the_photo() {
+        in_sta(|| {
+            for (orientation, red) in [(1, (5, 5)), (3, (90, 45)), (6, (45, 5)), (8, (5, 90))] {
+                let image = decode(&photo(&corners(100, 50), orientation)).unwrap();
+                assert_eq!(image.width, if orientation >= 5 { 50 } else { 100 }, "{orientation}");
+                let color = image.at(red.0, red.1).to_le_bytes();
+                assert!(color[2] > 240 && color[1] < 15 && color[0] < 15, "{orientation} {color:?}");
+            }
+        });
     }
 
     #[test]

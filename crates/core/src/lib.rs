@@ -25,3 +25,5 @@ mod win;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+#[cfg(test)]
+mod locale_tests;

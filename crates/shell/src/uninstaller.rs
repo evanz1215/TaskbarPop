@@ -312,4 +312,14 @@ mod tests {
             assert!(place.command().is_some() && !places.shortcuts.exists());
         });
     }
+
+    #[test]
+    fn desktop_file_that_is_not_a_shortcut_stays() {
+        Place::run(|place| {
+            let file = std::fs::read_dir(place.temp.file("desktop")).unwrap().next().unwrap().unwrap().path();
+            std::fs::write(&file, "mine").unwrap();
+            place.uninstall();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        });
+    }
 }

@@ -108,11 +108,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// 有沒有更新功能。只有裝在預設位置的那一份才有，其他的完全不連網路。
 pub fn can_update() -> bool {
-    let installed = paths::app_folder().join("TaskbarPop.exe");
     // 測試版只能裝到別的資料夾，所以不看 home 是不是預設的位置。
     let allowed = cfg!(feature = "update-test") || (cfg!(feature = "official") && paths::is_default_home());
-    // 設定視窗是同一個資料夾裡的另一個執行檔。
-    allowed && std::env::current_exe().is_ok_and(|exe| paths::same_path(&exe.with_file_name("TaskbarPop.exe"), &installed))
+    allowed && std::env::current_exe().is_ok_and(|exe| is_installed(&exe))
+}
+
+/// 設定視窗是同一個資料夾裡的另一個執行檔。
+fn is_installed(exe: &Path) -> bool {
+    paths::same_path(&exe.with_file_name("TaskbarPop.exe"), &paths::app_folder().join("TaskbarPop.exe"))
 }
 
 fn utc_now() -> Time {
@@ -121,15 +124,20 @@ fn utc_now() -> Time {
 
 /// 啟動安裝檔；啟動不了時是錯誤。
 fn launch(installer: &Path, files: &UpdateFiles) -> io::Result<Setup> {
+    let mut setup = setup_command(installer, files).spawn()?;
+    Ok(Box::new(move || !matches!(setup.try_wait(), Ok(None))))
+}
+
+fn setup_command(installer: &Path, files: &UpdateFiles) -> Command {
     let mut log = std::ffi::OsString::from("/LOG=");
     log.push(files.install_log());
-    let mut setup = Command::new(installer)
+    let mut command = Command::new(installer);
+    command
         .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
         .arg(log)
         // 沒有指定時會繼承 app，安裝檔就換不掉那個資料夾。
-        .current_dir(&files.folder)
-        .spawn()?;
-    Ok(Box::new(move || !matches!(setup.try_wait(), Ok(None))))
+        .current_dir(&files.folder);
+    command
 }
 
 impl Service {

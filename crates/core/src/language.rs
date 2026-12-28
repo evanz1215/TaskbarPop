@@ -83,7 +83,11 @@ impl Language {
     /// 中日韓文字要用的字型；和 Windows 的顯示語言相同或是其他語言時回 None，用原本的系統字型。
     // 不同語言的漢字寫法不同，沒有指定時會用 Windows 語言的字型來畫。
     pub fn font(self) -> Option<&'static str> {
-        if self == system() {
+        self.font_on(system())
+    }
+
+    fn font_on(self, windows: Language) -> Option<&'static str> {
+        if self == windows {
             return None;
         }
         match self {
@@ -162,6 +166,23 @@ mod tests {
             ("", Language::En),
         ] {
             assert_eq!(for_system(culture), expected, "{culture}");
+        }
+    }
+
+    #[test]
+    fn font_depends_on_the_language_and_on_windows() {
+        for (windows, language, expected) in [
+            (Language::ZhHant, Language::Ja, Some("Yu Gothic UI")),
+            (Language::ZhHant, Language::ZhHans, Some("Microsoft YaHei UI")),
+            (Language::ZhHant, Language::Ko, Some("Malgun Gothic")),
+            (Language::ZhHant, Language::ZhHant, None),
+            (Language::ZhHant, Language::De, None),
+            (Language::ZhHans, Language::ZhHant, Some("Microsoft JhengHei UI")),
+            (Language::En, Language::ZhHant, Some("Microsoft JhengHei UI")),
+            (Language::En, Language::En, None),
+            (Language::Ja, Language::Ja, None),
+        ] {
+            assert_eq!(language.font_on(windows), expected, "{windows:?} {language:?}");
         }
     }
 
