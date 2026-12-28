@@ -30,7 +30,8 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
-MinVersion=10.0.22000
+; Windows 10 22H2。
+MinVersion=10.0.19045
 ; 由下面的 StopApp 請程式結束，它會先存好設定。
 CloseApplications=no
 ; 程式看到它而且有 app-old，就知道正在換檔案，不會啟動。名稱要和 UpdateInstaller.SetupMutex 相同。
