@@ -5,11 +5,11 @@ on:
   push:
     branches: [main]
 
-# 只需要讀程式碼。這裡不打包也不簽章，私鑰不能放上來。
+# Only needs to read the code. Nothing is packaged or signed here; never add the private key.
 permissions:
   contents: read
 
-# 同一個 PR 又上傳時，停掉還沒跑完的舊的。
+# A new push to a pull request cancels the run that is still in progress.
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -28,6 +28,6 @@ jobs:
           dotnet-version: 10.0.x
       - name: Build
         run: dotnet build TaskbarPop.slnx -c Release
-      # 標成需要 Windows 11 的測試在這裡跑不了，發布前要在自己的電腦上跑全部。
+      # Tests marked as needing Windows 11 cannot run here. Run all tests on your own PC before a release.
       - name: Test
         run: dotnet test tests/TaskbarPop.Tests -c Release --no-build --filter "Needs!=Windows 11" --blame-hang-timeout 5m --logger "console;verbosity=normal"
