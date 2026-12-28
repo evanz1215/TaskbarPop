@@ -316,8 +316,12 @@ internal sealed class PopController
             _showMessage(texts.NotSaved(document.Errors[0]));
             return false;
         }
-        var index = document.Groups.FirstOrDefault(g => g.Id == groupId)?.Items.ToList()
-            .FindIndex(i => i.AppId == item.AppId && i.Path == item.Path) ?? -1;
+        // 手寫的設定檔可以有重複的 App：先找還需要改的，再找名稱也相同的。
+        var index = (document.Groups.FirstOrDefault(g => g.Id == groupId)?.Items ?? [])
+            .Select((found, i) => (Item: found, Index: i))
+            .Where(f => f.Item.AppId == item.AppId && f.Item.Path == item.Path)
+            .OrderBy(f => f.Item.IsAdmin == isAdmin).ThenBy(f => f.Item.Name != item.Name)
+            .Select(f => f.Index).DefaultIfEmpty(-1).First();
         var result = document.SetAdmin(groupId, index, isAdmin) ? document.Save() : new SaveResult(SaveStatus.ChangedElsewhere);
         switch (result.Status)
         {

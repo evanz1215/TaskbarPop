@@ -314,6 +314,25 @@ public class PopControllerTests
     });
 
     [Theory]
+    [InlineData(true, false, "甲", false, new[] { false, false })]
+    [InlineData(false, true, "甲", false, new[] { false, false })]
+    [InlineData(false, true, "甲", true, new[] { true, true })]
+    [InlineData(false, false, "丙", true, new[] { false, true })]
+    public void Administrator_changes_the_right_one_when_an_app_is_there_twice(
+        bool first, bool second, string name, bool isAdmin, bool[] expected) => Run("{}", () =>
+    {
+        File.WriteAllText(AppPaths.GroupsFile, $$"""
+            { "groups": [ { "id": "dev", "items": [
+              { "name": "甲", "appId": "TaskbarPop.Tests.A", "admin": {{(first ? "true" : "false")}} },
+              { "name": "丙", "appId": "TaskbarPop.Tests.A", "admin": {{(second ? "true" : "false")}} } ] } ] }
+            """);
+
+        Assert.True(new PopController(_ => { }).SaveAdmin("dev", A with { Name = name }, isAdmin));
+
+        Assert.Equal(expected, GroupConfigLoader.Load(AppPaths.GroupsFile).Groups[0].Items.Select(i => i.IsAdmin));
+    });
+
+    [Theory]
     [InlineData("""{ "groups": [] }""", "設定檔在別處改過，已重新載入，剛才的改動沒有存。")]
     [InlineData("{ x", "沒有存下來：groups.json 第 1 行第 3 個字附近的格式有誤。")]
     public void Administrator_that_cannot_be_saved_says_why_and_leaves_the_file(string content, string expected) => Run("{}", () =>

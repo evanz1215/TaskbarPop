@@ -114,7 +114,9 @@ internal sealed class OpenWindows : IDisposable
         };
     }
 
+    // 捷徑的目標也可能是網址，https://example.com 的結尾看起來就像 .com 程式。
     private static bool IsProgram(string? path) =>
+        !(Uri.TryCreate(path, UriKind.Absolute, out var uri) && !uri.IsFile) &&
         Programs.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
     private static bool IsShortcut(string path) => Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase);

@@ -165,6 +165,25 @@ public sealed class OpenWindowsTests : IDisposable
     public void Store_apps_cannot_run_as_administrator() => Sta.Run(() => Assert.False(OpenWindows.CanRunAsAdmin(
         new PopItem("設定", "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", null))));
 
+    // 包成商店 App 的桌面程式沒有啟動目標，只能靠它的種類判斷。GitHub 的主機沒有這個版本的記事本。
+    [Fact]
+    [Trait("Needs", "Windows 11")]
+    public void Desktop_programs_packaged_as_store_apps_can_run_as_administrator() => Sta.Run(() => Assert.True(
+        OpenWindows.CanRunAsAdmin(new PopItem("記事本", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", null))));
+
+    [Theory]
+    [InlineData("https://example.com")]
+    [InlineData("https://example.com/a.exe")]
+    public void Shortcuts_to_web_pages_cannot_run_as_administrator(string url) => Sta.Run(() =>
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        var link = shell.CreateShortcut(_temp.File("web.lnk"));
+        link.TargetPath = url;
+        link.Save();
+
+        Assert.False(OpenWindows.CanRunAsAdmin(PathItem(_temp.File("web.lnk"))));
+    });
+
     /* ---------- 識別碼裡的已知資料夾 ---------- */
 
     private const string SystemFolder = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}";
