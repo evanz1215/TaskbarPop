@@ -58,6 +58,7 @@ Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na b
 | Abrir ou fechar um grupo | Clique no ícone. Esc ou um clique em outro lugar também fecha. |
 | Abrir um aplicativo | Clique nele, ou selecione com as setas para a esquerda e para a direita e pressione Enter. Se ele já estiver aberto, a janela dele vem para a frente. |
 | Iniciar novamente um aplicativo aberto | Clique nele com o botão direito e escolha “Abrir nova janela”. Você também pode clicar nele com a tecla Shift pressionada ou com o botão do meio. |
+| Executar um aplicativo como administrador | Clique nele com o botão direito e escolha “Executar como administrador”. Para fazer isso sempre, escolha “Sempre executar como administrador” ou clique no escudo ao lado do aplicativo nas configurações. O Windows ainda pode pedir confirmação. Só aparece nos aplicativos compatíveis. |
 | Mudar o estilo | Clique com o botão direito em um aplicativo de um grupo aberto e escolha “Círculos”, “Arco” ou “Só ícones”. |
 | Abrir as configurações | Clique no ícone do TaskbarPop no canto direito da barra de tarefas ou abra o TaskbarPop pelo menu Iniciar. |
 | Sair | Clique com o botão direito no ícone do TaskbarPop no canto direito da barra de tarefas e escolha “Sair”. Clicar em qualquer grupo inicia o programa de novo. |
@@ -99,6 +100,7 @@ Você também pode editar os grupos como texto em `%USERPROFILE%\.taskbarpop\gro
 - `id`: letras minúsculas sem acento, números e hifens, até 32 caracteres. Não mude depois de fixar o grupo.
 - `name`: o nome que você vê. Também é o nome do atalho.
 - `items`: até 12. Cada um leva um `appId` ou um `path`. O `path` pode ser um programa, arquivo, pasta, atalho ou endereço da web. Escreva cada barra invertida como `\\`.
+- `admin`: opcional, em cada aplicativo. Com `true`, esse aplicativo é sempre executado como administrador.
 
 Para encontrar um `appId`, troque `code` por parte do nome do aplicativo:
 

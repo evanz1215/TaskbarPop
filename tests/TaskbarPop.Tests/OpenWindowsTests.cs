@@ -103,7 +103,7 @@ public sealed class OpenWindowsTests : IDisposable
 
         Assert.Equal(AppIdentity.None, search.Identities[withNull]);
         Assert.Equal(AppIdentity.None, search.Identities[tooLong]);
-        Assert.Equal(new AppIdentity(null, Notepad, IsPath: true), search.Identities[normal]);
+        Assert.Equal(new AppIdentity(null, Notepad, IsPath: true, CanRunAsAdmin: true), search.Identities[normal]);
     }
 
     // Windows 內建的捷徑：命令提示字元沒有參數，「Windows 工具」有。
@@ -126,6 +126,63 @@ public sealed class OpenWindowsTests : IDisposable
         Assert.Equal(
             new AppIdentity("TaskbarPop.Tests.NoSuchApp", null, NotFound: true),
             windows.IdentityOf(new PopItem("舊 App", "TaskbarPop.Tests.NoSuchApp", null))));
+
+    /* ---------- 能不能用系統管理員身分啟動：只查詢，不啟動 ---------- */
+
+    [Theory]
+    [InlineData(@"C:\X\a.exe", true)]
+    [InlineData(@"C:\X\A.BAT", true)]
+    [InlineData(@"C:\X\a.msc", true)]
+    [InlineData(@"C:\X\a.txt", false)]
+    [InlineData(@"C:\X\沒有.lnk", false)]
+    [InlineData("C:\\X\\a\0b.exe", false)]
+    [InlineData("https://example.com/a.exe", false)]
+    public void Only_programs_can_run_as_administrator(string path, bool expected) =>
+        Sta.Run(() => Assert.Equal(expected, OpenWindows.CanRunAsAdmin(PathItem(path))));
+
+    [Fact]
+    public void Folders_and_shortcuts_follow_what_they_really_are() => Sta.Run(() =>
+    {
+        Directory.CreateDirectory(_temp.File("資料夾.exe"));
+        File.WriteAllText(_temp.File("README.md"), "");
+
+        Assert.False(OpenWindows.CanRunAsAdmin(PathItem(_temp.File("資料夾.exe"))));
+        Assert.True(OpenWindows.CanRunAsAdmin(PathItem(Shortcut(Notepad, "a.txt"))));
+        Assert.False(OpenWindows.CanRunAsAdmin(PathItem(Shortcut(_temp.File("README.md"), ""))));
+        Assert.False(OpenWindows.CanRunAsAdmin(PathItem(Shortcut(_temp.Path, ""))));
+    });
+
+    // 命令提示字元是一般的程式，檔案總管沒有執行檔，最後一個不存在。
+    [Theory]
+    [InlineData(SystemFolder + @"\cmd.exe", true)]
+    [InlineData("Microsoft.Windows.Explorer", false)]
+    [InlineData("TaskbarPop.Tests.NoSuchApp", false)]
+    public void App_id_that_starts_a_program_can_run_as_administrator(string appId, bool expected) =>
+        Sta.Run(() => Assert.Equal(expected, OpenWindows.CanRunAsAdmin(new PopItem("App", appId, null))));
+
+    // 設定是一般的商店 App；GitHub 的主機沒有把它列在 App 清單裡時也一樣是 false。
+    [Fact]
+    public void Store_apps_cannot_run_as_administrator() => Sta.Run(() => Assert.False(OpenWindows.CanRunAsAdmin(
+        new PopItem("設定", "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel", null))));
+
+    // 包成商店 App 的桌面程式沒有啟動目標，只能靠它的種類判斷。GitHub 的主機沒有這個版本的記事本。
+    [Fact]
+    [Trait("Needs", "Windows 11")]
+    public void Desktop_programs_packaged_as_store_apps_can_run_as_administrator() => Sta.Run(() => Assert.True(
+        OpenWindows.CanRunAsAdmin(new PopItem("記事本", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", null))));
+
+    [Theory]
+    [InlineData("https://example.com")]
+    [InlineData("https://example.com/a.exe")]
+    public void Shortcuts_to_web_pages_cannot_run_as_administrator(string url) => Sta.Run(() =>
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        var link = shell.CreateShortcut(_temp.File("web.lnk"));
+        link.TargetPath = url;
+        link.Save();
+
+        Assert.False(OpenWindows.CanRunAsAdmin(PathItem(_temp.File("web.lnk"))));
+    });
 
     /* ---------- 識別碼裡的已知資料夾 ---------- */
 

@@ -152,7 +152,9 @@ function Open-Menu([string]$name) {
     [PopVerify]::keybd_event(93, 0, 3, [UIntPtr]::Zero)
     Wait-Until { @(Get-MenuItems).Count -gt 0 }
 }
-function Get-Checked { @(Get-MenuItems | Select-Object -First 3 | ForEach-Object { $_.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState }) -join ',' }
+# 最上面有哪幾項依 App 而定，所以用名稱找，才不會按到會用系統管理員身分啟動的那一項。
+function Find-MenuItem([string]$name) { Get-MenuItems | Where-Object { $_.Current.Name -ceq $name } | Select-Object -First 1 }
+function Get-Checked { @('圓形底', '扇形底板', '只有圖示' | ForEach-Object { Find-MenuItem $_ } | ForEach-Object { $_.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState }) -join ',' }
 function Write-Groups([string[]]$names, [object[]]$more = @()) {
     $items = $names | ForEach-Object {
         $cmd = Join-Path $temp "$_.cmd"
@@ -444,7 +446,7 @@ try {
         Start-Sleep -Milliseconds 300
         $menu = @(Get-MenuItems)
         $script:menuNames = @($menu | ForEach-Object { $_.Current.Name }) -join ','
-        if ($script:menuNames -cne '開新視窗,圓形底,扇形底板,只有圖示,設定…') { return $false }
+        if ($script:menuNames -cne '開新視窗,以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…') { return $false }
         $menu[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         Wait-Closed '開發'
     }
@@ -476,15 +478,15 @@ try {
     $null = Open-Pop '開發' { $null = Start-Pop '--group', 'dev' }
     if (Open-Menu '開發') {
         $names = @(Get-MenuItems | ForEach-Object { $_.Current.Name }) -join ','
-        Check '選單有三種風格與設定' ($names -eq '圓形底,扇形底板,只有圖示,設定…') $names
-        @(Get-MenuItems)[0].GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Check '選單有系統管理員身分的兩項、三種風格與設定' ($names -ceq '以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…') $names
+        (Find-MenuItem '圓形底').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
         $menuClosed = Wait-Until { @(Get-MenuItems).Count -eq 0 }
         $checked = if (Open-Menu '開發') { Get-Checked } else { '選單沒有再打開' }
         $unchanged = [IO.File]::ReadAllText((Join-Path $temp 'settings.json')) -eq $settings
         Check '點目前的風格會關閉選單，勾選留著，設定不變' ($menuClosed -and $checked -eq 'On,Off,Off' -and $unchanged) "關閉=$menuClosed，勾選=$checked，設定不變=$unchanged"
         # 選單剛關掉就重開、又在 150ms 內點下去，收合會掉格；人的手沒這麼快，所以停一下再點。
         Start-Sleep -Milliseconds 300
-        $open = @(Get-MenuItems)[3]
+        $open = Find-MenuItem '設定…'
         if ($open) { $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
         Check '點「設定…」會收合' ([bool]$open -and (Wait-Closed '開發'))
         # 詳細檢查在 verify-settings.ps1；視窗留著，下面的 --exit 要把兩個都結束。

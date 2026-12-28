@@ -186,11 +186,13 @@ public sealed class LanguageTests : IDisposable
             Texts.Reload();
             var menu = PopMenu.Create(PopStyle.Fan, theme, _ => { }, () => { });
             menu.OfferNewWindow(() => { });
+            menu.OfferAdmin(false, () => { }, _ => { });
             menu.Measure(new Size(1000, 1000));
             menu.Arrange(new Rect(menu.DesiredSize));
             menu.UpdateLayout();
             SaveImage($"menu-{Languages.ValueOf(choice)}-{(light ? "light" : "dark")}", menu);
 
+            Assert.Equal((texts.RunAsAdmin, texts.AlwaysRunAsAdmin), ((string)menu.AsAdmin.Header, (string)menu.AlwaysAsAdmin.Header));
             var row = menu.NewWindow;
             Rect In(FrameworkElement part) => part.TransformToAncestor(row).TransformBounds(new Rect(part.RenderSize));
             var keys = (TextBlock)row.Template.FindName("Keys", row);

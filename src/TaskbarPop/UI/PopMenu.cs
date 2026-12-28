@@ -12,12 +12,13 @@ internal static class PopMenu
     private static readonly (PopStyle Style, Func<Texts, string> Text)[] Choices =
         [(PopStyle.Circle, t => t.StyleCircle), (PopStyle.Fan, t => t.StyleFan), (PopStyle.Bare, t => t.StyleBare)];
 
-    /// <summary>切換風格與打開設定；「開新視窗」要用 OfferNewWindow 才會出現。</summary>
+    /// <summary>切換風格與打開設定；「開新視窗」與系統管理員的兩項要用 Offer 開頭的方法才會出現。</summary>
     public static GroupMenu Create(PopStyle current, PopTheme theme, Action<PopStyle> chosen, Action settings)
     {
         var menu = new GroupMenu();
         var styles = Dress(menu, theme, hasChecks: true);
         menu.NewWindow.Style = (Style)styles["Item"];
+        menu.AsAdmin.Style = menu.AlwaysAsAdmin.Style = (Style)styles["Item"];
         menu.NewWindowLine.Style = (Style)styles["Line"];
         var labels = new List<(MenuItem Item, Func<Texts, string> Text)>();
         foreach (var (style, text) in Choices)
@@ -59,6 +60,8 @@ internal static class PopMenu
             menu.NewWindow.InputGestureText = texts.OpenNewWindowKeys;
             // 輔助工具讀不到 InputGestureText。
             AutomationProperties.SetAcceleratorKey(menu.NewWindow, texts.OpenNewWindowKeys);
+            menu.AsAdmin.Header = texts.RunAsAdmin;
+            menu.AlwaysAsAdmin.Header = texts.AlwaysRunAsAdmin;
             foreach (var (item, text) in labels)
                 item.Header = text(texts);
         }
@@ -109,33 +112,78 @@ internal static class PopMenu
     }
 }
 
-/// <summary>展開的群組的選單，所有項目共用同一個。</summary>
+/// <summary>展開的群組的選單，所有項目共用同一個。最上面的幾項依 App 而定，要在選單顯示前決定，位置與大小才會對。</summary>
 internal sealed class GroupMenu : ContextMenu
 {
     private Action? _openNewWindow;
+    private Action? _runAsAdmin;
+    private Action<bool>? _setAlways;
+    private bool _always;
+    private bool _showing;
 
-    public GroupMenu() => NewWindow.Click += (_, _) => _openNewWindow?.Invoke();
+    public GroupMenu()
+    {
+        NewWindow.Click += (_, _) => _openNewWindow?.Invoke();
+        AsAdmin.Click += (_, _) => _runAsAdmin?.Invoke();
+        // 用 Checked 而不是 Click：輔助工具切換勾選時不會觸發 Click。
+        AlwaysAsAdmin.Checked += (_, _) => AlwaysChanged(true);
+        AlwaysAsAdmin.Unchecked += (_, _) => AlwaysChanged(false);
+    }
 
     /// <summary>「開新視窗」，不一定在選單裡。</summary>
     public MenuItem NewWindow { get; } = new();
 
-    /// <summary>「開新視窗」下面的分隔線。</summary>
+    /// <summary>「以系統管理員身分執行」，不一定在選單裡。</summary>
+    public MenuItem AsAdmin { get; } = new();
+
+    /// <summary>「永遠以系統管理員身分執行」，不一定在選單裡。</summary>
+    public MenuItem AlwaysAsAdmin { get; } = new() { IsCheckable = true };
+
+    /// <summary>上面幾項與風格之間的分隔線。</summary>
     public Separator NewWindowLine { get; } = new();
 
-    /// <summary>把「開新視窗」放進最上面或拿出選單。要在選單顯示前呼叫，位置與大小才會對。</summary>
+    /// <summary>把「開新視窗」放進選單或拿出來。</summary>
     /// <param name="open">選了要做的事；null 代表不提供。</param>
     public void OfferNewWindow(Action? open)
     {
         _openNewWindow = open;
-        if (open is null)
-        {
-            Items.Remove(NewWindow);
-            Items.Remove(NewWindowLine);
-        }
-        else if (!Items.Contains(NewWindow))
-        {
-            Items.Insert(0, NewWindow);
-            Items.Insert(1, NewWindowLine);
-        }
+        Arrange();
+    }
+
+    /// <summary>把系統管理員的兩項放進選單或拿出來。已經是「永遠」時不需要只有這一次的那一項。</summary>
+    /// <param name="run">選了「以系統管理員身分執行」要做的事。</param>
+    /// <param name="setAlways">勾選或取消「永遠」要做的事；null 代表兩項都不提供。</param>
+    public void OfferAdmin(bool always, Action? run, Action<bool>? setAlways)
+    {
+        (_always, _runAsAdmin, _setAlways) = (always, run, setAlways);
+        _showing = true;
+        AlwaysAsAdmin.IsChecked = always;
+        _showing = false;
+        Arrange();
+    }
+
+    private void AlwaysChanged(bool always)
+    {
+        if (_showing)
+            return;
+        IsOpen = false;
+        _setAlways?.Invoke(always);
+    }
+
+    private void Arrange()
+    {
+        foreach (var part in new Control[] { NewWindow, AsAdmin, AlwaysAsAdmin, NewWindowLine })
+            Items.Remove(part);
+        var top = new List<Control>();
+        if (_openNewWindow is not null)
+            top.Add(NewWindow);
+        if (_setAlways is not null && !_always)
+            top.Add(AsAdmin);
+        if (_setAlways is not null)
+            top.Add(AlwaysAsAdmin);
+        if (top.Count > 0)
+            top.Add(NewWindowLine);
+        for (var i = 0; i < top.Count; i++)
+            Items.Insert(i, top[i]);
     }
 }

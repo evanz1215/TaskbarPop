@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using TaskbarPop.Core;
@@ -203,6 +204,20 @@ internal sealed partial class GroupsPage : UserControl
             return;
         _session.RenameItem(row.Index, box.EditedName);
         row.Name = box.EditedName;
+    }
+
+    // 用 Checked 而不是 Click：輔助工具切換時不會觸發 Click。畫出或換掉各列時也會觸發，那時和原本的相同，或那一列已經不在了。
+    private void OnAdminChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { DataContext: ItemRow row } shield || !_items.Contains(row))
+            return;
+        var isAdmin = shield.IsChecked == true;
+        if (isAdmin == row.IsAdmin)
+            return;
+        if (_session.SetAdmin(row.Index, isAdmin))
+            row.IsAdmin = isAdmin;
+        else
+            row.Refresh();
     }
 
     private void OnRemoveItem(object sender, RoutedEventArgs e)

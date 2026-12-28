@@ -79,6 +79,7 @@ Windows 或 .NET 自己給的訊息（代入 {} 的部分）維持它們原本�
 | Light／Dark | 浅色／深色 | ライト／ダーク | 밝게／어둡게 | Claro／Oscuro | Claro／Escuro | Clair／Sombre | Hell／Dunkel |
 | Running | 正在运行 | 実行中 | 실행 중 | En ejecución | Em execução | En cours d’exécution | Wird ausgeführt |
 | Open new window | 打开新窗口 | 新しいウィンドウを開く | 새 창 열기 | Abrir ventana nueva | Abrir nova janela | Ouvrir une nouvelle fenêtre | Neues Fenster öffnen |
+| Run as administrator | 以管理员身份运行 | 管理者として実行 | 관리자 권한으로 실행 | Ejecutar como administrador | Executar como administrador | Exécuter en tant qu’administrateur | Als Administrator ausführen |
 | Browsers／Chat／Work／Media／Games／Development／AI & Design | 浏览器／聊天／工作／影音／游戏／开发／AI 与设计 | ブラウザー／チャット／仕事／メディア／ゲーム／開発／AI とデザイン | 브라우저／채팅／업무／미디어／게임／개발／AI 및 디자인 | Navegadores／Chat／Trabajo／Multimedia／Juegos／Desarrollo／IA y diseño | Navegadores／Chat／Trabalho／Multimídia／Jogos／Desenvolvimento／IA e design | Navigateurs／Messagerie／Travail／Multimédia／Jeux／Développement／IA et design | Browser／Chat／Arbeit／Medien／Spiele／Entwicklung／KI & Design |
 
 ## 各語言的寫法

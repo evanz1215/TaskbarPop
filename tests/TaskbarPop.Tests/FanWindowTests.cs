@@ -20,12 +20,12 @@ public class FanWindowTests
     private static readonly Dictionary<PopItem, nint> OnlyA = new() { [A] = 11 };
 
     private static FanWindow Create(RunningChoice whenRunning = RunningChoice.Switch, bool shift = false, bool animate = false,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, PopItem? first = null, Func<PopItem, bool, bool>? saveAdmin = null)
     {
         PopIcon icon = new(TestImages.Solid(Colors.Red), false);
         var settings = new PopSettings(PopStyle.Circle, PopFeel.Soft, WhenRunning: whenRunning);
-        return new FanWindow(new PopGroup("dev", "開發", [A, B]), [icon, icon], settings,
-            new PopTheme(false, Colors.Blue), Anchor, animate, requested: 0, () => shift, clock);
+        return new FanWindow(new PopGroup("dev", "開發", [first ?? A, B]), [icon, icon], settings,
+            new PopTheme(false, Colors.Blue), Anchor, animate, requested: 0, () => shift, clock) { SaveAdmin = saveAdmin ?? ((_, _) => throw new InvalidOperationException("不該存檔")) };
     }
 
     private static IReadOnlyList<FanItem> Items(FanWindow window) => ((FanView)window.Content).Items;
@@ -64,6 +64,107 @@ public class FanWindowTests
         Assert.Equal(MenuWithNewWindow, MenuOn(window, item));
         ((MenuItem)Items(window)[0].ContextMenu.Items[0]!).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
     }
+
+    /* ---------- 系統管理員身分 ---------- */
+
+    private const string Once = "以系統管理員身分執行";
+    private const string Always = "永遠以系統管理員身分執行";
+
+    private static MenuItem Command(FanWindow window, string header) =>
+        Items(window)[0].ContextMenu.Items.OfType<MenuItem>().Single(i => (string)i.Header == header);
+
+    [Fact]
+    public void Administrator_is_offered_only_for_apps_that_support_it() => Ui.Run(() =>
+    {
+        var window = Create();
+        window.SetRunning(OnlyA);
+        Assert.Equal(MenuWithNewWindow, MenuOn(window, A));
+
+        window.SetElevatable(new HashSet<PopItem> { A, B });
+        Assert.Equal(["開新視窗（Shift + 點選）", Once, Always, "—", .. PlainMenu], MenuOn(window, A));
+        Assert.Equal([Once, Always, "—", .. PlainMenu], MenuOn(window, B));
+
+        window.SetElevatable(new HashSet<PopItem> { A });
+        Assert.Equal(PlainMenu, MenuOn(window, B));
+    });
+
+    [Fact]
+    public void Running_once_as_administrator_launches_even_when_the_app_is_open() => Ui.Run(() =>
+    {
+        var window = Create();
+        var chosen = new List<(PopItem, nint?)>();
+        window.ItemChosen += (item, target) => chosen.Add((item, target));
+        window.SetRunning(OnlyA);
+        window.SetElevatable(new HashSet<PopItem> { A });
+
+        window.PrepareMenu(A);
+        Command(window, Once).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        Assert.Equal([(A with { IsAdmin = true }, (nint?)null)], chosen);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Always_applies_right_away_only_when_it_was_saved(bool saved) => Ui.Run(() =>
+    {
+        var asked = new List<(PopItem, bool)>();
+        var window = Create(saveAdmin: (item, isAdmin) =>
+        {
+            asked.Add((item, isAdmin));
+            return saved;
+        });
+        var chosen = new List<(PopItem, nint?)>();
+        window.ItemChosen += (item, target) => chosen.Add((item, target));
+        window.SetElevatable(new HashSet<PopItem> { A });
+
+        window.PrepareMenu(A);
+        Assert.False(Command(window, Always).IsChecked);
+        Command(window, Always).IsChecked = true;
+        Ui.Settle();
+
+        Assert.Equal([(A, true)], asked);
+        Assert.Equal(saved ? [Always, "—", .. PlainMenu] : [Once, Always, "—", .. PlainMenu], MenuOn(window, A));
+        Assert.Equal(saved, Command(window, Always).IsChecked);
+        // 準備選單只是顯示，不能又存一次。
+        Assert.Single(asked);
+        Click(window, 0);
+        Assert.Equal([(A with { IsAdmin = saved }, (nint?)null)], chosen);
+    });
+
+    [Fact]
+    public void Always_can_be_turned_off_even_if_the_app_does_not_support_it() => Ui.Run(() =>
+    {
+        var admin = A with { IsAdmin = true };
+        var asked = new List<bool>();
+        var window = Create(first: admin, saveAdmin: (_, isAdmin) =>
+        {
+            asked.Add(isAdmin);
+            return true;
+        });
+
+        Assert.Equal([Always, "—", .. PlainMenu], MenuOn(window, admin));
+        Assert.True(Command(window, Always).IsChecked);
+        Command(window, Always).IsChecked = false;
+        Ui.Settle();
+
+        Assert.Equal([false], asked);
+        Assert.Equal(PlainMenu, MenuOn(window, admin));
+    });
+
+    [Fact]
+    public void App_that_always_runs_as_administrator_is_still_switched_to() => Ui.Run(() =>
+    {
+        var admin = A with { IsAdmin = true };
+        var window = Create(first: admin);
+        var chosen = new List<(PopItem, nint?)>();
+        window.ItemChosen += (item, target) => chosen.Add((item, target));
+        window.SetRunning(new Dictionary<PopItem, nint> { [admin] = 11 });
+
+        Click(window, 0);
+
+        Assert.Equal([(admin, (nint?)11)], chosen);
+    });
 
     [Theory]
     [InlineData("Switch", false, 0, 11)]

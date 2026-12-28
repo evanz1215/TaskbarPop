@@ -12,6 +12,8 @@ internal sealed record WindowSearch(IReadOnlyList<OpenWindow> Windows, IReadOnly
 internal static class WindowSwitcher
 {
     private const int Restore = 9;
+    private const int SystemCommand = 0x112;
+    private const nint RestoreCommand = 0xF120;
     // 在 UI 執行緒等，不能太久；沒有回應的 App 也不會讓畫面卡住。
     private static readonly TimeSpan RestoreTimeout = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan RestorePoll = TimeSpan.FromMilliseconds(5);
@@ -52,7 +54,7 @@ internal static class WindowSwitcher
         {
             if (stop.IsCancellationRequested)
                 break;
-            identities[item] = windows.IdentityOf(item);
+            identities[item] = windows.IdentityOf(item) with { CanRunAsAdmin = OpenWindows.CanRunAsAdmin(item) };
         }
         return new WindowSearch(open, identities);
     }
@@ -62,7 +64,8 @@ internal static class WindowSwitcher
         if (!IsIconic(window))
             return true;
         // ShowWindow 會等對方處理完，對方沒有回應時就一直等下去。
-        if (!ShowWindowAsync(window, Restore))
+        // 系統管理員身分的視窗不接受 ShowWindowAsync，但接受和標題列選單相同的「還原」命令。
+        if (!ShowWindowAsync(window, Restore) && !PostMessage(window, SystemCommand, RestoreCommand, 0))
             return false;
         var waiting = Stopwatch.StartNew();
         while (IsIconic(window))
@@ -88,6 +91,9 @@ internal static class WindowSwitcher
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindowAsync(nint window, int command);
+
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static extern bool PostMessage(nint window, int message, nint wParam, nint lParam);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(nint window);

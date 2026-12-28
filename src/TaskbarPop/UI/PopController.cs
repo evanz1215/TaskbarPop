@@ -187,6 +187,7 @@ internal sealed class PopController
         {
             Launched = launched,
             IsRehearsal = rehearsal,
+            SaveAdmin = (item, isAdmin) => SaveAdmin(group.Id, item, isAdmin),
         };
     }
 
@@ -214,8 +215,13 @@ internal sealed class PopController
     }
 
     // async void：例外才會交給 DispatcherUnhandledException 記錄。
-    private static async void ShowRunning(FanWindow window, Task<IReadOnlyDictionary<PopItem, nint>> running) =>
-        window.SetRunning(await running);
+    private async void ShowRunning(FanWindow window, Task<IReadOnlyDictionary<PopItem, nint>> running)
+    {
+        var found = await running;
+        // 之後改了設定檔會清掉暫存的身分，所以現在就交給視窗。
+        window.SetElevatable(window.Group.Items.Where(i => _identities.TryGetValue(i, out var known) && known.CanRunAsAdmin).ToHashSet());
+        window.SetRunning(found);
+    }
 
     /// <summary>項目裡開著的 App，以及點它時要切換到的視窗。查詢失敗時當作都沒開，不丟例外。</summary>
     /// <param name="retry">上次沒查到的項目也重查。連不上的網路捷徑很慢，會拖慢整組的小點，所以展開時不重查。</param>
@@ -296,6 +302,38 @@ internal sealed class PopController
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _showMessage(Texts.Reload().StyleNotSaved(ex.Message));
+        }
+    }
+
+    /// <summary>沒有存成時顯示原因並回 false。</summary>
+    internal bool SaveAdmin(string groupId, PopItem item, bool isAdmin)
+    {
+        // 展開之後設定檔可能改過，所以重新讀，也重新找位置。
+        var document = GroupDocument.Load(AppPaths.GroupsFile);
+        var texts = Texts.Reload();
+        if (document.Errors.Count > 0)
+        {
+            _showMessage(texts.NotSaved(document.Errors[0]));
+            return false;
+        }
+        // 手寫的設定檔可以有重複的 App：先找還需要改的，再找名稱也相同的。
+        var index = (document.Groups.FirstOrDefault(g => g.Id == groupId)?.Items ?? [])
+            .Select((found, i) => (Item: found, Index: i))
+            .Where(f => f.Item.AppId == item.AppId && f.Item.Path == item.Path)
+            .OrderBy(f => f.Item.IsAdmin == isAdmin).ThenBy(f => f.Item.Name != item.Name)
+            .Select(f => f.Index).DefaultIfEmpty(-1).First();
+        var result = document.SetAdmin(groupId, index, isAdmin) ? document.Save() : new SaveResult(SaveStatus.ChangedElsewhere);
+        switch (result.Status)
+        {
+            case SaveStatus.Saved or SaveStatus.Unchanged:
+                return true;
+            case SaveStatus.Failed:
+                ErrorLog.Write(result.Error!);
+                _showMessage(texts.NotSaved(result.Reason!));
+                return false;
+            default:
+                _showMessage(texts.ChangedElsewhere);
+                return false;
         }
     }
 

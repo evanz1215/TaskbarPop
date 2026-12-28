@@ -58,6 +58,7 @@ Abre TaskbarPop desde el menú Inicio, selecciona un grupo y marca “Mostrar en
 | Abrir o cerrar un grupo | Haz clic en su icono. También se cierra con Esc o al hacer clic en otro lugar. |
 | Abrir una aplicación | Haz clic en ella, o selecciónala con las flechas izquierda y derecha y pulsa Entrar. Si ya está abierta, se muestra su ventana. |
 | Iniciar de nuevo una aplicación abierta | Haz clic en ella con el botón derecho y elige “Abrir ventana nueva”. También puedes hacer clic en ella con la tecla Mayús pulsada o con el botón central. |
+| Ejecutar una aplicación como administrador | Haz clic en ella con el botón derecho y elige “Ejecutar como administrador”. Para hacerlo siempre, elige “Ejecutar siempre como administrador” o haz clic en el escudo junto a la aplicación en la configuración. Es posible que Windows te pida confirmación. Solo aparece en las aplicaciones compatibles. |
 | Cambiar el estilo | Haz clic con el botón derecho en una aplicación de un grupo abierto y elige “Círculos”, “Arco” o “Solo iconos”. |
 | Abrir la configuración | Haz clic en el icono de TaskbarPop en el extremo derecho de la barra de tareas, o abre TaskbarPop desde el menú Inicio. |
 | Salir | Haz clic con el botón derecho en el icono de TaskbarPop en el extremo derecho de la barra de tareas y elige “Salir”. Al hacer clic en cualquier grupo se inicia de nuevo. |
@@ -99,6 +100,7 @@ También puedes editar los grupos como texto en `%USERPROFILE%\.taskbarpop\group
 - `id`: letras minúsculas sin acentos, números y guiones, hasta 32 caracteres. No lo cambies después de anclar el grupo.
 - `name`: el nombre que ves. También es el nombre del acceso directo.
 - `items`: hasta 12. Cada uno lleva un `appId` o un `path`. El `path` puede ser un programa, un archivo, una carpeta, un acceso directo o una dirección web. Escribe cada barra invertida como `\\`.
+- `admin`: opcional, en cada aplicación. Con `true`, esa aplicación se ejecuta siempre como administrador.
 
 Para encontrar un `appId`, cambia `code` por parte del nombre de la aplicación:
 

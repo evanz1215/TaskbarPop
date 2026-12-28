@@ -92,6 +92,7 @@ internal sealed class Texts(Messages messages)
     public string AppCount(int count) => Say([(nameof(count), count)], count);
     public string Reorder(string app) => Say([(nameof(app), app)]);
     public string Remove(string app) => Say([(nameof(app), app)]);
+    public string AlwaysRunAppAsAdmin(string app) => Say([(nameof(app), app)]);
     public string NotAllAdded(int max, int left) => Say([(nameof(max), max), (nameof(left), left)], left);
 
     /* ---------- 加入 App 的面板 ---------- */
@@ -214,6 +215,11 @@ internal sealed class Texts(Messages messages)
     public string OpenNewWindow => Say();
     public string OpenNewWindowKeys => Say();
     public string OpenNewWindowHint => Say();
+
+    /* ---------- 系統管理員身分；第二句也用在設定視窗 ---------- */
+
+    public string RunAsAdmin => Say();
+    public string AlwaysRunAsAdmin => Say();
 
     /* ---------- 選單與訊息視窗 ---------- */
 

@@ -44,6 +44,12 @@ public class AppLauncherTests
         Assert.Equal(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), info.WorkingDirectory);
     }
 
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "runas")]
+    public void Administrator_is_asked_for_only_when_wanted(bool isAdmin, string verb) =>
+        Assert.Equal(verb, AppLauncher.StartInfoFor(new PopItem("終端機", "T!App", null, isAdmin)).Verb);
+
     [Fact]
     public void File_starts_in_its_own_folder()
     {

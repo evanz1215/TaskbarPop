@@ -58,6 +58,7 @@ Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez «
 | Ouvrir ou fermer un groupe | Cliquez sur son icône. Échap ou un clic ailleurs le ferme aussi. |
 | Ouvrir une application | Cliquez dessus, ou sélectionnez-la avec les flèches gauche et droite, puis appuyez sur Entrée. Si elle est déjà ouverte, sa fenêtre s’affiche. |
 | Relancer une application ouverte | Faites un clic droit dessus et choisissez « Ouvrir une nouvelle fenêtre ». Vous pouvez aussi cliquer dessus en maintenant la touche Maj enfoncée, ou avec le bouton central de la souris. |
+| Exécuter une application en tant qu’administrateur | Faites un clic droit dessus et choisissez « Exécuter en tant qu’administrateur ». Pour le faire à chaque fois, choisissez « Toujours exécuter en tant qu’administrateur » ou cliquez sur le bouclier à côté de l’application dans les paramètres. Windows peut encore vous demander de confirmer. Seules les applications compatibles proposent ces options. |
 | Changer de style | Faites un clic droit sur une application d’un groupe ouvert et choisissez « Cercles », « Arc » ou « Icônes seules ». |
 | Ouvrir les paramètres | Cliquez sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches, ou ouvrez TaskbarPop depuis le menu Démarrer. |
 | Quitter | Faites un clic droit sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches et choisissez « Quitter ». Un clic sur un groupe le relance. |
@@ -99,6 +100,7 @@ Vous pouvez aussi modifier les groupes en mode texte dans `%USERPROFILE%\.taskba
 - `id` : lettres minuscules sans accent, chiffres et tirets, 32 caractères au maximum. Ne le changez plus une fois le groupe épinglé.
 - `name` : le nom affiché. C’est aussi le nom du raccourci.
 - `items` : 12 au maximum. Donnez à chacun un `appId` ou un `path`. Le `path` peut être un programme, un fichier, un dossier, un raccourci ou une adresse web. Écrivez chaque barre oblique inverse sous la forme `\\`.
+- `admin` : facultatif, dans une application. Avec `true`, cette application est toujours exécutée en tant qu’administrateur.
 
 Pour trouver un `appId`, remplacez `code` par une partie du nom de l’application :
 
