@@ -593,7 +593,7 @@ function Read-GroupMenu {
         if (Test-Focused $fan) {
             [SettingsVerify]::keybd_event(93, 0, 1, [UIntPtr]::Zero)
             [SettingsVerify]::keybd_event(93, 0, 3, [UIntPtr]::Zero)
-            if (Wait-Until { @(Get-MenuItems).Count -eq 4 }) {
+            if (Wait-Until { @(Get-MenuItems).Count -gt 0 }) {
                 Start-Sleep -Milliseconds 300
                 $names = @(Get-MenuItems | ForEach-Object { $_.Current.Name }) -join ','
             }
@@ -680,7 +680,7 @@ function Check-Language {
     Switch-Language $box 'English' '跟隨系統' 'en' 'TaskbarPop Settings'
     # ’ 在 PowerShell 裡也是單引號，要寫兩個。
     Check-Words '換成英文的導覽與一般頁' ('Groups', 'Appearance', 'General', 'Changes apply right away', 'Language', 'Changes apply right away. Group and app names aren’’t translated.', 'Start with Windows', 'Makes the first click after startup fast. When off, the first click takes about 1 second.', $state, 'Switch to open windows', 'Clicking an app that’’s already open brings its window to the front. Shift + click launches it again. When off, every click launches the app.', 'On', 'Group shortcuts', 'You can also Shift + right-click a shortcut and choose “Pin to taskbar”.', 'Open folder', 'Settings file', 'For editing the text file yourself. This window updates when you save it.', 'Open groups.json') (Get-PageWords)
-    Check-Menus '換成英文' $icon 'Settings…,Exit' 'Circles,Arc,Icons only,Settings…'
+    Check-Menus '換成英文' $icon 'Settings…,Exit' 'Run as administrator,Always run as administrator,Circles,Arc,Icons only,Settings…'
 
     $null = Start-Pop '--group', 'gone'
     $null = Wait-Until { Get-Message } 10000
@@ -690,13 +690,13 @@ function Check-Language {
     Check '不存在的群組顯示英文訊息' ((Wait-Settings) -and $text -ceq 'Group “gone” wasn’’t found.') $text
 
     Switch-Language $box 'Deutsch' 'Use system setting' 'de' 'TaskbarPop-Einstellungen'
-    Check-Menus '換成德文' $icon 'Einstellungen…,Beenden' 'Kreise,Bogen,Nur Symbole,Einstellungen…'
+    Check-Menus '換成德文' $icon 'Einstellungen…,Beenden' 'Als Administrator ausführen,Immer als Administrator ausführen,Kreise,Bogen,Nur Symbole,Einstellungen…'
     Switch-Language $box '日本語' 'Systemeinstellung verwenden' 'ja' 'TaskbarPop の設定'
-    Check-Menus '換成日文' $icon '設定…,終了' '円形,扇形,アイコンのみ,設定…'
+    Check-Menus '換成日文' $icon '設定…,終了' '管理者として実行,常に管理者として実行,円形,扇形,アイコンのみ,設定…'
 
     Switch-Language $box '繁體中文' 'システム設定を使用' 'zh-Hant' 'TaskbarPop 設定'
     Check-Words '換回繁體中文後和原本相同' $before (Get-PageWords)
-    Check-Menus '換回繁體中文' $icon '設定…,結束' '圓形底,扇形底板,只有圖示,設定…'
+    Check-Menus '換回繁體中文' $icon '設定…,結束' '以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…'
 
     $running = @(Get-Pop | Where-Object { $_.CommandLine -notmatch ' --settings' })
     $same = $running.Count -eq 1 -and $running[0].ProcessId -eq $process.Id
@@ -801,9 +801,10 @@ try {
         $fan.FindFirst('Descendants', $button).SetFocus()
         [SettingsVerify]::keybd_event(93, 0, 1, [UIntPtr]::Zero)
         [SettingsVerify]::keybd_event(93, 0, 3, [UIntPtr]::Zero)
-        $null = Wait-Until { @(Get-MenuItems).Count -eq 4 }
+        # 最上面有哪幾項依 App 而定，所以用名稱找，才不會按到別的。
+        $null = Wait-Until { @(Get-MenuItems).Count -gt 0 }
         Start-Sleep -Milliseconds 300
-        @(Get-MenuItems)[3].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        @(Get-MenuItems | Where-Object { $_.Current.Name -ceq '設定…' })[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         $focused = Wait-Settings
         $line = @(Get-SettingsProcess)[0].CommandLine
         Check '選單的「設定…」打開設定視窗，拿到焦點，展開的群組收合' ($focused -and $line -match ' --settings dev$' -and @(Get-OwnWindows 'TaskbarPop - 開發').Count -eq 0) $line
