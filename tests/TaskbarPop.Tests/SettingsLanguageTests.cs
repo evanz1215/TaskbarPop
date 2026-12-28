@@ -7,6 +7,7 @@ using TaskbarPop.Core;
 using TaskbarPop.Settings;
 using TaskbarPop.Shell;
 using TaskbarPop.UI;
+using TaskbarPop.Update;
 
 namespace TaskbarPop.Tests;
 
@@ -24,6 +25,8 @@ public sealed partial class SettingsLanguageTests : IDisposable
         }
         """;
 
+    private static readonly UpdateManifest NewVersion = new("1.10.0", 2_000_000, new string('a', 64), "AAAA");
+
     private const string ChineseTitle = "TaskbarPop 設定";
     private const string EnglishTitle = "TaskbarPop Settings";
 
@@ -37,8 +40,10 @@ public sealed partial class SettingsLanguageTests : IDisposable
         _home = new TestHome(_temp);
         _files = new SettingsFiles(
             AppPaths.GroupsFile, AppPaths.SettingsFile, AppPaths.ShortcutsFolder, AppPaths.IconsFolder, _temp.File("TaskbarPop.exe"),
-            _temp.File("start"));
+            _temp.File("start"), _temp.File(@"updates\state.json"));
         File.WriteAllText(_files.Exe, "");
+        // 版本那一列也要有狀態與連結。
+        new UpdateState { Status = UpdateStatus.Available, Manifest = NewVersion, LastChecked = DateTimeOffset.UtcNow }.Write(_files.UpdateState!);
         File.WriteAllText(_files.Groups, TwoGroups);
         Save("zh-Hant");
     }
@@ -101,6 +106,8 @@ public sealed partial class SettingsLanguageTests : IDisposable
         Assert.Contains("還沒有 App", before[0]);
         Assert.Contains("移除「A」", before[1]);
         Assert.Contains("開啟", before[3]);
+        Assert.Contains("自動更新", before[3]);
+        Assert.Contains("有新版 1.10.0。", before[3]);
 
         Languages(screen.General()).SelectedIndex = 2;
 
@@ -121,6 +128,8 @@ public sealed partial class SettingsLanguageTests : IDisposable
         Assert.Contains("Always dark", after[2]);
         Assert.Contains("On", after[3]);
         Assert.Contains("繁體中文", after[3]);
+        foreach (var word in new[] { "Update automatically", $"Version {UpdateVersion.Current}", "Version 1.10.0 is available.", "Update now", "What’s new" })
+            Assert.Contains(word, after[3]);
 
         Languages(screen.General()).SelectedIndex = 1;
 
@@ -134,7 +143,7 @@ public sealed partial class SettingsLanguageTests : IDisposable
     {
         object[] ArgumentsOf(ParameterInfo parameter) => parameter.ParameterType == typeof(int)
             ? [.. Enumerable.Range(0, GroupConfigLoader.MaxItems + 1).Cast<object>()]
-            : ["Dev", "Nothing", "A", "B"];
+            : ["Dev", "Nothing", "A", "B", UpdateVersion.Current, NewVersion.Version];
         return typeof(Texts).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .SelectMany(m => m.GetParameters()
                 .Aggregate(new List<object[]> { Array.Empty<object>() }, (all, p) => [.. all.SelectMany(a => ArgumentsOf(p).Select(v => (object[])[.. a, v]))])
@@ -173,6 +182,34 @@ public sealed partial class SettingsLanguageTests : IDisposable
         Assert.Equal(ChineseTitle, screen.Window.Title);
         Assert.Equal(before, Pages(screen));
         Assert.Null(screen.Notice);
+    });
+
+    [Fact]
+    public void Time_of_the_last_check_is_written_as_in_the_chosen_language() => Run(screen =>
+    {
+        var checkedAt = new DateTimeOffset(new DateTime(2026, 12, 27, 15, 4, 5, DateTimeKind.Local));
+        new UpdateState { Status = UpdateStatus.UpToDate, LastChecked = checkedAt }.Write(_files.UpdateState!);
+        var page = screen.General();
+        var status = (TextBlock)page.FindName("StatusText");
+
+        var shown = AllLanguages.Select((_, i) =>
+        {
+            Languages(page).SelectedIndex = i + 1;
+            return status.Text;
+        }).ToList();
+
+        Assert.Equal(
+            [
+                "已經是最新版。上次檢查：2026/12/27 下午3:04",
+                "You’re up to date. Last checked: 12/27/2026 3:04 PM",
+                "已是最新版本。上次检查：2026/12/27 15:04",
+                "最新バージョンです。前回の確認：2026/12/27 15:04",
+                "최신 버전입니다. 마지막 확인: 2026. 12. 27. 오후 3:04",
+                "Tienes la última versión. Última comprobación: 27/12/2026 15:04",
+                "Você tem a versão mais recente. Última verificação: 27/12/2026 15:04",
+                "Vous avez la dernière version. Dernière vérification\u00A0: 27/12/2026 15:04",
+                "Sie haben die neueste Version. Zuletzt geprüft: 27.12.2026 15:04",
+            ], shown);
     });
 
     [Fact]

@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using TaskbarPop.Core;
 using TaskbarPop.Shell;
+using TaskbarPop.Update;
 
 namespace TaskbarPop.Host;
 
@@ -20,13 +21,15 @@ internal static class Uninstaller
     /// </summary>
     /// <param name="exit">請執行中的程式結束，等到真的結束才回來；結束不了時回 false。</param>
     public static int Run(Func<bool> exit) => Run(exit, Environment.ProcessPath!, AppPaths.ShortcutsFolder, AppPaths.IconsFolder,
-        AppPaths.StartMenuFolder, AppPaths.DesktopFolder, AutoStart.CanChange ? AutoStart.ForCurrentUser() : null, ErrorLog.Write);
+        UpdateFiles.ForCurrentUser(), AppPaths.StartMenuFolder, AppPaths.DesktopFolder, AutoStart.CanChange ? AutoStart.ForCurrentUser() : null, ErrorLog.Write);
 
     /// <param name="exit">在移除任何東西之前呼叫，否則執行中的程式可能又產生捷徑。</param>
     /// <param name="exePath">要解除安裝的執行檔，指向別的位置的捷徑與啟動項目都不動。</param>
     /// <param name="startMenu">null 時不碰開始功能表。</param>
     /// <param name="autoStart">null 時不碰開機自動啟動。</param>
-    internal static int Run(Func<bool> exit, string exePath, string shortcuts, string icons, string? startMenu, string desktop, AutoStart? autoStart, Action<Exception> log)
+    internal static int Run(
+        Func<bool> exit, string exePath, string shortcuts, string icons, UpdateFiles updates, string? startMenu, string desktop,
+        AutoStart? autoStart, Action<Exception> log)
     {
         try
         {
@@ -47,6 +50,7 @@ internal static class Uninstaller
             () => { if (startMenu is not null) ShortcutWriter.RemoveOwn(startMenu, exePath, log); },
             () => ShortcutWriter.RemoveFromDesktop(desktop, exePath),
             () => RemoveIcons(icons, log),
+            () => RemoveUpdates(updates, log),
         ];
         foreach (var step in steps)
             Try(step, log);
@@ -78,6 +82,20 @@ internal static class Uninstaller
                     File.Delete(path);
             }, log);
         }
+        RemoveIfEmpty(folder);
+    }
+
+    private static void RemoveUpdates(UpdateFiles updates, Action<Exception> log)
+    {
+        if (!Directory.Exists(updates.Folder))
+            return;
+        foreach (var path in updates.Own())
+            Try(() => File.Delete(path), log);
+        RemoveIfEmpty(updates.Folder);
+    }
+
+    private static void RemoveIfEmpty(string folder)
+    {
         if (!Directory.EnumerateFileSystemEntries(folder).Any())
             Directory.Delete(folder);
     }

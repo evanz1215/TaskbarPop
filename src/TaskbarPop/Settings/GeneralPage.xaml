@@ -71,6 +71,30 @@
                         </StackPanel>
                     </DockPanel>
                 </Border>
+                <!-- 這兩列在沒有更新功能時不顯示。 -->
+                <Border x:Name="AutoUpdateRow" Style="{StaticResource Row}">
+                    <DockPanel>
+                        <ToggleButton x:Name="AutoUpdateSwitch" DockPanel.Dock="Right" Margin="14,0,0,0" Style="{StaticResource Switch}"
+                                      AutomationProperties.Name="{Binding Now.AutoUpdate}" Checked="OnAutoUpdateSwitched" Unchecked="OnAutoUpdateSwitched" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Now.AutoUpdate}" LineHeight="21" />
+                            <TextBlock Text="{Binding Now.AutoUpdateHint}" Style="{StaticResource Detail}" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Border x:Name="VersionRow" Style="{StaticResource Row}">
+                    <DockPanel>
+                        <Button x:Name="UpdateButton" DockPanel.Dock="Right" Margin="14,0,0,0" Click="OnUpdate" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="VersionText" LineHeight="21" />
+                            <!-- 放不下時連結換到下一行。 -->
+                            <WrapPanel>
+                                <TextBlock x:Name="StatusText" Margin="0,0,8,0" Style="{StaticResource Detail}" AutomationProperties.LiveSetting="Polite" />
+                                <Button x:Name="UpdateLink" Style="{StaticResource Link}" Click="OnUpdateLink" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
     </DockPanel>

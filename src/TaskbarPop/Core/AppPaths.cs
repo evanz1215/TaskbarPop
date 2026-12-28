@@ -21,6 +21,9 @@ internal static class AppPaths
     public static string ShortcutsFolder => Path.Combine(Home, "shortcuts");
     public static string IconsFolder => Path.Combine(Home, "icons");
     public static string AppFolder => Path.Combine(Home, "app");
+    /// <summary>安裝檔在換掉 AppFolder 之前留的一份舊程式；它存在就代表上一次安裝沒有完成。</summary>
+    public static string OldAppFolder => Path.Combine(Home, "app-old");
+    public static string UpdatesFolder => Path.Combine(Home, "updates");
     public static string ErrorLogFile => Path.Combine(Home, "error.log");
 
     /// <summary>
@@ -43,6 +46,21 @@ internal static class AppPaths
     /// 要不要在右下角放圖示。用別的資料夾執行時不放，測試才不會動到使用者的工作列；檢查腳本用環境變數要求照放。
     /// </summary>
     public static bool ShowsTrayIcon => IsDefaultHome || Environment.GetEnvironmentVariable(TrayVariable) == "1";
+
+    /// <summary>有沒有更新功能。只有裝在預設位置的那一份才有，其他的完全不連網路。</summary>
+    public static bool CanUpdate => CanUpdateFrom(Environment.ProcessPath);
+
+    /// <param name="exePath">執行中的程式的完整路徑。</param>
+    internal static bool CanUpdateFrom(string? exePath)
+    {
+        // 測試版只能裝到別的資料夾，所以不看 Home 是不是預設的位置。
+#if !UPDATE_TEST
+        if (!IsDefaultHome)
+            return false;
+#endif
+        return exePath is not null
+            && string.Equals(Normalized(exePath), Normalized(Path.Combine(AppFolder, "TaskbarPop.exe")), StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool IsDefaultHome =>
         string.Equals(Normalized(Home), Normalized(DefaultHome), StringComparison.OrdinalIgnoreCase);

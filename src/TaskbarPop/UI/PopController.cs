@@ -19,7 +19,8 @@ internal sealed class PopController
     private readonly Func<nint, bool> _switchTo;
     private readonly Func<PopItem, LaunchResult> _launch;
     private readonly Func<bool>? _isShiftDown;
-    private FanWindow? _window;
+    // 更新在背景執行緒看有沒有展開的群組。
+    private volatile FanWindow? _window;
     private int _request;
     private int _busy;
     private CancellationTokenSource? _preparing;
@@ -45,6 +46,9 @@ internal sealed class PopController
 
     /// <summary>使用者要打開設定，參數是當時展開的群組 id。</summary>
     public event Action<string>? SettingsRequested;
+
+    /// <summary>有展開的群組。可以在任何執行緒讀。</summary>
+    public bool IsGroupOpen => _window is not null;
 
     private static TimeSpan Now => TimeSpan.FromMilliseconds(Environment.TickCount64);
 

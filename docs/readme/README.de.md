@@ -34,7 +34,13 @@ Die letzten beiden Schritte können Sie überspringen und später im Einstellung
 
 TaskbarPop läuft im Hintergrund weiter und zeigt am rechten Ende der Taskleiste ein blaues Symbol mit drei weißen Punkten. Windows blendet es möglicherweise unter „^“ aus. Ziehen Sie es heraus, wenn Sie es immer sehen möchten.
 
-**Zum Aktualisieren** führen Sie das neue Installationsprogramm aus. Gruppen, Einstellungen und angeheftete Symbole bleiben erhalten.
+## Updates
+
+TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach einer neuen Version. Sie wird heruntergeladen und installiert, sobald Sie den PC 5 Minuten nicht verwendet haben und keine App im Vollbildmodus läuft. Gruppen, Einstellungen und angeheftete Symbole bleiben erhalten. Bei einer getakteten Verbindung sucht TaskbarPop nicht von selbst nach Updates und lädt auch keine herunter.
+
+- **Ausschalten:** Öffnen Sie das Einstellungsfenster, wählen Sie „Allgemein“ und schalten Sie „Automatisch aktualisieren“ aus. TaskbarPop geht dann nicht mehr von selbst online.
+- **Sofort aktualisieren:** Wählen Sie auf derselben Seite „Nach Updates suchen“ und dann „Jetzt aktualisieren“. Das geht auch, wenn automatische Updates ausgeschaltet sind.
+- **Von Hand aktualisieren:** Laden Sie das Installationsprogramm aus der [neuesten Version](../../../../releases/latest) herunter und führen Sie es aus. Bei Version 1.0.0 ist das einmal nötig, weil sie sich nicht selbst aktualisiert. So reparieren Sie TaskbarPop auch, wenn während eines Updates der Strom ausgefallen ist.
 
 ## Eine Gruppe in der Taskleiste anzeigen
 
@@ -66,7 +72,7 @@ Ein kleiner Punkt unter einer App bedeutet, dass sie ein geöffnetes Fenster hat
 
 - **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen.
 - **Darstellung:** Stil, Animation und Design mit Vorschau auswählen.
-- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet und ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt.
+- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet, ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt und ob sich TaskbarPop automatisch aktualisiert.
 
 Wenn Sie eine bereits angeheftete Gruppe umbenennen, lösen Sie sie und heften Sie sie erneut an, damit der Name in der Taskleiste aktualisiert wird.
 
@@ -108,7 +114,7 @@ Get-StartApps code
 
 Bevor das Einstellungsfenster `groups.json` ändert, legt TaskbarPop eine Sicherung in `%USERPROFILE%\.taskbarpop\backups` an. Kommentare und Formatierung der Datei gehen bei der Änderung verloren.
 
-Stil, Animation, Design, Sprache und das Verhalten beim Klick auf eine geöffnete App stehen im selben Ordner in `settings.json`:
+Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine geöffnete App und automatische Updates stehen im selben Ordner in `settings.json`:
 
 | Einstellung | Werte |
 |---|---|
@@ -117,6 +123,7 @@ Stil, Animation, Design, Sprache und das Verhalten beim Klick auf eine geöffnet
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `autoUpdate` | `on`, `off` |
 
 ## Deinstallation
 

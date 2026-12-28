@@ -149,6 +149,19 @@ public class PopControllerTests
         Assert.Equal(expected.Split(", "), pop.Click(window, index));
     });
 
+    [Fact]
+    public void Group_is_open_until_its_window_is_closed() => Run("{}", () =>
+    {
+        var pop = new Pop();
+        Assert.False(pop.Controller.IsGroupOpen);
+
+        var window = pop.Create();
+        Assert.True(pop.Controller.IsGroupOpen);
+
+        window.Close();
+        Assert.False(pop.Controller.IsGroupOpen);
+    });
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -88,7 +88,7 @@ public class LocaleFileTests
     [MemberData(nameof(EveryLanguage))]
     public void Every_sentence_matches_its_member(string language)
     {
-        Assert.Equal(150, Members.Count);
+        Assert.Equal(168, Members.Count);
         Assert.Empty(ProblemsIn(language, Encoding.UTF8.GetString(Read(language))));
     }
 
@@ -152,6 +152,36 @@ public class LocaleFileTests
 
         var row = Assert.Single(File.ReadLines(ReadmeOf(language)), line => line.StartsWith("| ") && line.Contains(command));
         Assert.Equal([right, shift, middle], new[] { right, shift, middle }.Where(row.Contains));
+    }
+
+    [Theory]
+    [MemberData(nameof(EveryLanguage))]
+    public void Every_readme_lists_the_values_of_auto_update(string language) => Assert.Equal(
+        ["| `autoUpdate` | `on`, `off` |"], File.ReadLines(ReadmeOf(language)).Where(line => line.Contains("`autoUpdate`")));
+
+    /// <param name="quoted">這種語言的引號，{0} 是畫面上的文字。</param>
+    [Theory]
+    [InlineData("en", "“{0}”")]
+    [InlineData("zh-Hant", "「{0}」")]
+    [InlineData("zh-Hans", "“{0}”")]
+    [InlineData("ja", "「{0}」")]
+    [InlineData("ko", "“{0}”")]
+    [InlineData("es", "“{0}”")]
+    [InlineData("pt-BR", "“{0}”")]
+    [InlineData("fr", "« {0} »")]
+    [InlineData("de", "„{0}“")]
+    public void Every_readme_says_that_it_connects_to_GitHub_and_how_to_turn_that_off(string language, string quoted)
+    {
+        using var texts = JsonDocument.Parse(Read(language));
+        string Quoted(string key) => string.Format(quoted, texts.RootElement.GetProperty(key).GetString());
+        var lines = File.ReadAllLines(ReadmeOf(language));
+
+        var off = Assert.Single(Enumerable.Range(0, lines.Length), i => lines[i].StartsWith("- ") && lines[i].Contains(Quoted("autoUpdate")));
+        Assert.Contains(Quoted("generalPage"), lines[off]);
+        // 清單上面隔一行的那一段寫平常會做什麼。
+        Assert.Contains("GitHub", lines[off - 2]);
+        Assert.Contains(Quoted("checkForUpdates"), lines[off + 1]);
+        Assert.Contains(Quoted("updateNow"), lines[off + 1]);
     }
 
     private static string ReadmeOf(string language) => language == "en"

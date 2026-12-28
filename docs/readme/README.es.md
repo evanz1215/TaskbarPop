@@ -34,7 +34,13 @@ Puedes saltarte los dos últimos y hacerlos más tarde en la ventana de configur
 
 TaskbarPop sigue funcionando en segundo plano y muestra un icono azul con tres puntos blancos en el extremo derecho de la barra de tareas. Windows puede ocultarlo dentro de “^”. Arrástralo fuera si quieres verlo siempre.
 
-**Para actualizar,** ejecuta el instalador nuevo. Tus grupos, tu configuración y los iconos anclados se conservan.
+## Actualizaciones
+
+TaskbarPop se conecta a GitHub una vez al día para buscar una versión nueva. La descarga y la instala cuando llevas 5 minutos sin usar el PC y no hay ninguna aplicación a pantalla completa. Tus grupos, tu configuración y los iconos anclados se conservan. En una conexión de uso medido, no busca ni descarga nada por su cuenta.
+
+- **Para desactivarlo:** abre la ventana de configuración, elige “General” y desactiva “Actualizar automáticamente”. A partir de entonces, TaskbarPop no se conecta por su cuenta.
+- **Para actualizar ahora mismo:** elige “Buscar actualizaciones” en la misma página y luego “Actualizar ahora”. También funciona con las actualizaciones automáticas desactivadas.
+- **Para actualizar a mano:** descarga el instalador de la [última versión](../../../../releases/latest) y ejecútalo. Hazlo una vez si tienes la versión 1.0.0, que no se actualiza sola. También sirve para reparar TaskbarPop si se fue la luz durante una actualización.
 
 ## Poner un grupo en la barra de tareas
 
@@ -66,7 +72,7 @@ Los cambios se guardan solos y se aplican la próxima vez que abras un grupo.
 
 - **Grupos:** crea, renombra y elimina grupos. Agrega, quita y reordena aplicaciones. También puedes arrastrar archivos y accesos directos a un grupo.
 - **Apariencia:** elige el estilo, la animación y el tema, con vista previa.
-- **General:** elige el idioma, si TaskbarPop se inicia con Windows y si al hacer clic en una aplicación abierta se cambia a su ventana.
+- **General:** elige el idioma, si TaskbarPop se inicia con Windows, si al hacer clic en una aplicación abierta se cambia a su ventana y si TaskbarPop se actualiza automáticamente.
 
 Si cambias el nombre de un grupo ya anclado, desánclalo y vuelve a anclarlo para que el nombre se actualice en la barra de tareas.
 
@@ -108,7 +114,7 @@ Los cambios en las aplicaciones se ven la próxima vez que abras el grupo. Despu
 
 TaskbarPop guarda una copia de `groups.json` en `%USERPROFILE%\.taskbarpop\backups` antes de cambiarlo desde la ventana de configuración. Con ese cambio se pierden los comentarios y el formato del archivo.
 
-El estilo, la animación, el tema, el idioma y lo que ocurre al hacer clic en una aplicación abierta están en `settings.json`, en la misma carpeta:
+El estilo, la animación, el tema, el idioma, lo que ocurre al hacer clic en una aplicación abierta y las actualizaciones automáticas están en `settings.json`, en la misma carpeta:
 
 | Opción | Valores |
 |---|---|
@@ -117,6 +123,7 @@ El estilo, la animación, el tema, el idioma y lo que ocurre al hacer clic en un
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `autoUpdate` | `on`, `off` |
 
 ## Desinstalación
 

@@ -16,7 +16,7 @@
 ## 使用者資料夾
 
 `%USERPROFILE%\.taskbarpop`；環境變數 `TASKBARPOP_HOME` 有值時改用它（測試一律用暫存資料夾，不碰真的使用者資料夾）。
-內容：`groups.json`、`settings.json`、`shortcuts\<群組名稱>.lnk`、`shortcuts\TaskbarPop 設定.lnk`（檔名跟著語言，英文是 `TaskbarPop Settings.lnk`）、`icons\<id>.ico`、`backups\`、`app\`（發佈的執行檔）、`error.log`。用「顯示在工作列」釘選的群組，在開始功能表的 `TaskbarPop` 資料夾另外有一個捷徑。
+內容：`groups.json`、`settings.json`、`shortcuts\<群組名稱>.lnk`、`shortcuts\TaskbarPop 設定.lnk`（檔名跟著語言，英文是 `TaskbarPop Settings.lnk`）、`icons\<id>.ico`、`backups\`、`app\`（發佈的執行檔）、`updates\`（見「自動更新」）、`error.log`。安裝檔正在換檔案或沒有裝完時，另外有 `app-old\`（見「安裝檔」）。用「顯示在工作列」釘選的群組，在開始功能表的 `TaskbarPop` 資料夾另外有一個捷徑。
 
 ## Core
 
@@ -41,7 +41,7 @@
 - 群組名稱會當檔名：另提供把檔名不允許的字元換成 `_` 的方法；兩個群組換完同名時加上 ` (id)`。
 
 ### PopSettings
-`settings.json`：`{ "style": "circle", "feel": "soft", "theme": "system", "language": "system", "whenRunning": "switch" }`，`style` 為 `circle`／`fan`／`bare`，`feel` 為 `smooth`／`soft`／`bouncy`，`theme` 為 `system`／`light`／`dark`，`language` 為 `system` 或 9 種語言之一（值見 `docs/i18n-spec.md`），`whenRunning` 為 `switch`／`launch`（見「開著的 App」）。檔案不存在、壞掉、值不認得 → `circle`、`soft`、`system`、`system` 與 `switch`，五欄各自判斷，不丟例外。儲存用先寫暫存檔再取代，只改自己那一欄，其他內容不動。
+`settings.json`：`{ "style": "circle", "feel": "soft", "theme": "system", "language": "system", "whenRunning": "switch", "autoUpdate": "on" }`，`style` 為 `circle`／`fan`／`bare`，`feel` 為 `smooth`／`soft`／`bouncy`，`theme` 為 `system`／`light`／`dark`，`language` 為 `system` 或 9 種語言之一（值見 `docs/i18n-spec.md`），`whenRunning` 為 `switch`／`launch`（見「開著的 App」），`autoUpdate` 為 `on`／`off`（見「自動更新」）。檔案不存在、壞掉、值不認得 → `circle`、`soft`、`system`、`system`、`switch` 與 `on`，六欄各自判斷，不丟例外。儲存用先寫暫存檔再取代，只改自己那一欄，其他內容不動。
 
 ### FanLayout（純函式，單位 DIP）
 輸入：項目數 1..12、圖示中心 X、工作區左右邊界、項目直徑 58。輸出：每個項目中心相對「圖示中心 X、工作列上緣 Y」的位置（Y 向上為負）、每圈的弧（圓心、半徑、起迄角，供扇形底板用）、整體外框。
@@ -116,8 +116,10 @@
 - `--before-uninstall`：解除安裝刪除檔案前呼叫。先做和 `--exit` 相同的事，結束不了就回 1，什麼都不移除；結束後才清掉自己產生的東西（見「安裝檔」），其中一樣清不掉時其他的照樣清，結束碼仍是 0，所以 1 只代表程式結束不了。不顯示訊息，原因都寫進 `error.log`。這三個指令只給安裝檔用，不列在用法說明裡。
 - `--settings [群組 id]`：打開設定視窗，和常駐程式是不同的程序，只會有一份。`--background`：成為常駐程式並預先暖機，不顯示視窗，開機自動啟動時使用。
 - 常駐程式啟動後預先載入圖示與暖機 UI Automation；每次開啟時若 groups.json 的修改時間變了就重新載入。設定有錯時顯示一次訊息視窗，列出所有錯誤，仍可用的群組照常運作。
+- 要成為常駐程式或設定視窗的那一份，發現安裝檔正在換檔案（看得到它的互斥鎖，而且有 `app-old`）時，不顯示任何東西直接結束，才不會占用正在換的檔案。只送出要求的那條路不多做這個檢查。
+- 具名管道另外收三種更新的要求：檢查、立即更新、取消，由設定視窗送出。
 - 未處理例外寫進 `error.log`，不讓常駐程式直接消失。
-- README：預設英文，其他 8 種語言在 `docs/readme`。內容是安裝、釘選、改群組（含怎麼查 appId：`Get-StartApps`）、切換風格、移除。開發說明在 `docs/development.md`（英文）與 `docs/development.zh-Hant.md`。
+- README：預設英文，其他 8 種語言在 `docs/readme`。內容是安裝、更新（預設會連到 GitHub，以及怎麼關掉）、釘選、改群組（含怎麼查 appId：`Get-StartApps`）、切換風格、移除。開發說明在 `docs/development.md`（英文）與 `docs/development.zh-Hant.md`。
 
 ## 補充
 
@@ -158,14 +160,23 @@
 
 ## 安裝檔
 
-- `scripts/pack.ps1`：先發佈（win-x64、自帶 .NET、ReadyToRun），再用 Inno Setup 編譯 `scripts/setup.iss`，產生 `artifacts\TaskbarPop-Setup-<版本>.exe`，不超過 80 MB。編譯器取自 NuGet 的 `Tools.InnoSetup`，版本與雜湊寫在腳本裡，只放在 `artifacts`。`-Version` 可以改版本號，`-Test` 做測試版。
+- `scripts/pack.ps1`：先發佈（win-x64、自帶 .NET、ReadyToRun），再用 Inno Setup 編譯 `scripts/setup.iss`，產生 `artifacts\TaskbarPop-Setup-<版本>.exe`，不超過 80 MB。編譯器取自 NuGet 的 `Tools.InnoSetup`，版本與雜湊寫在腳本裡，只放在 `artifacts`。`-Version` 可以改版本號，`-Test` 做測試版，`-Output` 換位置。做完安裝檔再簽出 `TaskbarPop-update.json`，見「自動更新」。
 - 裝好的 `app\licenses` 有 TaskbarPop 與 .NET 的授權聲明，少任何一份就不製作安裝檔。執行檔裡的原始碼路徑一律換成 `/_/src/TaskbarPop`，不會帶到建置的人電腦上的路徑。
 - 不需要系統管理員，固定裝到 `%USERPROFILE%\.taskbarpop\app`，不問位置。只支援 Windows 11 x64。安裝時不跳出選擇語言的視窗，每次都照現在 Windows 的語言，9 種和介面相同，都不符合時用英文。從雙擊到裝完最多按兩下。
 - 安裝：
-  1. 執行檔已經存在時，用它執行 `--exit`，再等到執行檔可以寫入，最多 25 秒。只看執行檔能不能寫入，所以不管是誰啟動的、用哪個資料夾都算；程式壞掉而打不開時會直接通過，也不會跳出 .NET 的訊息。
-  2. 等不到就請使用者關掉它再重試；取消或安靜模式時停止安裝，任何檔案都不動，結束碼 7。
-  3. 複製檔案，同版本也一律覆寫，再執行 `--after-install`。
-  4. 有 groups.json 時以 `--background` 啟動。安靜模式以外，最後一頁有兩個選項：建立桌面捷徑（執行 `--desktop-shortcut`，等它結束），以及啟動 TaskbarPop。
+  1. 已經有 `app` 時先留一份舊程式，見「沒有裝完時還原」。留不了（例如磁碟滿了）就停止安裝，什麼都不改。
+  2. 執行檔已經存在時，用它執行 `--exit`，再等到執行檔可以寫入，最多 25 秒。只看執行檔能不能寫入，所以不管是誰啟動的、用哪個資料夾都算；程式壞掉而打不開時會直接通過，也不會跳出 .NET 的訊息。
+  3. 等不到就請使用者關掉它再重試；取消或安靜模式時停止安裝，`app` 裡的檔案都不動，結束碼 7。這一次留的舊程式刪掉，TaskbarPop 已經結束的話重新在背景啟動；之前就有的 `app-old` 留著，這時不重新啟動。
+  4. 複製檔案，同版本也一律覆寫。都換好之後刪掉 `app-old`，再執行 `--after-install`。`app-old` 在 10 秒內刪不掉時照常往下走，安裝檔結束前再試，見「沒有裝完時還原」。
+  5. 有 groups.json 時以 `--background` 啟動。安靜模式以外，最後一頁有兩個選項：建立桌面捷徑（執行 `--desktop-shortcut`，等它結束），以及啟動 TaskbarPop。
+- 沒有裝完時還原，手動升級與自動更新都一樣：
+  - `app` 先複製成 `app-old.part`，複製完才改名成 `app-old`。`app-old` 存在就代表上一次沒有裝完，這時它才是完整的舊版，不再複製一次。
+  - 開始換檔案之後沒有裝完，先確定程式沒有在執行，再逐檔比 SHA-256：內容不同或少掉的從 `app-old` 複製回去，多出來的刪掉，相同的不碰，所以被占用而沒有換掉的檔案不影響還原。不用改資料夾名稱的方式，裡面有檔案開著時改不了。
+  - 換不回去就重試，最多 10 秒。全部相同才刪掉 `app-old`，刪不掉就重試，最多 60 秒；刪掉之後，有 groups.json 時以 `--background` 啟動舊版。仍然換不回去或刪不掉時留著 `app-old`，寫進安裝記錄。
+  - 檔案都換好了，只是 `app-old` 在 10 秒內刪不掉（例如防毒軟體開著裡面的檔案）時不還原。`app-old` 還在，安裝檔照常啟動的那一份會直接結束（見「執行方式」），所以安裝檔結束前再試著刪，最多 60 秒，這時安裝畫面已經關了；刪掉之後，有 groups.json 時以 `--background` 啟動新版。仍然刪不掉時留著 `app-old`，寫進安裝記錄。
+  - 換到一半斷電時沒辦法馬上還原，程式可能打不開。留著的 `app-old` 讓下一次安裝知道要修：再執行一次安裝檔就會好，這次又失敗也會換回 `app-old` 的內容。
+  - 第一次安裝還沒有 `app`，不留舊程式，失敗時照 Inno Setup 的方式清掉。
+- 安裝檔執行時有互斥鎖 `TaskbarPop-Setup`，測試版是 `TaskbarPop-Test-Setup`，用途見「執行方式」。
 - 桌面捷徑的選項第一次出現時預設勾選，包含從沒有這個選項的版本更新；之後預設不勾，使用者刪掉的桌面捷徑才不會又出現。有沒有問過記在解除安裝的登錄裡，解除安裝後重新算。安靜安裝沒有問，不會記成問過，也不會弄丟之前記的。
 - 開始功能表有一個 `TaskbarPop`，不帶參數，AppUserModelID 為 `TaskbarPop.Settings`。
 - 解除安裝：使用者確認後，用相同的方式等程式結束，等不到就停止，什麼都不刪。接著執行 `--before-uninstall`，再刪除自己裝的檔案；`--before-uninstall` 失敗時仍會繼續，程式壞掉打不開時也一樣，那時不會有 `error.log`。
@@ -174,9 +185,59 @@
   - 桌面的 `TaskbarPop.lnk`，目標是這個執行檔時才移除；桌面上其他檔案與桌面資料夾本身都不動。
   - `icons` 裡由 `GroupIcon` 畫的圖示，看內容判斷，不看檔名。
   - 指向這個執行檔的開機自動啟動；設定了 `TASKBARPOP_HOME` 時不碰。
+  - `updates` 裡自己產生的檔案：安裝檔、`.part`、`state.json` 與 `install.log`。`app-old` 與 `app-old.part` 由解除安裝檔刪除。
   - 清完後是空的資料夾，桌面除外。
 - 解除安裝後留下：`groups.json`、`settings.json`、`backups`、`error.log`、使用者自己放的檔案，以及目標是別的位置的 `TaskbarPop.exe` 的捷徑與自動啟動。再安裝時會重新產生 `shortcuts` 的捷徑，釘選與自動啟動要自己重做。
 - 測試版解除安裝的登錄和正式版分開，在「已安裝的應用程式」裡叫 `TaskbarPop (Test) <版本>`，不放開始功能表的捷徑，桌面捷徑放在 `TASKBARPOP_HOME` 的 `desktop`，沒有設定 `TASKBARPOP_HOME` 就不安裝。解除安裝時也要設定，而且安裝的位置要就是它底下的 `app`（不分大小寫，展開成完整路徑再比），否則寫進記錄後直接結束，什麼都不刪，也不執行 `TaskbarPop.exe`。實測一律用測試版，加 `/VERYSILENT /SUPPRESSMSGBOXES`。
+
+## 自動更新
+
+背景程式每天向 GitHub 抓一份簽過名的小檔，簽章對而且版本比較新才下載安裝檔，核對後等電腦閒置再以安靜模式執行它。程式在 `src/TaskbarPop/Update`，由常駐程式的 `UpdateService` 負責；設定視窗只讀狀態檔並送出要求，不自己連網路，畫面見 `docs/settings-spec.md` 的「自動更新與版本」。1.0.0 沒有這個功能，要手動更新一次。
+
+- 有沒有更新功能：執行檔就是 `app\TaskbarPop.exe`，而且使用者資料夾是預設的位置才有。從 `bin` 執行、`TASKBARPOP_HOME` 指到別的位置時完全不連網路，一般頁也不顯示這兩列。
+- 不影響使用：連線、下載與核對都在背景執行緒，自動更新全程不顯示視窗、不搶前景。點群組的那條路（Program 只送出要求）不載入更新的程式碼與網路元件。連不上網路不寫 `error.log`，其他意外才寫。
+
+### 小檔與安裝檔
+
+- 小檔在 `https://github.com/evanz1215/TaskbarPop/releases/latest/download/TaskbarPop-update.json`，安裝檔在 `releases/download/v<版本>/TaskbarPop-Setup-<版本>.exe`，不用 GitHub API。只接受 https，轉址也不能變成 http。
+- 小檔的欄位是 `version`（`x.y.z`）、`size`、`sha256`（小寫十六進位）、`signature`（Base64）。最多讀 64 KB，`size` 要在 1 到 300 MB 之間。缺欄位、格式不對、簽章不符都算檢查失敗，不下載任何東西。
+- 簽章用 ECDSA P-256 與 SHA-256，簽的內容是 UTF-8 的 `TaskbarPop-update-v1\n<version>\n<size>\n<sha256>`。版本也在裡面，所以不能拿舊的安裝檔冒充新版。
+- 版本和執行中的程式比，去掉 `+` 後面，逐段比數字：1.10.0 比 1.9.0 新。相同或較舊都算最新版。
+- 下載存成 `updates\TaskbarPop-Setup-<版本>.exe.part`，超過 `size` 就停；大小與 SHA-256 都對才改名成 `.exe`，不對就刪掉。安裝前重新驗簽章並再核對一次，核對時開著檔案不讓別人寫入，直到安裝檔啟動。
+
+### 什麼時候做
+
+- 常駐程式啟動 5 分鐘後開始，每分鐘看一次。距離上次成功檢查滿 24 小時，或上次的時間在未來，就檢查；失敗 1 小時後再試。
+- 有新版就下載。失敗 1 小時後再試；同一版連續失敗 3 次，就等下一次 24 小時的檢查才再試。
+- 下載好了，鍵盤滑鼠閒置滿 5 分鐘、沒有全螢幕程式、沒有展開的群組、設定視窗沒開時安裝。
+- 計量付費網路不自動檢查也不自動下載。`autoUpdate` 是 `off` 時不自己連線，也不自動安裝。自動下載途中變成這兩種情況，就停止並刪掉 `.part`，狀態回到有新版。使用者按按鈕要求的不受這兩項限制。
+- 按「取消」後，同一版等下一次 24 小時的檢查才會再自動下載。
+
+### 安裝
+
+- 先把狀態寫成安裝中，再用 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=<updates>\install.log` 執行安裝檔。工作目錄指定成 `updates`，不能繼承 `app`，否則安裝檔換不掉它。
+- 新的常駐程式啟動時看到安裝中：版本已經到了，而且沒有 `app-old`，才算成功。成功後刪掉安裝檔與 `install.log`；它們還被安裝檔開著時，之後每分鐘再試，不寫 `error.log`。其他情況算失敗；安裝檔啟動不了，或它結束了而常駐程式還在，也算失敗。
+- 自動安裝失敗後，等下一次 24 小時的檢查才再試。同一版失敗 3 次後不再自動安裝，按「再試一次」才會再裝。
+- 立即更新：還沒下載就先下載，好了馬上安裝，不等閒置。安裝會關閉設定視窗，還沒存的先存；成功或失敗都會再打開設定視窗，讓使用者看到結果。
+
+### 狀態檔
+
+`updates\state.json` 只有常駐程式會寫：狀態、下載的百分比、上次成功檢查的時間、失敗的次數、整份小檔、寫的程序 id、裝完要不要打開設定視窗。
+
+- 百分比每 1% 最多寫一次，而且間隔至少 500 毫秒，因為設定視窗要檔案安靜 200 毫秒才會更新。
+- 寫的程序已經不在時，檢查中、下載中都當成沒有在做；設定視窗看到安裝中時怎麼判斷，見 `docs/settings-spec.md`。壞掉的狀態檔當成沒有。
+
+### 金鑰與簽章
+
+- 公鑰是 `src/TaskbarPop/Update/update-key.pub`，包在程式裡；私鑰預設在 `%USERPROFILE%\.taskbarpop-release\update-key.pem`，不放進專案。換了金鑰，已經安裝的程式就不能再自動更新，所以私鑰要備份。
+- `scripts/new-update-key.ps1` 產生這一對，已經有檔案就停止，不會覆寫。
+- `scripts/sign-update.ps1` 簽出小檔，再用公鑰驗一次，不成對就停止並刪掉小檔。`pack.ps1` 做正式版時會執行它；沒有私鑰或不是用 PowerShell 7 執行時只做安裝檔並顯示警告，那個安裝檔不能發布。
+- 發布時安裝檔與小檔要一起上傳，步驟在 `docs/development.zh-Hant.md`。
+
+### 測試版與檢查
+
+- `pack.ps1 -Test` 加上編譯常數 `UPDATE_TEST`，可以用 `-PublicKey` 換公鑰。只有測試版會從環境變數讀網址、縮短等待時間、指定閒置與全螢幕的判斷結果，也只有它允許 http 與別的 `TASKBARPOP_HOME`。正式版的 `TaskbarPop.dll` 裡沒有這些環境變數的名稱。
+- `scripts/verify-update.ps1` 打包 9.0.0 與 9.0.1 兩個測試版，在看不見的桌面用本機的伺服器檢查：真的更新、立即更新後再打開設定視窗、取消、安裝檔被改過、裝不了的兩種情況、換到一半斷電、換好之後 `app-old` 還被占用、解除安裝，以及點群組的那條路載入哪些元件。包含打包約四分鐘，不影響前景，不連外部網路。
 
 ## 程式圖示
 

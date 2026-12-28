@@ -54,6 +54,7 @@ public sealed class RequestPipeTests : IDisposable
     [Theory]
     [InlineData("")]
     [InlineData("hello")]
+    [InlineData("update-now\t")]
     [InlineData("group\t12")]
     [InlineData("group\t12\t")]
     [InlineData("group\tx\tdev")]
@@ -71,6 +72,27 @@ public sealed class RequestPipeTests : IDisposable
         Assert.Equal(new PopRequest("dev", default, RequestKind.Settings), Next());
         Assert.Equal(new PopRequest(null, default, RequestKind.Settings), Next());
     }
+
+    [Fact]
+    public void Update_requests_arrive()
+    {
+        Listen();
+        PopRequest[] requests = [PopRequest.CheckUpdate, PopRequest.UpdateNow, PopRequest.CancelUpdate];
+
+        foreach (var request in requests)
+            Assert.Equal(Environment.ProcessId, RequestPipe.Send(_name, request));
+
+        Assert.Equal([RequestKind.CheckUpdate, RequestKind.UpdateNow, RequestKind.CancelUpdate], requests.Select(_ => Next()?.Kind));
+    }
+
+    // verify-update.ps1 直接送出這些文字。
+    [Theory]
+    [InlineData("check-update", RequestKind.CheckUpdate)]
+    [InlineData("update-now", RequestKind.UpdateNow)]
+    [InlineData("cancel-update", RequestKind.CancelUpdate)]
+    [InlineData("exit", RequestKind.Exit)]
+    public void Requests_without_details_are_a_single_word(string text, object kind) =>
+        Assert.Equal(new PopRequest(null, default, (RequestKind)kind), PopRequest.Decode(text));
 
     [Fact]
     public void Group_id_survives_the_trip_even_with_a_tab()

@@ -10,6 +10,7 @@ using TaskbarPop.Core;
 using TaskbarPop.Host;
 using TaskbarPop.Settings;
 using TaskbarPop.UI;
+using TaskbarPop.Update;
 
 namespace TaskbarPop.Tests;
 
@@ -33,7 +34,7 @@ public sealed class LiveUpdateTests : IDisposable
         _home = new TestHome(_temp);
         _files = new SettingsFiles(
             _temp.File("groups.json"), _temp.File("settings.json"), _temp.File("shortcuts"), _temp.File("icons"), _temp.File("TaskbarPop.exe"),
-            _temp.File("start"));
+            _temp.File("start"), _temp.File(@"updates\state.json"));
         File.WriteAllText(_files.Exe, "");
         File.WriteAllText(_files.Groups, Groups);
     }
@@ -183,6 +184,92 @@ public sealed class LiveUpdateTests : IDisposable
             Assert.False(autoStart.IsChecked);
         });
     }
+
+    /* ---------- 更新 ---------- */
+
+    private void WriteUpdate(UpdateStatus status, int percent = 0) => new UpdateState
+    {
+        Status = status, Percent = percent, Manifest = new UpdateManifest("1.1.0", 2_000_000, new string('a', 64), "AAAA"),
+        LastChecked = DateTimeOffset.UtcNow,
+    }.Write(_files.UpdateState!);
+
+    private void RunUpdate(Action<SettingsWindow, TextBlock, Button> test) => Run(2, (window, page) => test(
+        window, (TextBlock)((GeneralPage)page).FindName("StatusText"), (Button)((GeneralPage)page).FindName("UpdateButton")));
+
+    [Fact]
+    public void Update_status_written_by_the_background_program_is_shown() => RunUpdate((_, status, button) =>
+    {
+        Assert.Equal(("還沒檢查過更新。", "檢查更新"), (status.Text, button.Content));
+
+        WriteUpdate(UpdateStatus.Checking);
+        Ui.Until(() => status.Text == "正在檢查更新…", "檢查中");
+        Assert.False(button.IsEnabled);
+
+        WriteUpdate(UpdateStatus.Ready);
+        Ui.Until(() => status.Text == "1.1.0 已下載，會在你沒用電腦時安裝。", "已下載");
+        Assert.Equal((true, "立即更新"), (button.IsEnabled, button.Content));
+
+        File.WriteAllText(_files.Settings, """{ "autoUpdate": "off" }""");
+        Ui.Until(() => status.Text == "有新版 1.1.0。", "在別處關掉自動更新");
+
+        File.Delete(_files.UpdateState!);
+        Ui.Until(() => status.Text == "還沒檢查過更新。", "狀態檔不見了");
+        Assert.False(_activated);
+    });
+
+    [Fact]
+    public void Download_progress_written_ten_times_in_a_row_keeps_updating() => RunUpdate((_, status, _) =>
+    {
+        var before = new HashSet<string>();
+        for (var i = 1; i <= 10; i++)
+        {
+            WriteUpdate(UpdateStatus.Downloading, i * 10);
+            // 和背景程式寫進度的間隔相同。
+            Ui.Wait(500);
+            if (i < 10)
+                before.Add(status.Text);
+        }
+        // 不能等到全部寫完才更新。
+        Assert.True(before.Count >= 5, string.Join("、", before));
+        Ui.Until(() => status.Text == "正在下載 1.1.0（100%）", "最後一次");
+    });
+
+    [Fact]
+    public void Last_status_is_shown_after_ten_writes_at_once() => RunUpdate((_, status, _) =>
+    {
+        for (var i = 1; i <= 10; i++)
+            WriteUpdate(UpdateStatus.Downloading, i * 9);
+
+        Ui.Until(() => status.Text == "正在下載 1.1.0（90%）", "最後一次");
+    });
+
+    [Fact]
+    public void Update_status_that_cannot_be_read_for_a_while_is_kept() => RunUpdate((_, status, _) =>
+    {
+        WriteUpdate(UpdateStatus.Ready);
+        Ui.Until(() => status.Text == "1.1.0 已下載，會在你沒用電腦時安裝。", "已下載");
+
+        WriteUpdate(UpdateStatus.InstallFailed);
+        using (new HeldFile(_files.UpdateState!, FileShare.None))
+        {
+            Ui.Wait(600);
+            Assert.Equal("1.1.0 已下載，會在你沒用電腦時安裝。", status.Text);
+        }
+
+        Ui.Until(() => status.Text == "1.1.0 沒有裝好。", "放開之後");
+    });
+
+    [Fact]
+    public void Update_status_is_not_followed_after_closing() => RunUpdate((window, status, _) =>
+    {
+        WriteUpdate(UpdateStatus.Ready);
+        // 已經收到變動、還沒通知時就關閉。
+        Ui.Wait(50);
+        window.Close();
+        Ui.Wait(600);
+
+        Assert.Equal("還沒檢查過更新。", status.Text);
+    });
 
     /* ---------- 釘選 ---------- */
 

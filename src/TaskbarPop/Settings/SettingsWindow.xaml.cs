@@ -28,6 +28,7 @@ internal sealed partial class SettingsWindow : Window
     private readonly Action? _startBackground;
     private readonly Func<IReadOnlyList<PopItem>> _listApps;
     private readonly Func<bool> _isForeground;
+    private readonly UpdateActions _updateActions;
     private readonly GroupsSession _session;
     private readonly StaThread _shell = new("TaskbarPop 圖示");
     private readonly AppIcons _icons;
@@ -54,16 +55,19 @@ internal sealed partial class SettingsWindow : Window
     /// <param name="themeKey">Windows 記錄深淺色的機碼。</param>
     /// <param name="listApps">列出已安裝的 App，在背景的 STA 執行緒呼叫。</param>
     /// <param name="isForeground">這個視窗是不是在前景；沒有指定時問 Windows。</param>
+    /// <param name="updateActions">一般頁的更新按鈕與連結要做的事；沒有指定時是真的。</param>
     public SettingsWindow(
         SettingsFiles files, Func<string, Task<PinState>> findPin, ITaskbarPin? taskbar = null,
         AutoStart? autoStart = null, string taskbandKey = TaskbandKey, string themeKey = PopTheme.PersonalizeKey,
-        Action? startBackground = null, Func<IReadOnlyList<PopItem>>? listApps = null, Func<bool>? isForeground = null)
+        Action? startBackground = null, Func<IReadOnlyList<PopItem>>? listApps = null, Func<bool>? isForeground = null,
+        UpdateActions? updateActions = null)
     {
         _files = files;
         _autoStart = autoStart ?? AutoStart.ForCurrentUser();
         (_taskbandKey, _themeKey) = (taskbandKey, themeKey);
         (_startBackground, _listApps) = (startBackground, listApps ?? AppCatalog.List);
         _isForeground = isForeground ?? (() => NativeMethods.GetForegroundWindow() == new WindowInteropHelper(this).Handle);
+        _updateActions = updateActions ?? UpdateActions.Real;
         _session = new GroupsSession(files, findPin, taskbar, _isForeground);
         _icons = new AppIcons(_shell);
         DataContext = _texts;
@@ -168,6 +172,7 @@ internal sealed partial class SettingsWindow : Window
     {
         base.OnGotKeyboardFocus(e);
         _welcome?.FocusIfDue();
+        _generalPage?.ReturnFocus();
     }
 
     protected override void OnDeactivated(EventArgs e)
@@ -197,6 +202,7 @@ internal sealed partial class SettingsWindow : Window
         foreach (var watch in _registry)
             watch.Dispose();
         _session.Close();
+        _generalPage?.Dispose();
         _look?.Dispose();
         base.OnClosed(e);
     }
@@ -275,7 +281,7 @@ internal sealed partial class SettingsWindow : Window
             default:
                 if (_generalPage is null)
                 {
-                    _generalPage = new GeneralPage(_session, _files, _autoStart, _look!, _texts);
+                    _generalPage = new GeneralPage(_session, _files, _autoStart, _look!, _texts, _updateActions);
                     _generalPage.Noticed += ShowNotice;
                 }
                 PageHost.Content = _generalPage;

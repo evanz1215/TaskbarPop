@@ -34,7 +34,13 @@ You can skip the last two and do them later in the settings window.
 
 TaskbarPop keeps running in the background and shows a blue icon with three white dots at the right end of the taskbar. Windows may hide it under “^”. Drag it out if you want to see it all the time.
 
-**To update,** run the new installer. Your groups, settings and pinned icons stay as they are.
+## Updates
+
+TaskbarPop connects to GitHub once a day to look for a new version. It downloads the new version and installs it once you've been away from the PC for 5 minutes and no full-screen app is open. Your groups, settings and pinned icons stay as they are. On a metered connection, it doesn't check or download on its own.
+
+- **To turn this off:** open the settings window, choose “General” and turn off “Update automatically”. TaskbarPop then doesn't go online on its own.
+- **To update right away:** choose “Check for updates” on the same page, then “Update now”. This also works when automatic updates are off.
+- **To update by hand:** download the installer from the [latest release](../../releases/latest) and run it. Do this once if you have version 1.0.0, which can't update itself. It also repairs TaskbarPop if the PC lost power during an update.
 
 ## Put a group on the taskbar
 
@@ -66,7 +72,7 @@ Changes are saved automatically and apply the next time you open a group.
 
 - **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group.
 - **Appearance:** choose the style, animation and theme, with a live preview.
-- **General:** choose the language, whether TaskbarPop starts with Windows and whether clicking an open app switches to its window.
+- **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically.
 
 If you rename a group that is already pinned, unpin it and pin it again to update its name on the taskbar.
 
@@ -108,7 +114,7 @@ Changes to apps show the next time you open the group. After you add, delete or 
 
 TaskbarPop backs up `groups.json` to `%USERPROFILE%\.taskbarpop\backups` before the settings window changes it. Comments and formatting in the file are lost when the settings window changes it.
 
-Style, animation, theme, language and what clicking an open app does are in `settings.json` in the same folder:
+Style, animation, theme, language, what clicking an open app does and automatic updates are in `settings.json` in the same folder:
 
 | Setting | Values |
 |---|---|
@@ -117,6 +123,7 @@ Style, animation, theme, language and what clicking an open app does are in `set
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `autoUpdate` | `on`, `off` |
 
 ## Uninstall
 

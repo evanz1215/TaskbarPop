@@ -232,6 +232,51 @@ public class PopSettingsTests
         Assert.Equal([path], Directory.GetFileSystemEntries(temp.Path));
     }
 
+    [Theory]
+    [InlineData(null, "Circle", "On")]
+    [InlineData("{ \"style\": \"fan\" }", "Fan", "On")]
+    [InlineData("{ \"style\": \"fan\", \"autoUpdate\": \"x\" }", "Fan", "On")]
+    [InlineData("{ \"style\": \"fan\", \"autoUpdate\": false }", "Fan", "On")]
+    [InlineData("{ \"style\": \"fan\", \"autoUpdate\": \"Off\" }", "Fan", "On")]
+    [InlineData("{ \"style\": \"fan\", \"autoUpdate\": \"on\" }", "Fan", "On")]
+    [InlineData("{ \"style\": \"fan\", \"autoUpdate\": \"off\" }", "Fan", "Off")]
+    [InlineData("{ \"style\": \"x\", \"autoUpdate\": \"off\" }", "Circle", "Off")]
+    [InlineData("{", "Circle", "On")]
+    public void Auto_update_is_read_separately_and_defaults_to_on(string? content, string style, string autoUpdate)
+    {
+        using var temp = new TempFolder();
+        var path = temp.File("settings.json");
+        if (content is not null)
+            File.WriteAllText(path, content);
+
+        Assert.Equal(
+            new PopSettings(Enum.Parse<PopStyle>(style), PopFeel.Soft, AutoUpdate: Enum.Parse<AutoUpdateChoice>(autoUpdate)),
+            PopSettings.Load(path));
+    }
+
+    [Theory]
+    [InlineData("On", "on")]
+    [InlineData("Off", "off")]
+    public void Saving_auto_update_changes_nothing_else_and_other_fields_keep_it(string choiceName, string stored)
+    {
+        using var temp = new TempFolder();
+        var path = temp.File("settings.json");
+        File.WriteAllText(path, """{ "style": "fan", "autoUpdate": "x", "note": { "字": [1, 2.0] }, "whenRunning": "launch" }""");
+
+        PopSettings.SaveAutoUpdate(path, Enum.Parse<AutoUpdateChoice>(choiceName));
+
+        Assert.Equal(
+            $$$"""{ "style": "fan", "autoUpdate": "{{{stored}}}", "note": { "字": [1, 2.0] }, "whenRunning": "launch" }""" + "\n",
+            File.ReadAllText(path));
+
+        PopSettings.SaveWhenRunning(path, RunningChoice.Switch);
+
+        Assert.Equal(
+            $$$"""{ "style": "fan", "autoUpdate": "{{{stored}}}", "note": { "字": [1, 2.0] }, "whenRunning": "switch" }""" + "\n",
+            File.ReadAllText(path));
+        Assert.Equal([path], Directory.GetFileSystemEntries(temp.Path));
+    }
+
     [Fact]
     public void Unreadable_file_is_not_mistaken_for_the_defaults()
     {

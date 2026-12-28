@@ -7,6 +7,7 @@ using System.Windows.Media.Imaging;
 using TaskbarPop.Core;
 using TaskbarPop.Settings;
 using TaskbarPop.UI;
+using TaskbarPop.Update;
 
 namespace TaskbarPop.Tests;
 
@@ -30,7 +31,7 @@ public sealed partial class SettingsLayoutTests : IDisposable
         _home = new TestHome(_temp);
         _files = new SettingsFiles(
             AppPaths.GroupsFile, AppPaths.SettingsFile, AppPaths.ShortcutsFolder, AppPaths.IconsFolder, _temp.File("TaskbarPop.exe"),
-            _temp.File("start"));
+            _temp.File("start"), _temp.File(@"updates\state.json"));
         File.WriteAllText(_files.Exe, "");
     }
 
@@ -146,6 +147,51 @@ public sealed partial class SettingsLayoutTests : IDisposable
             File.WriteAllText(_files.Groups, """{ "groups": [] }""");
             Ui.Until(() => ((UIElement)page.FindName("NoGroups")).IsVisible, "沒有群組");
             CheckSizes("no-groups", root);
+        }
+        AssertNoProblems();
+    });
+
+    /// <summary>一般頁的 11 種更新狀態；開關關掉時，下載好的新版不會自動安裝。</summary>
+    private static readonly (UpdateStatus Status, bool IsAutomatic)[] EveryUpdateStatus =
+        [.. Enum.GetValues<UpdateStatus>().Select(s => (s, true)), (UpdateStatus.Ready, false)];
+
+    [Theory]
+    [MemberData(nameof(EveryLanguage))]
+    public void Every_update_status_fits(string language) => Ui.Run(() =>
+    {
+        Prepare(language);
+        Assert.Equal(11, EveryUpdateStatus.Length);
+        using (var screen = new SettingsScreen(_files, width: 720, height: 520))
+        {
+            var root = (FrameworkElement)screen.Window.Content;
+            var general = screen.General();
+            var automatic = (ToggleButton)general.FindName("AutoUpdateSwitch");
+            var shown = new List<string>();
+            foreach (var (status, isAutomatic) in EveryUpdateStatus)
+            {
+                automatic.IsChecked = isAutomatic;
+                new UpdateState
+                {
+                    Status = status, Manifest = new UpdateManifest("1.10.12", 2_000_000, new string('a', 64), "AAAA"), Percent = 100,
+                    LastChecked = new DateTimeOffset(new DateTime(2026, 12, 27, 22, 58, 0, DateTimeKind.Local)),
+                }.Write(_files.UpdateState!);
+                general.Refresh();
+                foreach (var (width, height) in new[] { (720, 520), (900, 640) })
+                {
+                    (screen.Window.Width, screen.Window.Height) = (width, height);
+                    Ui.Settle();
+                    SettingsScreen.All<ScrollViewer>(general).First().ScrollToEnd();
+                    Ui.Settle();
+                    _case = $"{language}-{width}x{height}";
+                    Check($"update-{status}{(isAutomatic ? "" : "-off")}", root);
+                    // 整列都捲得到，上面的檢查才看得到它。
+                    var row = (Border)general.FindName("VersionRow");
+                    Assert.Equal(row.ActualHeight, Shown(row, root).Height, 0.6);
+                }
+                shown.Add(((TextBlock)general.FindName("StatusText")).Text);
+            }
+            // 有新版，以及已下載而開關關著，是同一句。
+            Assert.Equal(10, shown.Distinct().Count());
         }
         AssertNoProblems();
     });
