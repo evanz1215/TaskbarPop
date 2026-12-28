@@ -2,18 +2,21 @@
 
 <#
 .SYNOPSIS
-用暫存設定檔實際操作設定視窗與背景啟動：背景啟動後第一次點擊的反應時間、打開設定視窗的各個入口、--exit、拖曳與鍵盤操作、主題的實際顏色、設定視窗開著時展開的流暢度、右下角的圖示，以及換語言。各頁面的細節由 cargo test 檢查。約需一分半鐘，過程中右下角會暫時多一個 TaskbarPop 圖示，請不要動滑鼠和鍵盤。等電腦閒置 10 秒、前景也不是全螢幕程式才開始；等 5 分鐘還等不到就不執行，用結束代碼 2 離開（檢查有失敗是 1）。在看不見的桌面執行時不等，也不送出按鍵與滑鼠，需要它們的項目會失敗，只用來先試腳本。
+用暫存設定檔實際操作設定視窗與背景啟動：背景啟動後第一次點擊的反應時間、打開設定視窗的各個入口、--exit、拖曳與鍵盤操作、主題的實際顏色、設定視窗開著時展開的流暢度、右下角的圖示，以及換語言。各頁面的細節由 cargo test 檢查。約需兩分鐘，過程中右下角會暫時多一個 TaskbarPop 圖示，請不要動滑鼠和鍵盤。等電腦閒置 10 秒、前景也不是全螢幕程式才開始；等 5 分鐘還等不到就不執行，用結束代碼 2 離開（檢查有失敗是 1）。在看不見的桌面執行時不等，也不送出按鍵與滑鼠，需要它們的項目會失敗，只用來先試腳本。
 .PARAMETER Exe
 要檢查的 TaskbarPop.exe，旁邊要有 TaskbarPopSettings.exe。
 .PARAMETER Screenshots
 設定視窗的截圖要存到哪個資料夾；不填就不截圖。
 .PARAMETER BackgroundOnly
 只檢查右下角的圖示會不會出現、重新放上與消失，約需十秒。不開視窗、不碰前景，所以不等電腦閒置，執行時可以照常用電腦。
+.PARAMETER LanguageOnly
+只檢查換語言。會開視窗、搶走前景，所以一樣等電腦閒置。
 #>
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\target\release\TaskbarPop.exe'),
     [string]$Screenshots,
-    [switch]$BackgroundOnly
+    [switch]$BackgroundOnly,
+    [switch]$LanguageOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -229,8 +232,11 @@ function Check-IconMenu {
 # 設定視窗與背景程式都不重新啟動。
 function Check-Language {
     Write-Host '--- 換語言'
+    $env:TASKBARPOP_TRAY = '1'
     Write-Groups
     Write-Settings '{ "language": "zh-Hant" }'
+    # 本來就有設定捷徑時，換語言才會改它的名稱。
+    $null = Invoke-Pop '--install', '--no-open'
     $process = Start-Pop '--background'
     $icon = Wait-Icon $process
     # 背景程式要先用過中文，之後的英文才看得出是重讀來的。
@@ -427,17 +433,15 @@ $env:TASKBARPOP_TRACE = '1'
 # 檢查圖示時才放。
 $env:TASKBARPOP_TRAY = $null
 try {
-    if (-not $BackgroundOnly) {
+    if (-not $BackgroundOnly -and -not $LanguageOnly) {
         Check-Start
         Check-Entries
         Check-Pages
         Write-Settings '{ "language": "zh-Hant" }'
     }
-    Check-Icon
-    if (-not $BackgroundOnly) {
-        Check-IconMenu
-        Check-Language
-    }
+    if (-not $LanguageOnly) { Check-Icon }
+    if (-not $BackgroundOnly -and -not $LanguageOnly) { Check-IconMenu }
+    if (-not $BackgroundOnly) { Check-Language }
     Check '沒有錯誤記錄' (-not (Test-Path (Join-Path $temp 'error.log')))
 }
 finally {
