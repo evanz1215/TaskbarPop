@@ -138,6 +138,10 @@ internal static class ShortcutWriter
     private static bool PointsTo(string path, string exePath) =>
         string.Equals(Read(path).Target, exePath, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>這個 AppUserModelID 的群組捷徑的路徑，不管檔名；沒有時是 null。</summary>
+    public static string? Find(string folder, string appId) =>
+        OwnGroups(folder).Where(own => AppUserModelIdFor(own.GroupId) == appId).Select(own => own.Path).FirstOrDefault();
+
     /// <summary>群組有沒有 TaskbarPop 產生的捷徑，不管檔名。</summary>
     public static bool Exists(string folder, string groupId) => GroupIds(folder).Contains(groupId);
 

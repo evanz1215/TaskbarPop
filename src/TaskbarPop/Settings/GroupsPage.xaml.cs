@@ -140,7 +140,7 @@ internal sealed partial class GroupsPage : UserControl
         if (PinBox.IsChecked == true)
             _session.RequestPin();
         else
-            _session.ExplainUnpinning();
+            _session.Unpin();
         // 勾選只反映工作列的實際情況，沒有改成時要回到原本的樣子。
         ShowPin();
     }

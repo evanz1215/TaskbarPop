@@ -18,6 +18,12 @@ internal interface ITaskbarPin
 
     /// <summary>要在 UI 執行緒呼叫，而且視窗要在前景。使用者按「是」或已經釘選時是 true。</summary>
     Task<bool> RequestAsync();
+
+    /// <summary>能不能由程式取消釘選。只有 Windows 10 的做法可以。</summary>
+    bool CanUnpin => false;
+
+    /// <summary>取消釘選這個識別碼的群組；本來就沒有釘選時也是 true。CanUnpin 是 false 時不能呼叫。</summary>
+    Task<bool> UnpinAsync(string appId) => throw new NotSupportedException();
 }
 
 /// <summary>

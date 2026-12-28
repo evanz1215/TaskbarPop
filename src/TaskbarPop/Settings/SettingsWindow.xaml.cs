@@ -46,7 +46,13 @@ internal sealed partial class SettingsWindow : Window
 
     /// <param name="startBackground">有給時，還沒有 groups.json 就先顯示歡迎畫面；已經有的話直接呼叫。</param>
     public SettingsWindow(Action? startBackground = null)
-        : this(SettingsFiles.ForCurrentUser(), TaskbarLocator.PinStateAsync, new TaskbarPin(), startBackground: startBackground)
+        : this(startBackground, Windows10Pin.IsNeeded ? new Windows10Pin(AppPaths.StartMenuFolder, Windows10Pin.PinnedFolder) : null)
+    {
+    }
+
+    private SettingsWindow(Action? startBackground, Windows10Pin? windows10)
+        : this(SettingsFiles.ForCurrentUser(), windows10 is null ? TaskbarLocator.PinStateAsync : windows10.PinStateAsync,
+            windows10 is null ? new TaskbarPin() : windows10, startBackground: startBackground)
     {
     }
 

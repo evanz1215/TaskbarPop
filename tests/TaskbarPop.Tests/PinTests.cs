@@ -859,6 +859,45 @@ public sealed class PinTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Unticking_removes_the_icon_when_windows_lets_programs_do_it(bool succeeds)
+    {
+        _found = PinState.Pinned;
+        _taskbar.CanUnpin = true;
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _taskbar.UnpinAnswer = answer.Task;
+        PutInStartMenu("dev", "開發");
+        Run((session, page) =>
+        {
+            Box(page).IsChecked = false;
+
+            // 等的時候不能再按，也不是在等使用者確認。
+            Assert.Equal([ShortcutWriter.AppUserModelIdFor("dev")], _taskbar.Unpinned);
+            Assert.True(Box(page).IsChecked);
+            Assert.False(Box(page).IsEnabled);
+            Assert.False(ShowsWaiting(page));
+
+            if (succeeds)
+            {
+                _found = PinState.NotPinned;
+                answer.SetResult(true);
+            }
+            else
+            {
+                answer.SetException(new COMException("測試", unchecked((int)0x80004005)));
+            }
+            Ui.Until(() => Box(page).IsEnabled, "取消釘選做完");
+            Rebuilt(session);
+
+            Assert.Equal(!succeeds, Box(page).IsChecked);
+            Assert.Equal(succeeds ? [] : ["Windows 不讓程式取消釘選。請在工作列的圖示上按右鍵，選「從工作列取消釘選」。"], Texts);
+            Assert.Empty(_taskbar.Requested);
+            Assert.Equal(["開發.lnk"], StartMenu());
+        });
+    }
+
     [Fact]
     public void Box_is_disabled_for_an_empty_group_and_when_the_state_is_unknown() => Run((session, page) =>
     {

@@ -20,6 +20,20 @@ internal sealed class FakePin : ITaskbarPin
 
     public List<TaskCompletionSource<bool>> Answers { get; } = [];
 
+    public bool CanUnpin { get; set; }
+
+    /// <summary>依序取消釘選的 AppUserModelID。</summary>
+    public List<string> Unpinned { get; } = [];
+
+    /// <summary>取消釘選的結果；丟例外的測試換成失敗的 Task。</summary>
+    public Task<bool> UnpinAnswer { get; set; } = Task.FromResult(true);
+
+    public Task<bool> UnpinAsync(string appId)
+    {
+        Unpinned.Add(appId);
+        return UnpinAnswer;
+    }
+
     public void UseAppId(string appId) => AppIds.Add(appId);
 
     public Task<bool> RequestAsync()

@@ -43,6 +43,7 @@ internal sealed class GroupsSession
     private bool _hasShortcut;
     private int _pinChecks;
     private string? _pinning;
+    private bool _unpinning;
     private (string GroupId, long At)? _justPinned;
     private long? _followFrom;
     private bool _followed;
@@ -98,7 +99,7 @@ internal sealed class GroupsSession
     public bool CanPutOnTaskbar => CanRequestPin && _files.StartMenu is not null;
 
     /// <summary>選到的群組正在請 Windows 釘選。</summary>
-    public bool IsPinning => _pinning is not null && _pinning == SelectedId;
+    public bool IsPinning => !_unpinning && _pinning is not null && _pinning == SelectedId;
 
     /// <summary>現在能不能勾選或取消「顯示在工作列」。同時只能有一個請求，所以別組在請求時也不能。</summary>
     public bool CanChangePin =>
@@ -472,9 +473,38 @@ internal sealed class GroupsSession
         return false;
     }
 
-    /// <summary>使用者取消勾選「顯示在工作列」時呼叫：Windows 沒有取消釘選的方法，只能說明怎麼做。</summary>
-    public void ExplainUnpinning() =>
-        Notify(Texts.Current.CannotUnpin);
+    /// <summary>使用者取消勾選「顯示在工作列」時呼叫。Windows 沒有取消釘選的方法，或沒有成功時，說明怎麼自己取消。</summary>
+    // async void：意料外的例外會交給 DispatcherUnhandledException 記錄並顯示。
+    public async void Unpin()
+    {
+        if (_pinRequest is not { CanUnpin: true })
+        {
+            Notify(Texts.Current.CannotUnpin);
+            return;
+        }
+        if (!CanChangePin || SelectedId is not { } groupId)
+            return;
+        (_pinning, _unpinning) = (groupId, true);
+        PinChanged?.Invoke();
+        var unpinned = await _pinRequest.UnpinAsync(groupId);
+        (_pinning, _unpinning) = (null, false);
+        if (_closed)
+            return;
+        if (unpinned)
+        {
+            if (_justPinned?.GroupId == groupId)
+                _justPinned = null;
+            if (SelectedId == groupId)
+                Pin = PinState.NotPinned;
+            FollowTaskbar();
+        }
+        else
+        {
+            Notify(Texts.Current.CannotUnpin);
+        }
+        PinChanged?.Invoke();
+        CheckPin();
+    }
 
     private async Task<bool> PinAsync(PopGroup group, Func<string> noAnswer, Action? pinnedLate)
     {
