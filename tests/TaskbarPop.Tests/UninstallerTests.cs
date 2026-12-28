@@ -91,6 +91,31 @@ public sealed class UninstallerTests : IDisposable
     }
 
     [Fact]
+    public void Group_icons_from_own_images_are_removed() => Sta.Run(() =>
+    {
+        Install();
+        GroupIcon.WriteCustom(Path.Combine(Icons, "own.ico"), TestImages.Solid(System.Windows.Media.Colors.Red));
+
+        Assert.Equal(0, Uninstall());
+
+        Assert.False(Directory.Exists(Icons));
+    });
+
+    [Fact]
+    public void Group_icons_from_older_versions_are_removed() => Sta.Run(() =>
+    {
+        Install();
+        var path = Path.Combine(Icons, "dev.ico");
+        // 1.2.0 以前的檔案最後面沒有記號。
+        File.WriteAllBytes(path, File.ReadAllBytes(path)[..^1]);
+        Assert.False(GroupIcon.IsMarked(File.ReadAllBytes(path)));
+
+        Assert.Equal(0, Uninstall());
+
+        Assert.False(Directory.Exists(Icons));
+    });
+
+    [Fact]
     public void Downloaded_updates_are_removed_with_their_folder() => Sta.Run(() =>
     {
         DownloadUpdate();

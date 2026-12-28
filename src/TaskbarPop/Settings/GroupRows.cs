@@ -27,6 +27,9 @@ internal sealed class GroupRow(PopGroup group, AppIcons icons) : INotifyProperty
     /// <summary>前四個 App，和工作列上的群組圖示相同。</summary>
     public IReadOnlyList<AppIcon> Icons { get; } = [.. group.Items.Take(4).Select(icons.For)];
 
+    /// <summary>自訂的圖示；它是空的時候顯示前四個 App。</summary>
+    public AppIcon OwnIcon { get; } = icons.ForGroup(group);
+
     /// <summary>換語言時呼叫。</summary>
     public void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
 }
@@ -63,6 +66,8 @@ internal sealed class ItemRow(int index, PopItem item, AppIcon icon) : INotifyPr
             Refresh();
         }
     }
+
+    public string IconLabel => Texts.Current.ChangeIconOf(Name);
 
     public string AdminLabel => Texts.Current.AlwaysRunAppAsAdmin(Name);
 

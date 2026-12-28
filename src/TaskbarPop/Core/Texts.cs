@@ -93,6 +93,13 @@ internal sealed class Texts(Messages messages)
     public string Reorder(string app) => Say([(nameof(app), app)]);
     public string Remove(string app) => Say([(nameof(app), app)]);
     public string AlwaysRunAppAsAdmin(string app) => Say([(nameof(app), app)]);
+    public string ChangeIcon => Say();
+    public string ChangeGroupIcon => Say();
+    public string ChangeIconOf(string app) => Say([(nameof(app), app)]);
+    public string ChooseImage => Say();
+    public string RestoreIcon => Say();
+    public string ImagesAndPrograms => Say();
+    public string IconNotChanged(string file) => Say([(nameof(file), file)]);
     public string NotAllAdded(int max, int left) => Say([(nameof(max), max), (nameof(left), left)], left);
 
     /* ---------- 加入 App 的面板 ---------- */

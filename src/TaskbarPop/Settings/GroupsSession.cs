@@ -265,6 +265,56 @@ internal sealed class GroupsSession
         return true;
     }
 
+    /// <summary>
+    /// 把群組或其中一個 App 的圖示換成使用者選的檔案。不能用時用 Noticed 通知，原本的圖示不變。
+    /// 複製圖片時群組可能又改了，所以複製完再找一次位置；已經不在就不換。
+    /// </summary>
+    /// <param name="item">null 是換群組的圖示。</param>
+    /// <param name="index">選檔案時 App 的位置。</param>
+    public async Task ChangeIconAsync(PopGroup group, PopItem? item, int index, string file)
+    {
+        string icon;
+        try
+        {
+            icon = await _shortcuts.ImportIcon(file);
+        }
+        // 圖片解碼與 Shell 的例外種類無法逐一列出。
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex);
+            if (!_closed)
+                Notify(Texts.Current.IconNotChanged(Path.GetFileName(file)));
+            return;
+        }
+        if (!_closed)
+            SetIcon(group, item, index, icon);
+    }
+
+    /// <summary>恢復原本的圖示；參數和 ChangeIconAsync 相同。</summary>
+    public void RestoreIcon(PopGroup group, PopItem? item, int index) => SetIcon(group, item, index, null);
+
+    private void SetIcon(PopGroup group, PopItem? item, int index, string? icon)
+    {
+        if (Find(group.Id) is not { } now)
+            return;
+        if (item is null)
+        {
+            if (!_document!.SetIcon(now.Id, icon))
+                return;
+        }
+        else
+        {
+            // 手寫的設定檔可以有重複的 App，先看原本的位置。
+            var at = Enumerable.Range(0, now.Items.Count).OrderBy(i => i != index)
+                .Where(i => now.Items[i].AppId == item.AppId && now.Items[i].Path == item.Path)
+                .Select(i => (int?)i).FirstOrDefault();
+            if (at is not { } found || !_document!.SetIcon(now.Id, found, icon))
+                return;
+        }
+        Edited();
+        Changed?.Invoke();
+    }
+
     /// <param name="to">移動後的位置。</param>
     /// <returns>位置超出範圍或沒有移動時回 false。</returns>
     public bool MoveItem(int from, int to)
@@ -697,7 +747,7 @@ internal sealed class GroupsSession
 
     private void Notify(string text, Action? undo = null) => Noticed?.Invoke(new Notice(text, undo));
 
-    /// <summary>會影響捷徑與群組圖示的內容：群組名稱與前四個 App。空群組的捷徑只會留著或刪掉，所以只看 id。</summary>
+    /// <summary>會影響捷徑與群組圖示的內容：群組名稱、前四個 App 與自訂的圖示。空群組的捷徑只會留著或刪掉，所以只看 id。</summary>
     private sealed record ShortcutContent(string Names, string Icons, string Empty)
     {
         public static ShortcutContent Of(IReadOnlyList<PopGroup> groups)
@@ -705,7 +755,7 @@ internal sealed class GroupsSession
             var used = groups.Where(g => g.Items.Count > 0).ToList();
             return new ShortcutContent(
                 string.Join('\n', used.Select(g => $"{g.Id}\t{g.Name}")),
-                string.Join('\n', used.Select(g => $"{g.Id}\t{string.Join('\t', g.Items.Take(4).Select(i => i.AppId ?? i.Path))}")),
+                string.Join('\n', used.Select(g => $"{g.Id}\t{g.Icon}\t{string.Join('\t', g.Items.Take(4).Select(i => $"{i.AppId ?? i.Path}\t{i.Icon}"))}")),
                 string.Join('\n', groups.Where(g => g.Items.Count == 0).Select(g => g.Id)));
         }
     }

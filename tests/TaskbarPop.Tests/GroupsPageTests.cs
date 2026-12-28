@@ -23,6 +23,7 @@ public sealed class GroupsPageTests : IDisposable
     private readonly SettingsFiles _files;
     private readonly List<string> _notices = [];
     private Func<IReadOnlyList<string>> _choose = () => [];
+    private string? _image;
 
     public GroupsPageTests()
     {
@@ -47,7 +48,7 @@ public sealed class GroupsPageTests : IDisposable
         var session = new GroupsSession(_files, _ => Task.FromResult(PinState.Unknown));
         session.Open();
         session.Noticed += n => _notices.Add(n.Text);
-        var page = new GroupsPage(session, _files, new AppIcons(new StaThread("測試")), new LiveTexts()) { ChooseFiles = _ => _choose() };
+        var page = new GroupsPage(session, _files, new AppIcons(new StaThread("測試")), new LiveTexts()) { ChooseFiles = _ => _choose(), ChooseImage = _ => _image };
         page.Noticed += n => _notices.Add(n.Text);
         page.Measure(new Size(680, 560));
         page.Arrange(new Rect(0, 0, 680, 560));
@@ -246,6 +247,58 @@ public sealed class GroupsPageTests : IDisposable
         var icon = GroupIcon.Render([], 32);
 
         Assert.Equal(TestImages.At(icon, 16, 16), ((SolidColorBrush)tile.Background).Color);
+    });
+
+    private static void Choose(ContextMenu menu, int index) =>
+        ((MenuItem)menu.Items[index]!).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+    [Fact]
+    public void App_and_group_icons_can_be_changed_and_restored() => Run(2, (page, session) =>
+    {
+        File.WriteAllBytes(_temp.File("red.png"), Raster.EncodePng(TestImages.Solid(Colors.Red, 64)));
+        _image = _temp.File("red.png");
+        var tile = All<Border>(Named<ListBox>(page, "GroupList")).Single(b => b.Name == "Tile");
+        Assert.Equal(Visibility.Visible, tile.Visibility);
+
+        var menu = page.IconMenu(session.Selected!, session.Selected!.Items[1], 1);
+        Assert.False(((MenuItem)menu.Items[1]!).IsEnabled);
+        Choose(menu, 0);
+        Ui.Until(() => session.Selected!.Items[1].Icon is not null, "換 App 的圖示");
+        Assert.Null(session.Selected!.Items[0].Icon);
+        page.UpdateLayout();
+        var icon = All<IconImage>(Named<ItemsControl>(page, "ItemList")).ElementAt(1);
+        Ui.Until(() => icon.Source is not null, "圖示載入");
+        Assert.Equal(Colors.Red, TestImages.At((System.Windows.Media.Imaging.BitmapSource)icon.Source, 24, 24));
+
+        Choose(page.IconMenu(session.Selected!, null, 0), 0);
+        Ui.Until(() => session.Selected!.Icon is not null, "換群組的圖示");
+        page.UpdateLayout();
+        foreach (var part in new DependencyObject[] { Named<ListBox>(page, "GroupList"), Named<Button>(page, "GroupIconButton") })
+            Ui.Until(() => All<Border>(part).Single(b => b.Name == "Tile").Visibility == Visibility.Collapsed, "只顯示自訂的圖");
+
+        menu = page.IconMenu(session.Selected!, session.Selected!.Items[1], 1);
+        Assert.True(((MenuItem)menu.Items[1]!).IsEnabled);
+        Choose(menu, 1);
+        Choose(page.IconMenu(session.Selected!, null, 0), 1);
+        Assert.Null(session.Selected!.Items[1].Icon);
+        Assert.Null(session.Selected!.Icon);
+        Assert.Empty(_notices);
+    });
+
+    [Fact]
+    public void Canceling_or_choosing_something_else_than_an_image_keeps_the_icon() => Run(1, (page, session) =>
+    {
+        Choose(page.IconMenu(session.Selected!, null, 0), 0);
+        Assert.False(page.IsBrowsing);
+        File.WriteAllText(_temp.File("note.png"), "不是圖片");
+        _image = _temp.File("note.png");
+
+        Choose(page.IconMenu(session.Selected!, null, 0), 0);
+        Ui.Until(() => _notices.Count > 0, "提示");
+
+        Assert.Equal(["無法使用「note.png」，圖示沒有改變。"], _notices);
+        Assert.Null(session.Selected!.Icon);
+        Assert.False(Directory.Exists(AppPaths.CustomIconsFolder));
     });
 
     [Fact]

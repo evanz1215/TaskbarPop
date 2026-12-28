@@ -4,7 +4,40 @@
              xmlns:local="clr-namespace:TaskbarPop.Settings"
              Focusable="False">
     <UserControl.Resources>
-        <ResourceDictionary Source="SettingsStyles.xaml" />
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="SettingsStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- 群組的圖示，和工作列上的相同：有自訂的就只顯示那張圖，沒有時是前四個 App。 -->
+            <DataTemplate x:Key="GroupTile" DataType="{x:Type local:GroupRow}">
+                <Grid Width="30" Height="30">
+                    <!-- 和工作列上的群組圖示（GroupIcon）一樣固定用深色底。 -->
+                    <Border x:Name="Tile" Padding="2" CornerRadius="6" BorderThickness="1" Visibility="Collapsed"
+                            Background="#2C2C2C"
+                            BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
+                        <ItemsControl ItemsSource="{Binding Icons}" Focusable="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Rows="2" Columns="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type local:AppIcon}">
+                                    <Image Source="{Binding Image}" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                    <Image x:Name="OwnIcon" Source="{Binding OwnIcon.Image}" RenderOptions.BitmapScalingMode="HighQuality" />
+                </Grid>
+                <DataTemplate.Triggers>
+                    <DataTrigger Binding="{Binding OwnIcon.Image}" Value="{x:Null}">
+                        <Setter TargetName="Tile" Property="Visibility" Value="Visible" />
+                    </DataTrigger>
+                </DataTemplate.Triggers>
+            </DataTemplate>
+        </ResourceDictionary>
     </UserControl.Resources>
     <Grid>
         <Grid.RowDefinitions>
@@ -61,23 +94,7 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <!-- 和工作列上的群組圖示（GroupIcon）一樣固定用深色底。 -->
-                                    <Border x:Name="Tile" Width="30" Height="30" Padding="2" CornerRadius="6" BorderThickness="1" VerticalAlignment="Center"
-                                            Background="#2C2C2C"
-                                            BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
-                                        <ItemsControl ItemsSource="{Binding Icons}" Focusable="False">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <UniformGrid Rows="2" Columns="2" />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate DataType="{x:Type local:AppIcon}">
-                                                    <Image Source="{Binding Image}" Width="11" Height="11" RenderOptions.BitmapScalingMode="HighQuality" />
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </Border>
+                                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource GroupTile}" VerticalAlignment="Center" Focusable="False" />
                                     <StackPanel Grid.Column="1" Margin="10,0,0,0">
                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" LineHeight="21" TextTrimming="CharacterEllipsis" />
                                         <TextBlock Text="{Binding Count}" LineHeight="18" TextWrapping="Wrap" Style="{StaticResource Small}" />
@@ -118,18 +135,22 @@
                                 </Grid.RowDefinitions>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="{Binding Now.GroupName}" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                <local:NameBox x:Name="GroupName" Grid.Column="1" Margin="8,0" MaxLength="40" VerticalAlignment="Center"
+                                <Button x:Name="GroupIconButton" Style="{StaticResource IconButton}" Width="38" Height="38" Margin="-4,-3,8,-3"
+                                        ContentTemplate="{StaticResource GroupTile}" ToolTip="{Binding Now.ChangeIcon}"
+                                        AutomationProperties.Name="{Binding Now.ChangeGroupIcon}" Click="OnGroupIcon" />
+                                <TextBlock Grid.Column="1" Text="{Binding Now.GroupName}" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <local:NameBox x:Name="GroupName" Grid.Column="2" Margin="8,0" MaxLength="40" VerticalAlignment="Center"
                                                AutomationProperties.Name="{Binding Now.GroupName}" Edited="OnGroupNameEdited" Renamed="OnGroupRenamed" />
-                                <Button Grid.Column="2" Style="{StaticResource IconButton}" ToolTip="{Binding Now.DeleteGroup}"
+                                <Button Grid.Column="3" Style="{StaticResource IconButton}" ToolTip="{Binding Now.DeleteGroup}"
                                         AutomationProperties.Name="{Binding Now.DeleteGroup}" Click="OnRemoveGroup">
                                     <local:Glyph Text="&#xE74D;" />
                                 </Button>
                                 <!-- Windows 不支援由程式釘選時不顯示，改用上面的 PinInfo。 -->
-                                <WrapPanel x:Name="PinRow" Grid.Row="1" Grid.ColumnSpan="3" Margin="0,8,0,0" Visibility="Collapsed">
+                                <WrapPanel x:Name="PinRow" Grid.Row="1" Grid.ColumnSpan="4" Margin="0,8,0,0" Visibility="Collapsed">
                                     <CheckBox x:Name="PinBox" Content="{Binding Now.ShowOnTaskbar}" Margin="0,0,12,0" VerticalAlignment="Center" ToolTipService.ShowOnDisabled="True"
                                               Checked="OnPinSwitched" Unchecked="OnPinSwitched">
                                         <CheckBox.ContentTemplate>
@@ -167,8 +188,12 @@
                                                             PreviewMouseMove="OnGripMoved" PreviewMouseLeftButtonUp="OnGripReleased" LostMouseCapture="OnGripLost">
                                                         <local:Glyph Text="&#xE76F;" />
                                                     </Button>
-                                                    <local:IconImage Grid.Column="1" Width="24" Height="24" Margin="8,0" Source="{Binding Icon.Image}" IsPale="{Binding Icon.IsPale}"
-                                                           RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    <Button x:Name="ChangeIcon" Grid.Column="1" Style="{StaticResource IconButton}" Margin="4,0"
+                                                            ToolTip="{Binding DataContext.Now.ChangeIcon, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            AutomationProperties.Name="{Binding IconLabel}" Click="OnItemIcon">
+                                                        <local:IconImage Width="24" Height="24" Source="{Binding Icon.Image}" IsPale="{Binding Icon.IsPale}"
+                                                                         RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    </Button>
                                                     <local:NameBox Grid.Column="2" VerticalAlignment="Center" 
                                                                    AutomationProperties.Name="{Binding DataContext.Now.DisplayName, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                                    Background="Transparent" BorderBrush="Transparent"

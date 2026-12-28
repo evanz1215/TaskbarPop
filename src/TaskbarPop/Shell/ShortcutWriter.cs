@@ -43,7 +43,10 @@ internal static class ShortcutWriter
         foreach (var group in groups)
         {
             var iconPath = Path.Combine(iconsFolder, $"{group.Id}.ico");
-            GroupIcon.Write(iconPath, group.Items.Take(4).Select(item => ShellIcon.Load(item, GroupIcon.SourceSize)).ToList());
+            if (CustomIcons.Load(group.Icon, CustomIcons.Side) is { } custom)
+                GroupIcon.WriteCustom(iconPath, custom);
+            else
+                GroupIcon.Write(iconPath, group.Items.Take(4).Select(item => ShellIcon.Load(item, GroupIcon.SourceSize)).ToList());
 
             var path = AvailablePath(shortcutsFolder, names[group.Id], group.Id, isKept);
             Write(path, group.Id, exePath, iconPath);

@@ -65,6 +65,9 @@ internal sealed class ShortcutUpdater(SettingsFiles files)
         }
     }
 
+    /// <summary>複製使用者選的圖片，回傳檔名；例外和 CustomIcons.Import 相同。排在同一個執行緒，關閉視窗前也會等它。</summary>
+    public Task<string> ImportIcon(string file) => _thread.Run(() => CustomIcons.Import(file));
+
     public Task<bool> HasShortcut(string groupId) => _thread.Run(() => ShortcutWriter.Exists(files.Shortcuts, groupId));
 
     /// <summary>沒有釘選成功：把上次 Update 新放進開始功能表的捷徑移除，原本就有的留著。例外和 Update 相同。</summary>

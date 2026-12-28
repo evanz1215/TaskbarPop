@@ -4,7 +4,7 @@ using System.Windows.Media.Imaging;
 
 namespace TaskbarPop.Shell;
 
-/// <summary>群組圖示：深色圓角底加上前四個 App 的 2×2 圖示。</summary>
+/// <summary>群組圖示：深色圓角底加上前四個 App 的 2×2 圖示，或是使用者自己選的圖片。</summary>
 internal static class GroupIcon
 {
     /// <summary>來源圖示的建議大小：256px 圖示裡每一格約 100px。</summary>
@@ -15,9 +15,20 @@ internal static class GroupIcon
     private static readonly Color Plate = Color.FromRgb(0x2C, 0x2C, 0x2C);
     private static readonly Color Edge = Color.FromRgb(0x4A, 0x4A, 0x4A);
 
-    public static void Write(string path, IReadOnlyList<BitmapSource> icons)
+    /// <summary>接在檔案最後面，讀圖示的程式不會看到。自訂的圖片看不出是誰做的，解除安裝時靠它分辨。</summary>
+    private static ReadOnlySpan<byte> Mark => "TaskbarPop group icon"u8;
+
+    public static void Write(string path, IReadOnlyList<BitmapSource> icons) => Write(path, size => Render(icons, size));
+
+    /// <summary>用使用者選的圖片，不加底板。</summary>
+    public static void WriteCustom(string path, BitmapSource image) => Write(path, size => CustomIcons.Fit(image, size));
+
+    /// <summary>內容是這裡產生的；1.2.0 以前的檔案沒有記號，會回 false。</summary>
+    public static bool IsMarked(byte[] content) => content.AsSpan().EndsWith(Mark);
+
+    private static void Write(string path, Func<int, BitmapSource> render)
     {
-        var images = Sizes.Select(size => EncodePng(Render(icons, size))).ToList();
+        var images = Sizes.Select(size => Raster.EncodePng(render(size))).ToList();
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
@@ -55,15 +66,6 @@ internal static class GroupIcon
         });
     }
 
-    private static byte[] EncodePng(BitmapSource image)
-    {
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
-        using var stream = new MemoryStream();
-        encoder.Save(stream);
-        return stream.ToArray();
-    }
-
     private static void WriteIco(BinaryWriter writer, List<byte[]> images)
     {
         writer.Write((ushort)0);
@@ -84,5 +86,6 @@ internal static class GroupIcon
         }
         foreach (var image in images)
             writer.Write(image);
+        writer.Write(Mark);
     }
 }

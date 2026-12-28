@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using TaskbarPop.Core;
 using TaskbarPop.Shell;
 using TaskbarPop.UI;
@@ -26,6 +27,8 @@ internal sealed class PreviewStage : Canvas
     private Scene? _scene;
     private IReadOnlyList<PopItem> _items = [];
     private IReadOnlyList<PopIcon> _icons = [];
+    private string? _ownIcon;
+    private BitmapSource? _ownImage;
     private TimeSpan? _startedAt;
 
     /// <param name="themeKey">Windows 記錄深淺色的機碼。</param>
@@ -82,13 +85,13 @@ internal sealed class PreviewStage : Canvas
             return;
         _scene = scene;
         IReadOnlyList<PopItem> items = [.. (group?.Items ?? []).Take(MaxApps)];
-        if (!items.SequenceEqual(_items))
+        if (!items.SequenceEqual(_items) || group?.Icon != _ownIcon)
         {
-            var icons = await _shell.Run(() => items.Select(LoadIcon).ToList());
+            var (icons, own) = await _shell.Run(() => (items.Select(LoadIcon).ToList(), CustomIcons.Load(group?.Icon, CustomIcons.Side)));
             // 載入時又要顯示別的內容，由那一次處理。
             if (!ReferenceEquals(scene, _scene))
                 return;
-            (_items, _icons) = (items, icons);
+            (_items, _icons, _ownIcon, _ownImage) = (items, icons, group?.Icon, own);
         }
         Stop();
         Draw(scene);
@@ -121,7 +124,8 @@ internal sealed class PreviewStage : Canvas
         if (scene.Group is null)
             return;
 
-        _groupIcon.Source = GroupIcon.Render([.. _icons.Select(i => i.Image)], PopRaster.EvenPixels(GroupIconSize, scale));
+        var pixels = PopRaster.EvenPixels(GroupIconSize, scale);
+        _groupIcon.Source = _ownImage is null ? GroupIcon.Render([.. _icons.Select(i => i.Image)], pixels) : CustomIcons.Fit(_ownImage, pixels);
         // 把這塊畫面當成一個螢幕，位置就由展開端的程式算。
         var screen = new ScreenInfo(
             new Rect(0, 0, StageWidth * scale, StageHeight * scale),

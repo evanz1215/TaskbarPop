@@ -71,7 +71,7 @@ Un petit point sous une application indique qu’elle a une fenêtre ouverte. Si
 
 Les modifications sont enregistrées automatiquement et s’appliquent à la prochaine ouverture d’un groupe.
 
-- **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe.
+- **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe. Cliquez sur l’icône d’un groupe ou d’une application pour utiliser votre propre image : PNG, JPG, BMP, ICO, ou l’icône d’un programme ou d’un raccourci.
 - **Apparence :** choisissez le style, l’animation et le thème, avec un aperçu.
 - **Général :** choisissez la langue, si TaskbarPop démarre avec Windows, si un clic sur une application ouverte bascule vers sa fenêtre et si TaskbarPop se met à jour automatiquement.
 
@@ -101,6 +101,7 @@ Vous pouvez aussi modifier les groupes en mode texte dans `%USERPROFILE%\.taskba
 - `name` : le nom affiché. C’est aussi le nom du raccourci.
 - `items` : 12 au maximum. Donnez à chacun un `appId` ou un `path`. Le `path` peut être un programme, un fichier, un dossier, un raccourci ou une adresse web. Écrivez chaque barre oblique inverse sous la forme `\\`.
 - `admin` : facultatif, dans une application. Avec `true`, cette application est toujours exécutée en tant qu’administrateur.
+- `icon` : ajouté à un groupe ou à une application quand vous choisissez votre propre image dans les paramètres. C’est le nom d’un fichier de `%USERPROFILE%\.taskbarpop\custom-icons`. Supprimez-le pour retrouver l’icône d’origine.
 
 Pour trouver un `appId`, remplacez `code` par une partie du nom de l’application :
 
