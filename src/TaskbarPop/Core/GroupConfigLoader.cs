@@ -8,6 +8,9 @@ internal static partial class GroupConfigLoader
 {
     public const int MaxItems = 12;
 
+    /// <summary>true 時永遠以系統管理員身分啟動；其他的值都當成沒寫。</summary>
+    public const string AdminProperty = "admin";
+
     public static readonly JsonDocumentOptions Options = new()
     {
         AllowTrailingCommas = true,
@@ -116,10 +119,11 @@ internal static partial class GroupConfigLoader
             var name = TrimmedText(element, "name");
             var appId = TrimmedText(element, "appId");
             var path = TrimmedText(element, "path");
+            var isAdmin = Find(element, AdminProperty) is { ValueKind: JsonValueKind.True };
             if (appId is not null)
-                items.Add(new PopItem(name ?? appId, appId, null));
+                items.Add(new PopItem(name ?? appId, appId, null, isAdmin));
             else if (path is not null)
-                items.Add(new PopItem(name ?? path, null, Environment.ExpandEnvironmentVariables(path)));
+                items.Add(new PopItem(name ?? path, null, Environment.ExpandEnvironmentVariables(path), isAdmin));
             else
                 errors.Add(Texts.Current.AppHasNoTarget(groupName, name ?? Texts.Current.UnnamedApp(number)));
         }

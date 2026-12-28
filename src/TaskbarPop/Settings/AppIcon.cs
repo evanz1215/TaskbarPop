@@ -13,6 +13,8 @@ internal sealed class AppIcon(PopItem item, StaThread shell) : INotifyPropertyCh
 
     private ImageSource? _image;
     private bool _asked;
+    private bool _canRunAsAdmin;
+    private bool _askedAdmin;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -31,6 +33,26 @@ internal sealed class AppIcon(PopItem item, StaThread shell) : INotifyPropertyCh
 
     /// <summary>圖示幾乎都是白色或很淺的顏色；載入前是 false。</summary>
     public bool IsPale { get; private set; }
+
+    /// <summary>可以用系統管理員身分啟動；查到之前是 false。</summary>
+    public bool CanRunAsAdmin
+    {
+        get
+        {
+            if (!_askedAdmin)
+            {
+                _askedAdmin = true;
+                FindAdmin();
+            }
+            return _canRunAsAdmin;
+        }
+    }
+
+    private async void FindAdmin()
+    {
+        _canRunAsAdmin = await shell.Run(() => OpenWindows.CanRunAsAdmin(item));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanRunAsAdmin)));
+    }
 
     private async void Load()
     {

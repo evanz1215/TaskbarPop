@@ -1,7 +1,8 @@
 namespace TaskbarPop.Core;
 
 /// <summary>AppId 與 Path 恰好有一個有值；Path 已展開環境變數。</summary>
-internal sealed record PopItem(string Name, string? AppId, string? Path);
+/// <param name="IsAdmin">永遠以系統管理員身分啟動。</param>
+internal sealed record PopItem(string Name, string? AppId, string? Path, bool IsAdmin = false);
 
 internal sealed record PopGroup(string Id, string Name, IReadOnlyList<PopItem> Items);
 

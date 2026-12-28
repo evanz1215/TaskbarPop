@@ -149,6 +149,29 @@ public sealed class GroupDocumentTests : IDisposable
     }
 
     [Fact]
+    public void Administrator_can_be_turned_on_and_off_without_leaving_a_trace()
+    {
+        var document = Load(Simple);
+        document.AddItem("dev", new PopItem("B", "b", null));
+        document.Save();
+        var before = File.ReadAllText(FilePath);
+
+        Assert.True(document.SetAdmin("dev", 1, true));
+        Assert.Equal(SaveStatus.Saved, document.Save().Status);
+        Assert.Equal([false, true], Load().Groups.Single().Items.Select(i => i.IsAdmin));
+
+        Assert.True(document.SetAdmin("dev", 1, true));
+        Assert.Equal(SaveStatus.Unchanged, document.Save().Status);
+        Assert.True(document.SetAdmin("dev", 1, false));
+        Assert.Equal(SaveStatus.Saved, document.Save().Status);
+        Assert.Equal(before, File.ReadAllText(FilePath));
+
+        Assert.False(document.SetAdmin("dev", 2, true));
+        Assert.False(document.SetAdmin("dev", -1, true));
+        Assert.False(document.SetAdmin("none", 0, true));
+    }
+
+    [Fact]
     public void Same_app_or_path_is_not_added_twice()
     {
         var document = Load("""

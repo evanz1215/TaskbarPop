@@ -47,6 +47,8 @@ internal static class AppLauncher
         return new ProcessStartInfo(target)
         {
             UseShellExecute = true,
+            // Windows 會依電腦的設定跳出確認。
+            Verb = item.IsAdmin ? "runas" : "",
             WorkingDirectory = folder ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         };
     }

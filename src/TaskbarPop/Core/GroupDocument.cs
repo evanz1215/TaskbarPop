@@ -205,6 +205,18 @@ internal sealed partial class GroupDocument
         return true;
     }
 
+    /// <summary>設定要不要永遠以系統管理員身分啟動；找不到項目時回 false。</summary>
+    public bool SetAdmin(string groupId, int index, bool isAdmin)
+    {
+        if (FindItem(groupId, index) is not { } item)
+            return false;
+        if (isAdmin)
+            item[GroupConfigLoader.AdminProperty] = true;
+        else
+            item.Remove(GroupConfigLoader.AdminProperty);
+        return true;
+    }
+
     /// <summary>to 是移動後的位置；任何一個位置超出範圍時回 false。</summary>
     public bool MoveItem(string groupId, int from, int to)
     {

@@ -35,6 +35,7 @@ internal sealed class GroupRow(PopGroup group, AppIcons icons) : INotifyProperty
 internal sealed class ItemRow(int index, PopItem item, AppIcon icon) : INotifyPropertyChanged
 {
     private string _name = item.Name;
+    private bool _isAdmin = item.IsAdmin;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -51,6 +52,19 @@ internal sealed class ItemRow(int index, PopItem item, AppIcon icon) : INotifyPr
             Refresh();
         }
     }
+
+    /// <summary>永遠以系統管理員身分啟動。</summary>
+    public bool IsAdmin
+    {
+        get => _isAdmin;
+        set
+        {
+            _isAdmin = value;
+            Refresh();
+        }
+    }
+
+    public string AdminLabel => Texts.Current.AlwaysRunAppAsAdmin(Name);
 
     public string MoveLabel => Texts.Current.Reorder(Name);
 

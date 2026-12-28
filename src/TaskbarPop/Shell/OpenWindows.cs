@@ -26,6 +26,13 @@ internal sealed class OpenWindows : IDisposable
     private static readonly PropertyKey LinkTarget = new(new("B9B4B3FC-2B51-4A42-B5D8-324146AFCF25"), 2);
     private static readonly PropertyKey LinkArguments = new(new("436F2667-14E2-4FEB-B30A-146C53B5B674"), 100);
 
+    /// <summary>商店 App 的種類：1 是一般的商店 App，2 是包成商店 App 的桌面程式；其他的都不是商店 App。</summary>
+    private static readonly PropertyKey HostEnvironment = new(new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 14);
+    private const uint StoreApp = 1;
+    private const uint PackagedDesktopApp = 2;
+
+    private static readonly string[] Programs = [".exe", ".com", ".bat", ".cmd", ".msc"];
+
     private readonly IApplicationResolver? _resolver;
     private IVirtualDesktopManager? _desktops;
 
@@ -79,8 +86,38 @@ internal sealed class OpenWindows : IDisposable
             return AppIdentity.None;
         if (IsExe(path))
             return new AppIdentity(null, path, IsPath: true);
-        return Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase) ? IdentityOfShortcut(path) : AppIdentity.None;
+        return IsShortcut(path) ? IdentityOfShortcut(path) : AppIdentity.None;
     }
+
+    /// <summary>
+    /// 能不能用系統管理員身分啟動，和開始功能表有沒有「以系統管理員身分執行」相同。
+    /// 不問右鍵選單本身：那會載入別的程式的外掛，又慢又可能出錯。不丟例外；要在 STA 執行緒呼叫。
+    /// </summary>
+    public static bool CanRunAsAdmin(PopItem item)
+    {
+        string name;
+        try
+        {
+            name = ShellTarget.For(item);
+        }
+        catch (Exception ex) when (ex is ArgumentException or PathTooLongException)
+        {
+            return false;
+        }
+        if (item.AppId is null && !IsShortcut(name))
+            return !ShellTarget.IsUrl(item) && IsProgram(name) && !Directory.Exists(name);
+        return WithItem(name, found => new AppKind(NumberOf(found, HostEnvironment), TextOf(found, LinkTarget))) switch
+        {
+            null or { Host: StoreApp } => false,
+            { Host: PackagedDesktopApp } => true,
+            var app => IsProgram(app.Target),
+        };
+    }
+
+    private static bool IsProgram(string? path) =>
+        Programs.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsShortcut(string path) => Path.GetExtension(path).Equals(".lnk", StringComparison.OrdinalIgnoreCase);
 
     internal WindowTraits TraitsOf(nint window)
     {
@@ -192,6 +229,8 @@ internal sealed class OpenWindows : IDisposable
     private static string? TextOf(IShellItem2 item, PropertyKey key) =>
         item.GetString(ref key, out var text) == 0 && !string.IsNullOrWhiteSpace(text) ? text : null;
 
+    private static uint NumberOf(IShellItem2 item, PropertyKey key) => item.GetUInt32(ref key, out var number) == 0 ? number : 0;
+
     /// <summary>Shell 找不到這個名稱時回 null。</summary>
     private static T? WithItem<T>(string name, Func<IShellItem2, T?> read) where T : class
     {
@@ -208,6 +247,8 @@ internal sealed class OpenWindows : IDisposable
         try { return (T)create(); }
         catch (Exception ex) when (ex is COMException or InvalidCastException) { return null; }
     }
+
+    private sealed record AppKind(uint Host, string? Target);
 
     private delegate bool WindowCallback(nint window, nint parameter);
 
@@ -284,6 +325,8 @@ internal sealed class OpenWindows : IDisposable
         void GetInt32();
         [PreserveSig]
         int GetString(ref PropertyKey key, [MarshalAs(UnmanagedType.LPWStr)] out string? text);
+        [PreserveSig]
+        int GetUInt32(ref PropertyKey key, out uint number);
     }
 
     [DllImport("user32.dll")]

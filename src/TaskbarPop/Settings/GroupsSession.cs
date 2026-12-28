@@ -256,6 +256,15 @@ internal sealed class GroupsSession
             Edited();
     }
 
+    /// <summary>設定要不要永遠以系統管理員身分啟動，沒有改到時回 false。</summary>
+    public bool SetAdmin(int index, bool isAdmin)
+    {
+        if (SelectedId is not { } id || !_document!.SetAdmin(id, index, isAdmin))
+            return false;
+        Edited();
+        return true;
+    }
+
     /// <param name="to">移動後的位置。</param>
     /// <returns>位置超出範圍或沒有移動時回 false。</returns>
     public bool MoveItem(int from, int to)

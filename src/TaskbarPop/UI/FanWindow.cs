@@ -35,6 +35,9 @@ internal sealed class FanWindow : Window
     private GroupMenu _menu;
     private PopSettings _settings;
     private IReadOnlyDictionary<PopItem, nint> _running = new Dictionary<PopItem, nint>();
+    private IReadOnlySet<PopItem> _elevatable = new HashSet<PopItem>();
+    // 展開之後才在選單改過的；項目本身要等下次展開才會更新。
+    private readonly Dictionary<PopItem, bool> _adminChanges = [];
     private FanItem? _middlePressed;
     private Phase _phase;
     private bool _hadForeground;
@@ -92,7 +95,10 @@ internal sealed class FanWindow : Window
 
     public bool IsCollapsing => _phase == Phase.Closing;
 
-    /// <summary>使用者選了 App；第二個參數是要切換到的視窗，null 代表要啟動。</summary>
+    /// <summary>把「永遠以系統管理員身分執行」存起來，沒有存成時回 false。</summary>
+    public Func<PopItem, bool, bool> SaveAdmin { get; init; } = (_, _) => false;
+
+    /// <summary>使用者選了 App，IsAdmin 是這一次要不要用系統管理員身分；第二個參數是要切換到的視窗，null 代表要啟動。</summary>
     public event Action<PopItem, nint?>? ItemChosen;
 
     public event Action<PopStyle>? StyleChosen;
@@ -145,6 +151,9 @@ internal sealed class FanWindow : Window
         _running = running;
         MarkRunning(_view);
     }
+
+    /// <summary>可以用系統管理員身分啟動的 App。隨時可以呼叫，下次打開選單時才用到。</summary>
+    public void SetElevatable(IReadOnlySet<PopItem> items) => _elevatable = items;
 
     private void MarkRunning(FanView view)
     {
@@ -269,17 +278,35 @@ internal sealed class FanWindow : Window
         return (view, menu);
     }
 
-    /// <summary>選單由所有項目共用，顯示前依被按的項目決定有沒有「開新視窗」；直接點就會啟動的不需要。</summary>
-    internal void PrepareMenu(PopItem item) => _menu.OfferNewWindow(
-        _settings.WhenRunning == RunningChoice.Switch && _running.ContainsKey(item) ? () => OpenNewWindow(item) : null);
+    /// <summary>選單由所有項目共用，顯示前依被按的項目決定最上面有哪幾項；直接點就會啟動的不需要「開新視窗」。</summary>
+    internal void PrepareMenu(PopItem item)
+    {
+        _menu.OfferNewWindow(
+            _settings.WhenRunning == RunningChoice.Switch && _running.ContainsKey(item) ? () => LaunchFromMenu(item, IsAdmin(item)) : null);
+        var always = IsAdmin(item);
+        // 設定檔可以手寫，已經是「永遠」的一定要能取消。
+        if (always || _elevatable.Contains(item))
+            // 等選單收完再存：沒有存成時會跳出訊息。
+            _menu.OfferAdmin(always, () => LaunchFromMenu(item, true), chosen => Dispatcher.BeginInvoke(() => ChangeAdmin(item, chosen)));
+        else
+            _menu.OfferAdmin(false, null, null);
+    }
 
-    private void OpenNewWindow(PopItem item)
+    private bool IsAdmin(PopItem item) => _adminChanges.TryGetValue(item, out var changed) ? changed : item.IsAdmin;
+
+    private void ChangeAdmin(PopItem item, bool isAdmin)
+    {
+        if (SaveAdmin(item, isAdmin))
+            _adminChanges[item] = isAdmin;
+    }
+
+    private void LaunchFromMenu(PopItem item, bool isAdmin)
     {
         // 選單收起時視窗可能剛好因失焦先開始收合，使用者按的這一下仍然算數。
         if (_phase == Phase.Closing)
-            ItemChosen?.Invoke(item, null);
+            ItemChosen?.Invoke(item with { IsAdmin = isAdmin }, null);
         else
-            CollapseWith(item, null);
+            CollapseWith(item with { IsAdmin = isAdmin }, null);
     }
 
     private void Choose(PopItem item)
@@ -289,7 +316,7 @@ internal sealed class FanWindow : Window
         nint? window = _settings.WhenRunning == RunningChoice.Switch && !_isShiftDown() && _running.TryGetValue(item, out var found)
             ? found
             : null;
-        CollapseWith(item, window);
+        CollapseWith(item with { IsAdmin = IsAdmin(item) }, window);
     }
 
     /// <summary>中鍵在同一個項目上按下又放開，就再啟動一次，不管有沒有開著。</summary>
@@ -298,7 +325,7 @@ internal sealed class FanWindow : Window
         var pressed = _middlePressed;
         _middlePressed = null;
         if (pressed == item && _phase != Phase.Closing)
-            CollapseWith(item.Item, null);
+            CollapseWith(item.Item with { IsAdmin = IsAdmin(item.Item) }, null);
     }
 
     private void CollapseWith(PopItem item, nint? window)

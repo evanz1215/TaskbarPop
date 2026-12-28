@@ -444,7 +444,7 @@ try {
         Start-Sleep -Milliseconds 300
         $menu = @(Get-MenuItems)
         $script:menuNames = @($menu | ForEach-Object { $_.Current.Name }) -join ','
-        if ($script:menuNames -cne '開新視窗,圓形底,扇形底板,只有圖示,設定…') { return $false }
+        if ($script:menuNames -cne '開新視窗,以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…') { return $false }
         $menu[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         Wait-Closed '開發'
     }

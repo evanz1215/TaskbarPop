@@ -40,6 +40,22 @@ public class GroupConfigLoaderTests
     }
 
     [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData("\"true\"", false)]
+    [InlineData("1", false)]
+    [InlineData("null", false)]
+    public void Administrator_is_only_used_when_it_is_true(string value, bool expected)
+    {
+        var config = GroupConfigLoader.Parse($$"""
+            { "groups": [ { "id": "g", "items": [ { "appId": "a", "Admin": {{value}} }, { "path": "b", "admin": {{value}} } ] } ] }
+            """);
+
+        Assert.Empty(config.Errors);
+        Assert.Equal([expected, expected], Assert.Single(config.Groups).Items.Select(i => i.IsAdmin));
+    }
+
+    [Theory]
     [InlineData("{\n  \"groups\": [\n    { \"id\": \"dev\" \"name\": \"x\" }\n] }", 3, 19)]
     [InlineData("{\r\n{ \"groups\": [] }", 2, 1)]
     [InlineData("{ \"name\": \"開發\" x }", 1, 16)]

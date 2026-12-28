@@ -58,6 +58,7 @@ Open TaskbarPop from the Start menu, select a group and turn on “Show on taskb
 | Open or close a group | Click its icon. Esc or a click anywhere else also closes it. |
 | Open an app | Click it, or select it with the Left and Right keys and press Enter. If the app is already open, this switches to its window. |
 | Launch an open app again | Right-click it and choose “Open new window”, hold Shift and click it, or middle-click it. |
+| Run an app as administrator | Right-click it and choose “Run as administrator”. To do this every time, choose “Always run as administrator”, or select the shield next to the app in settings. Windows may still ask you to confirm. Only apps that support it have these options. |
 | Change the style | Right-click an app in an open group and choose “Circles”, “Arc” or “Icons only”. |
 | Open settings | Click the TaskbarPop icon at the right end of the taskbar, or open TaskbarPop from the Start menu. |
 | Exit | Right-click the TaskbarPop icon at the right end of the taskbar and choose “Exit”. Clicking any group starts it again. |
@@ -99,6 +100,7 @@ You can also edit your groups as text in `%USERPROFILE%\.taskbarpop\groups.json`
 - `id`: lowercase letters, digits and hyphens, up to 32 characters. Don't change it after you pin the group.
 - `name`: the name you see. It is also the name of the shortcut.
 - `items`: up to 12. Give each one either an `appId` or a `path`. The `path` can be a program, file, folder, shortcut or web address. Write each backslash as `\\`.
+- `admin`: optional, in an item. `true` always runs that app as administrator.
 
 To find an `appId`, replace `code` with part of the app's name:
 

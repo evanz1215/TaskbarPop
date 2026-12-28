@@ -945,7 +945,9 @@ try {
     $pin = Find-Named '顯示在工作列' 'CheckBox'
     $state = if ($pin) { "$($pin.Current.IsEnabled) $($pin.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState)" }
     Check '用暫存資料夾執行時，「顯示在工作列」看得到但不能按' ($state -eq 'False Off') $state
-    Check-Words '有 App 的群組，捷徑做好但還沒釘選' ($frame + $detail + $row + '工作' + '2 個 App' + '2／12' + "調整「$($second.Name)」的順序" + "移除「$($second.Name)」" + '調整「檔案」的順序' + '移除「檔案」') (Get-Words)
+    # 盾牌只有支援的 App 才有，$second 是哪一個 App 依電腦而定。
+    $shield = if (Find-Named "永遠以系統管理員身分執行「$($second.Name)」" 'Button') { '永遠以系統管理員身分執行', "永遠以系統管理員身分執行「$($second.Name)」" } else { @() }
+    Check-Words '有 App 的群組，捷徑做好但還沒釘選' ($frame + $detail + $row + $shield + '工作' + '2 個 App' + '2／12' + "調整「$($second.Name)」的順序" + "移除「$($second.Name)」" + '調整「檔案」的順序' + '移除「檔案」') (Get-Words)
 
     $grip = Find-Named "調整「$($second.Name)」的順序" 'Button'
     $at = $grip.Current.BoundingRectangle

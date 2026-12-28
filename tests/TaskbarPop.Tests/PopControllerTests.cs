@@ -68,7 +68,7 @@ public class PopControllerTests
                 },
                 item =>
                 {
-                    _calls.Add($"啟動 {item.Name}");
+                    _calls.Add($"{(item.IsAdmin ? "管理員" : "啟動")} {item.Name}");
                     return new LaunchResult(LaunchOutcome.Started);
                 },
                 () => shift);
@@ -294,6 +294,62 @@ public class PopControllerTests
         Assert.Equal([true, false], pop.DotsOnce());
     });
 
+    /* ---------- 永遠以系統管理員身分執行 ---------- */
+
+    private const string TwoApps = """
+        { "groups": [ { "id": "dev", "name": "開發", "note": 1, "items": [
+          { "name": "乙", "appId": "TaskbarPop.Tests.B" }, { "name": "甲", "appId": "TaskbarPop.Tests.A" } ] } ] }
+        """;
+
+    [Fact]
+    public void Administrator_is_saved_for_the_same_app_even_if_it_moved() => Run("{}", () =>
+    {
+        File.WriteAllText(AppPaths.GroupsFile, TwoApps);
+        var messages = new List<string>();
+
+        Assert.True(new PopController(messages.Add).SaveAdmin("dev", A, true));
+
+        Assert.Empty(messages);
+        Assert.Equal([B, A with { IsAdmin = true }], GroupConfigLoader.Load(AppPaths.GroupsFile).Groups[0].Items);
+    });
+
+    [Theory]
+    [InlineData("""{ "groups": [] }""", "設定檔在別處改過，已重新載入，剛才的改動沒有存。")]
+    [InlineData("{ x", "沒有存下來：groups.json 第 1 行第 3 個字附近的格式有誤。")]
+    public void Administrator_that_cannot_be_saved_says_why_and_leaves_the_file(string content, string expected) => Run("{}", () =>
+    {
+        File.WriteAllText(AppPaths.GroupsFile, content);
+        var messages = new List<string>();
+
+        Assert.False(new PopController(messages.Add).SaveAdmin("dev", A, true));
+
+        Assert.Equal([expected], messages);
+        Assert.Equal(content, File.ReadAllText(AppPaths.GroupsFile));
+    });
+
+    [Fact]
+    public void Choosing_always_in_the_menu_saves_it_and_launches_with_it() => Run("{}", () =>
+    {
+        File.WriteAllText(AppPaths.GroupsFile, TwoApps);
+        var pop = new Pop();
+        pop.Search.SetResult(OnlyA with
+        {
+            Windows = [], Identities = new Dictionary<PopItem, AppIdentity> { [A] = new(A.AppId, null, CanRunAsAdmin: true), [B] = new(B.AppId, null) },
+        });
+        var window = pop.Create();
+        Ui.Settle();
+        // 存檔後設定檔變了，暫存的身分會清掉，展開中的選單不受影響。
+        pop.Controller.ForgetIcons();
+
+        window.PrepareMenu(A);
+        var always = Items(window)[0].ContextMenu.Items.OfType<MenuItem>().Single(i => (string)i.Header == "永遠以系統管理員身分執行");
+        always.IsChecked = true;
+        Ui.Settle();
+
+        Assert.True(GroupConfigLoader.Load(AppPaths.GroupsFile).Groups[0].Items[1].IsAdmin);
+        Assert.Equal(["管理員 甲"], pop.Click(window, 0));
+    });
+
     /* ---------- 真的查詢與切換 ---------- */
 
     [Theory]
@@ -306,7 +362,7 @@ public class PopControllerTests
         var search = WindowSwitcher.SearchAsync([item], new CancellationToken(stopped));
         Ui.Until(() => search.IsCompleted, "查詢完成");
 
-        KeyValuePair<PopItem, AppIdentity>[] all = [KeyValuePair.Create(item, new AppIdentity(null, item.Path, IsPath: true))];
+        KeyValuePair<PopItem, AppIdentity>[] all = [KeyValuePair.Create(item, new AppIdentity(null, item.Path, IsPath: true, CanRunAsAdmin: true))];
         Assert.Equal(stopped ? [] : all, search.Result.Identities);
     });
 

@@ -1017,7 +1017,13 @@ public sealed class PinTests : IDisposable
 
         // 資料夾不在時打不開，測試就不會真的開視窗。
         Ui.Settle();
-        Directory.Delete(_files.Shortcuts, recursive: true);
+        // 剛做好的捷徑可能還在被讀取，例如防毒軟體，要等它放開。
+        Ui.Until(() =>
+        {
+            try { Directory.Delete(_files.Shortcuts, recursive: true); }
+            catch (IOException) { }
+            return !Directory.Exists(_files.Shortcuts);
+        }, "刪除捷徑資料夾");
         SettingsScreen.Click(screen.NoticeButton);
 
         Assert.StartsWith("打不開「捷徑資料夾」：", screen.Notice);

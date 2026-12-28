@@ -43,7 +43,7 @@ public sealed partial class SettingsLayoutTests : IDisposable
     }
 
     private static string Group(string id, string name, int apps) =>
-        $$"""{ "id": "{{id}}", "name": "{{name}}", "items": [ {{string.Join(", ", Enumerable.Range(1, apps).Select(i => $$"""{ "name": "App {{i}}", "path": "D:\\x\\{{i}}.exe" }"""))}} ] }""";
+        $$"""{ "id": "{{id}}", "name": "{{name}}", "items": [ {{string.Join(", ", Enumerable.Range(1, apps).Select(i => $$"""{ "name": "App {{i}}", "path": "D:\\x\\{{i}}.exe", "admin": {{(i == 1 ? "true" : "false")}} }"""))}} ] }""";
 
     private void Prepare(string language)
     {

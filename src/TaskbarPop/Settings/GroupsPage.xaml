@@ -156,6 +156,7 @@
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
                                                     <!-- 每一列的 DataContext 是 ItemRow，固定的文字要從清單那一層拿。 -->
                                                     <!-- 按鈕會自己處理滑鼠，所以都用 Preview 事件搶在它前面。 -->
@@ -172,7 +173,14 @@
                                                                    AutomationProperties.Name="{Binding DataContext.Now.DisplayName, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                                    Background="Transparent" BorderBrush="Transparent"
                                                                    SavedName="{Binding Name, Mode=OneTime}" Edited="OnItemNameEdited" />
-                                                    <Button x:Name="Remove" Grid.Column="3" Margin="8,0,0,0" Style="{StaticResource IconButton}" 
+                                                    <!-- 不支援的 App 也留空位，按鈕才會對齊。 -->
+                                                    <ToggleButton x:Name="Admin" Grid.Column="3" Margin="8,0,0,0" Style="{StaticResource AdminButton}"
+                                                                  IsChecked="{Binding IsAdmin, Mode=OneWay}"
+                                                                  ToolTip="{Binding DataContext.Now.AlwaysRunAsAdmin, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                  AutomationProperties.Name="{Binding AdminLabel}" Checked="OnAdminChanged" Unchecked="OnAdminChanged">
+                                                        <local:Glyph Text="&#xEA18;" />
+                                                    </ToggleButton>
+                                                    <Button x:Name="Remove" Grid.Column="4" Style="{StaticResource IconButton}" 
                                                             ToolTip="{Binding DataContext.Now.RemoveFromGroup, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                             AutomationProperties.Name="{Binding RemoveLabel}" Click="OnRemoveItem">
                                                         <local:Glyph Text="&#xE711;" />

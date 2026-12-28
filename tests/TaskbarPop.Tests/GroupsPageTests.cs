@@ -1,6 +1,10 @@
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using TaskbarPop.Core;
@@ -110,6 +114,48 @@ public sealed class GroupsPageTests : IDisposable
         old[0].Text = "太晚了";
 
         Assert.Equal(["App2"], session.Selected!.Items.Select(i => i.Name));
+    });
+
+    private static List<ToggleButton> Shields(GroupsPage page)
+    {
+        page.UpdateLayout();
+        return [.. All<ToggleButton>(Named<ItemsControl>(page, "ItemList"))];
+    }
+
+    [Fact]
+    public void Shield_switches_always_running_as_administrator() => Run(2, (page, session) =>
+    {
+        var shield = Shields(page)[1];
+        Ui.Until(() => shield.Visibility == Visibility.Visible, "查完能不能用系統管理員身分");
+        Assert.False(shield.IsChecked);
+        Assert.Equal("永遠以系統管理員身分執行「App2」", AutomationProperties.GetName(shield));
+        Assert.Equal("永遠以系統管理員身分執行", shield.ToolTip);
+
+        // 和朗讀程式一樣切換；滑鼠點擊改的也是同一個勾選。
+        var peer = (IToggleProvider)new ToggleButtonAutomationPeer(shield).GetPattern(PatternInterface.Toggle);
+        peer.Toggle();
+
+        Assert.Equal([false, true], session.Selected!.Items.Select(i => i.IsAdmin));
+        Assert.True(shield.IsChecked);
+        Assert.Same(shield, Shields(page)[1]);
+
+        peer.Toggle();
+        Assert.Equal([false, false], session.Selected!.Items.Select(i => i.IsAdmin));
+        Assert.False(shield.IsChecked);
+    });
+
+    [Fact]
+    public void Shield_is_hidden_for_files_unless_it_is_already_on() => Run(0, (page, session) =>
+    {
+        session.AddApps([new PopItem("網站", null, "https://example.com"), new PopItem("文件", null, @"D:\x\a.txt")]);
+        session.SetAdmin(1, true);
+        session.SaveNow();
+        session.MoveItem(0, 1);
+
+        var shields = Shields(page);
+        Ui.Settle();
+        Assert.Equal([Visibility.Visible, Visibility.Hidden], shields.Select(s => s.Visibility));
+        Assert.Equal([true, false], shields.Select(s => s.IsChecked == true));
     });
 
     [Fact]
