@@ -20,5 +20,5 @@ pub mod window_match;
 
 mod win;
 
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;

@@ -44,6 +44,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "taskbarpop-shell"
+version = "2.0.0"
+dependencies = [
+ "taskbarpop-core",
+ "taskbarpop-pop",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"

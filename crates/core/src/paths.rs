@@ -9,6 +9,9 @@ pub const TRACE_VARIABLE: &str = "TASKBARPOP_TRACE";
 /// 開發中的版本用自己的資料夾，才不會碰到正在使用的 1.3.0。
 pub const HOME_NAME: &str = if cfg!(feature = "official") { ".taskbarpop" } else { ".taskbarpop-rs" };
 
+/// 這個程式在 Windows 裡的名字：開始功能表的資料夾、開機啟動項目與識別碼的開頭。
+pub const PROGRAM: &str = if cfg!(feature = "official") { "TaskbarPop" } else { "TaskbarPop-rs" };
+
 fn custom_home() -> Option<String> {
     std::env::var(HOME_VARIABLE).ok().filter(|value| !value.trim().is_empty())
 }
