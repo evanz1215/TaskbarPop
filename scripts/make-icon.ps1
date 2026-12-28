@@ -2,10 +2,10 @@
 .SYNOPSIS
 畫 TaskbarPop 的圖示，寫成 8 個尺寸的 .ico。改了圖案才需要重跑，平常建置直接用已經產生的檔案。
 .PARAMETER OutFile
-輸出位置，預設是 src\TaskbarPop\TaskbarPop.ico。
+輸出位置，預設是 crates\app\TaskbarPop.ico。
 #>
 param(
-    [string]$OutFile = (Join-Path $PSScriptRoot '..\src\TaskbarPop\TaskbarPop.ico')
+    [string]$OutFile = (Join-Path $PSScriptRoot '..\crates\app\TaskbarPop.ico')
 )
 
 $ErrorActionPreference = 'Stop'

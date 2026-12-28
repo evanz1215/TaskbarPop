@@ -1,0 +1,21 @@
+[package]
+name = "taskbarpop-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+official = ["taskbarpop-core/official"]
+testing = ["taskbarpop-core/testing"]
+# 見 taskbarpop-update 的 update-test。
+update-test = ["taskbarpop-core/update-test"]
+
+[dependencies]
+taskbarpop-core.workspace = true
+taskbarpop-pop.workspace = true
+windows-core.workspace = true
+windows.workspace = true
+
+[dev-dependencies]
+taskbarpop-core = { workspace = true, features = ["testing"] }

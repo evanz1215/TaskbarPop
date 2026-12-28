@@ -34,10 +34,10 @@ ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.19045
 ; 由下面的 StopApp 請程式結束，它會先存好設定。
 CloseApplications=no
-; 程式看到它而且有 app-old，就知道正在換檔案，不會啟動。名稱要和 UpdateInstaller.SetupMutex 相同。
+; 程式看到它而且有 app-old，就知道正在換檔案，不會啟動。名稱要和 update_files.rs 的 SETUP_MUTEX 相同。
 SetupMutex={#SetupMutex}
 WizardStyle=modern dynamic
-SetupIconFile=..\src\TaskbarPop\TaskbarPop.ico
+SetupIconFile=..\crates\app\TaskbarPop.ico
 UninstallDisplayIcon={app}\TaskbarPop.exe
 Compression=lzma2/max
 SolidCompression=yes
@@ -59,11 +59,11 @@ Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [Files]
 ; ignoreversion：同版本重裝時也要換掉壞掉的檔案。
-Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; AfterInstall: NoteInstalled
 
 #ifndef Test
 [Icons]
-; 打開的是設定視窗，識別碼要和它相同（ShortcutWriter.SettingsAppUserModelId），工作列才會當成同一個。
+; 打開的是設定視窗，識別碼要和它相同（shortcuts.rs 的 settings_app_id），工作列才會當成同一個。
 Name: "{autoprograms}\TaskbarPop"; Filename: "{app}\TaskbarPop.exe"; AppUserModelID: "TaskbarPop.Settings"
 #endif
 
@@ -87,6 +87,7 @@ const
 
 var
   DesktopOfferedBefore: Boolean;
+  Installed: TStringList; { 這一次放進 app 的檔案，完整路徑 }
   Replacing: Boolean; { 開始換檔案了，還沒有全部換好 }
   OldAppLeft: Boolean; { 檔案都換好了，但是 app-old 還刪不掉 }
 
@@ -128,7 +129,7 @@ begin
   end;
 end;
 
-{ 裝壞而打不開時，.NET 會跳出訊息視窗擋住安裝；設了這個環境變數就直接結束 }
+{ 1.3.0 以前的版本裝壞而打不開時，.NET 會跳出訊息視窗擋住安裝；設了這個環境變數就直接結束 }
 procedure RunApp(const Command: String; Wait: TExecWait);
 var
   Code: Integer;
@@ -141,6 +142,13 @@ begin
   SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '');
 end;
 
+{ 背景程式和設定視窗是兩個執行檔，1.3.0 以前只有第一個 }
+function IsAppRunning: Boolean;
+begin
+  Result := IsRunning(AppDir + '\TaskbarPop.exe')
+    or (FileExists(AppDir + '\TaskbarPopSettings.exe') and IsRunning(AppDir + '\TaskbarPopSettings.exe'));
+end;
+
 { 請裝好的那一份程式結束，等到真的結束才回來。等不到時回 False }
 function AskToExit: Boolean;
 var
@@ -150,7 +158,7 @@ begin
   RunApp('--exit', ewNoWait);
   for I := 1 to ExitChecks do
   begin
-    if not IsRunning(AppDir + '\TaskbarPop.exe') then
+    if not IsAppRunning then
     begin
       Log('TaskbarPop is not running.');
       Exit;
@@ -340,7 +348,7 @@ var
   Restored: Boolean;
 begin
   Log('The installation did not finish. Restoring the previous version.');
-  if FileExists(AppDir + '\TaskbarPop.exe') and IsRunning(AppDir + '\TaskbarPop.exe') then
+  if FileExists(AppDir + '\TaskbarPop.exe') and IsAppRunning then
     AskToExit;
   Restored := RestoreFiles;
   { 第一輪要比對全部的檔案，會花好幾秒，所以比完才開始算 }
@@ -359,15 +367,50 @@ begin
   end;
 end;
 
+procedure NoteInstalled;
+begin
+  Installed.Add(ExpandConstant(CurrentFileName));
+end;
+
+{ 刪掉上一版才有的檔案，例如 1.3.0 的 .NET。刪不掉的不影響使用，下次安裝時會再刪 }
+procedure RemoveLeftovers;
+var
+  Files, Folders: TStringList;
+  I: Integer;
+begin
+  Files := TStringList.Create;
+  Folders := TStringList.Create;
+  try
+    ListTree(AppDir, '', Files, Folders);
+    for I := 0 to Files.Count - 1 do
+      { unins000 是解除安裝用的 }
+      if (Pos('unins', Lowercase(Files[I])) <> 1) and (Installed.IndexOf(AppDir + '\' + Files[I]) < 0) then
+      begin
+        if DeleteFile(AppDir + '\' + Files[I]) then
+          Log('Removed ' + Files[I])
+        else
+          Log('Could not remove ' + Files[I]);
+      end;
+    { 還有檔案的資料夾刪不掉，所以不用檢查。裡面的資料夾要先刪 }
+    for I := Folders.Count - 1 downto 0 do
+      RemoveDir(AppDir + '\' + Folders[I]);
+  finally
+    Folders.Free;
+    Files.Free;
+  end;
+end;
+
 { 新的檔案都換好了，執行任何東西之前 }
 procedure FinishReplacing;
 begin
   Replacing := False;
+  RemoveLeftovers;
   OldAppLeft := DirExists(OldApp) and not RemoveOldApp(RetryLimit);
 end;
 
 function InitializeSetup: Boolean;
 begin
+  Installed := TStringList.Create;
   Log('Language: ' + ActiveLanguage);
   Result := True;
 #ifdef Test

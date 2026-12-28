@@ -1,0 +1,606 @@
+//! 可以編輯的 groups.json：直接改原本的 JSON 內容，沒動到的部分原樣留著，只有註解與排版不保留。
+//! 改動先留在記憶體，呼叫 save 才寫檔。別處改過檔案時，重新載入換一份新的。
+
+use std::hash::{BuildHasher, Hasher};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::config::{self, ADMIN_PROPERTY, Group, ICON_PROPERTY, Item, Target, trimmed_text};
+use crate::json::{self, Value, same_text};
+use crate::layout::MAX_ITEMS;
+use crate::paths::expand_variables;
+use crate::texts::Texts;
+use crate::{backups, safe_file, win};
+
+pub const MAX_GROUP_NAME_LENGTH: usize = 40;
+
+const BACKUPS_TO_KEEP: usize = 10;
+
+#[derive(Debug)]
+pub enum SaveResult {
+    Saved,
+    /// 沒有改動，所以沒有寫檔。
+    Unchanged,
+    /// 檔案在別處改過，沒有寫；要重新載入。
+    ChangedElsewhere,
+    /// 設定檔有錯，不能存。
+    Locked,
+    /// 原檔不變。error 是原始的錯誤，要寫進記錄檔。
+    Failed { reason: String, error: io::Error },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddResult {
+    Added,
+    AlreadyThere,
+    Full,
+    NoGroup,
+}
+
+/// 復原用；content 是檔案裡原本的內容，包含不認得的屬性。
+#[derive(Clone, Debug)]
+pub struct RemovedGroup {
+    /// 刪除前是第幾個。
+    pub index: usize,
+    content: Value,
+}
+
+/// 復原用。
+#[derive(Clone, Debug)]
+pub struct RemovedItem {
+    pub group: String,
+    index: usize,
+    content: Value,
+    /// 移除後群組裡還有幾個同樣的 App 或路徑；手寫的設定檔可能本來就有重複的。
+    same: usize,
+}
+
+pub struct GroupDocument {
+    path: PathBuf,
+    root: Value,
+    file_content: Option<Vec<u8>>,
+    saved: String,
+    backed_up: bool,
+    /// 有任何一項時不能編輯也不能存檔，群組是空的。
+    pub errors: Vec<String>,
+    /// 讀不到檔案時的原始錯誤，要寫進記錄檔。
+    pub read_error: Option<io::Error>,
+}
+
+impl GroupDocument {
+    /// 檔案不存在時當成沒有群組，第一次存檔才建立。
+    pub fn load(path: &Path) -> Self {
+        match safe_file::read_or_none(path) {
+            Ok(content) => Self::from_content(path, content),
+            Err(error) => {
+                let message = Texts::current().cannot_read_groups(&safe_file::reason(&error));
+                Self { read_error: Some(error), ..Self::new(path, None, empty_root(), vec![message]) }
+            }
+        }
+    }
+
+    fn from_content(path: &Path, content: Option<Vec<u8>>) -> Self {
+        let Some(bytes) = &content else { return Self::new(path, None, empty_root(), Vec::new()) };
+        let (root, errors) = match std::str::from_utf8(bytes) {
+            // 例如存成 Big5：照樣讀會變成亂碼，存檔就把原本的文字弄丟了。
+            Err(_) => (empty_root(), vec![Texts::current().not_utf8()]),
+            Ok(text) => {
+                let text = text.trim_start_matches('\u{FEFF}');
+                match json::parse_lenient(text) {
+                    Err(_) => (empty_root(), config::parse(text).errors),
+                    // "\ud800" 這種不成對的跳脫字元讀得進來，但是寫不回去。
+                    Ok(root) if root.has_broken_text() => (empty_root(), vec![Texts::current().incomplete_escape()]),
+                    Ok(root) => {
+                        let mut errors = config::read_groups(&root).errors;
+                        errors.extend(duplicate_names(&root).iter().map(|name| Texts::current().duplicate_property(name)));
+                        (if errors.is_empty() { root } else { empty_root() }, errors)
+                    }
+                }
+            }
+        };
+        Self::new(path, content, root, errors)
+    }
+
+    fn new(path: &Path, file_content: Option<Vec<u8>>, root: Value, errors: Vec<String>) -> Self {
+        let saved = serialize(&root);
+        Self { path: path.to_path_buf(), root, file_content, saved, backed_up: false, errors, read_error: None }
+    }
+
+    /// 照檔案的順序列出所有群組，還沒放 App 的也在內；名稱與項目和展開時看到的相同。
+    pub fn groups(&self) -> Vec<Group> {
+        let config = config::read_groups(&self.root);
+        let mut groups: Vec<Group> = config.groups.into_iter().chain(config.empty_groups).collect();
+        groups.sort_by_key(|group| self.index_of(&group.id));
+        groups
+    }
+
+    pub fn group(&self, id: &str) -> Option<Group> {
+        self.groups().into_iter().find(|group| group.id == id)
+    }
+
+    /// 檔案內容是不是和載入時或上次存檔寫入的相同；載入時讀不到檔案就回 false。
+    pub fn is_up_to_date(&self, file_content: Option<&[u8]>) -> bool {
+        self.read_error.is_none() && file_content == self.file_content.as_deref()
+    }
+
+    /// 新增空的群組，回傳 id；名稱不能用或設定檔有錯時回 None。
+    pub fn add_group(&mut self, name: &str) -> Option<String> {
+        let name = clean_group_name(name).filter(|_| self.errors.is_empty())?.to_string();
+        let id = loop {
+            let random = std::hash::RandomState::new().build_hasher().finish() as u32;
+            let id = format!("g-{random:08x}");
+            if self.index_of(&id).is_none() {
+                break id;
+            }
+        };
+        let member = |name: &str, value| (Some(name.to_string()), value);
+        self.list().push(Value::Object(vec![
+            member("id", Value::text(&id)),
+            member("name", Value::text(name)),
+            member("items", Value::Array(Vec::new())),
+        ]));
+        Some(id)
+    }
+
+    /// 名稱是空的、太長或找不到群組時回 false，原本的名稱不變。
+    pub fn rename_group(&mut self, id: &str, name: &str) -> bool {
+        let (Some(name), Some(group)) = (clean_group_name(name), self.group(id)) else { return false };
+        rename(self.node(id).unwrap(), &group.name, name);
+        true
+    }
+
+    pub fn remove_group(&mut self, id: &str) -> Option<RemovedGroup> {
+        let index = self.index_of(id)?;
+        Some(RemovedGroup { index, content: self.list().remove(index) })
+    }
+
+    /// 放回原本的位置；同一個 id 已經存在或設定檔有錯時回 false。
+    pub fn restore_group(&mut self, removed: &RemovedGroup) -> bool {
+        let id = removed.content.get("id").and_then(Value::as_str).unwrap_or("");
+        if !self.errors.is_empty() || self.index_of(id).is_some() {
+            return false;
+        }
+        let list = self.list();
+        list.insert(removed.index.min(list.len()), removed.content.clone());
+        true
+    }
+
+    /// 加到群組最後面；AppId 或路徑和現有的項目相同就不加。
+    pub fn add_item(&mut self, group: &str, item: &Item) -> AddResult {
+        let Some(items) = self.items(group) else { return AddResult::NoGroup };
+        let (app_id, path) = match &item.target {
+            Target::AppId(id) => (Some(id.as_str()), None),
+            Target::Path(path) => (None, Some(path.as_str())),
+        };
+        if count_same(items, app_id, path) > 0 {
+            return AddResult::AlreadyThere;
+        }
+        if items.len() >= MAX_ITEMS {
+            return AddResult::Full;
+        }
+        let (field, target) = if let Some(id) = app_id { ("appId", id) } else { ("path", path.unwrap()) };
+        items.push(Value::Object(vec![
+            (Some("name".into()), Value::text(&item.name)),
+            (Some(field.into()), Value::text(target)),
+        ]));
+        AddResult::Added
+    }
+
+    /// 名稱是空的或找不到項目時回 false，原本的名稱不變。
+    pub fn rename_item(&mut self, group: &str, index: usize, name: &str) -> bool {
+        let name = name.trim();
+        let Some(shown) = self.group(group).and_then(|g| Some(g.items.get(index)?.name.clone())) else { return false };
+        if name.is_empty() {
+            return false;
+        }
+        rename(self.item(group, index).unwrap(), &shown, name);
+        true
+    }
+
+    /// 設定要不要永遠以系統管理員身分啟動；找不到項目時回 false。
+    pub fn set_admin(&mut self, group: &str, index: usize, admin: bool) -> bool {
+        set_or_remove(self.item(group, index), ADMIN_PROPERTY, admin.then_some(Value::Bool(true)))
+    }
+
+    /// 換掉群組的圖示，None 是恢復原本的；找不到群組時回 false。icon 是 custom-icons 裡的檔名。
+    pub fn set_group_icon(&mut self, group: &str, icon: Option<&str>) -> bool {
+        set_or_remove(self.node(group), ICON_PROPERTY, icon.map(Value::text))
+    }
+
+    /// 換掉 App 的圖示，其他和 set_group_icon 相同。
+    pub fn set_item_icon(&mut self, group: &str, index: usize, icon: Option<&str>) -> bool {
+        set_or_remove(self.item(group, index), ICON_PROPERTY, icon.map(Value::text))
+    }
+
+    /// to 是移動後的位置；任何一個位置超出範圍時回 false。
+    pub fn move_item(&mut self, group: &str, from: usize, to: usize) -> bool {
+        let Some(items) = self.items(group).filter(|items| from.max(to) < items.len()) else { return false };
+        let item = items.remove(from);
+        items.insert(to, item);
+        true
+    }
+
+    pub fn remove_item(&mut self, group: &str, index: usize) -> Option<RemovedItem> {
+        let items = self.items(group).filter(|items| index < items.len())?;
+        let content = items.remove(index);
+        let same = count_same_as(items, &content);
+        Some(RemovedItem { group: group.to_string(), index, content, same })
+    }
+
+    /// 放回原本的位置；移除後又加了同一個 App 或路徑時不放回。
+    pub fn restore_item(&mut self, removed: &RemovedItem) -> AddResult {
+        let Some(items) = self.items(&removed.group) else { return AddResult::NoGroup };
+        if count_same_as(items, &removed.content) > removed.same {
+            return AddResult::AlreadyThere;
+        }
+        if items.len() >= MAX_ITEMS {
+            return AddResult::Full;
+        }
+        items.insert(removed.index.min(items.len()), removed.content.clone());
+        AddResult::Added
+    }
+
+    /// 除了 Saved 以外，檔案都維持原狀。檔案正被別的程式使用時會等一下再試。
+    pub fn save(&mut self) -> SaveResult {
+        if !self.errors.is_empty() {
+            return SaveResult::Locked;
+        }
+        let text = serialize(&self.root);
+        if text == self.saved {
+            return SaveResult::Unchanged;
+        }
+        let mut backing_up = false;
+        let result = safe_file::retry_while_busy(|| {
+            backing_up = false;
+            // 等待期間別人可能改了檔案，所以每次都要重新比對。
+            if safe_file::read_or_none(&self.path)? != self.file_content {
+                return Ok(false);
+            }
+            backing_up = true;
+            // 每次載入後只備份一次。
+            if let Some(content) = self.file_content.as_ref().filter(|_| !self.backed_up) {
+                backups::save_original(&self.path, content)?;
+                backups::save_dated(&self.path, content, &win::local_stamp(), Some(BACKUPS_TO_KEEP))?;
+            }
+            self.backed_up = true;
+            backing_up = false;
+            safe_file::write(&self.path, text.as_bytes())?;
+            Ok(true)
+        });
+        match result {
+            Ok(true) => {
+                self.file_content = Some(text.clone().into_bytes());
+                self.saved = text;
+                SaveResult::Saved
+            }
+            Ok(false) => SaveResult::ChangedElsewhere,
+            Err(error) => {
+                let reason = safe_file::reason(&error);
+                let reason = if backing_up { Texts::current().backup_failed(&reason) } else { reason };
+                SaveResult::Failed { reason, error }
+            }
+        }
+    }
+
+    fn list(&mut self) -> &mut Vec<Value> {
+        self.root.get_mut("groups").and_then(Value::as_array_mut).expect("groups was checked when loading")
+    }
+
+    fn index_of(&self, id: &str) -> Option<usize> {
+        let list = self.root.get("groups")?.as_array()?;
+        list.iter().position(|group| group.get("id").and_then(Value::as_str) == Some(id))
+    }
+
+    fn node(&mut self, id: &str) -> Option<&mut Value> {
+        let index = self.index_of(id)?;
+        self.list().get_mut(index)
+    }
+
+    fn items(&mut self, group: &str) -> Option<&mut Vec<Value>> {
+        self.node(group)?.get_mut("items")?.as_array_mut()
+    }
+
+    fn item(&mut self, group: &str, index: usize) -> Option<&mut Value> {
+        self.items(group)?.get_mut(index)
+    }
+}
+
+fn set_or_remove(node: Option<&mut Value>, name: &str, value: Option<Value>) -> bool {
+    let Some(node) = node else { return false };
+    match value {
+        Some(value) => node.set(name, value),
+        None => node.remove(name),
+    }
+    true
+}
+
+// 名稱沒變就不寫，原本沒寫 name 的才不會被補上。
+fn rename(node: &mut Value, shown: &str, name: &str) {
+    if name != shown {
+        node.set("name", Value::text(name));
+    }
+}
+
+/// 長度照 UTF-16 算，和 1.3.0 相同。
+fn clean_group_name(name: &str) -> Option<&str> {
+    let name = name.trim();
+    (!name.is_empty() && name.encode_utf16().count() <= MAX_GROUP_NAME_LENGTH).then_some(name)
+}
+
+fn count_same_as(items: &[Value], content: &Value) -> usize {
+    count_same(items, trimmed_text(content, "appId"), trimmed_text(content, "path"))
+}
+
+fn count_same(items: &[Value], app_id: Option<&str>, path: Option<&str>) -> usize {
+    let matches = |existing: Option<&str>, wanted: Option<&str>| match (existing, wanted) {
+        (Some(a), Some(b)) => same_text(&expand_variables(a), &expand_variables(b)),
+        _ => false,
+    };
+    items.iter().filter(|i| matches(trimmed_text(i, "appId"), app_id) || matches(trimmed_text(i, "path"), path)).count()
+}
+
+fn empty_root() -> Value {
+    Value::Object(vec![(Some("groups".into()), Value::Array(Vec::new()))])
+}
+
+fn duplicate_names(value: &Value) -> Vec<String> {
+    fn collect(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| collect(item, found)),
+            Value::Object(members) => {
+                for (i, (key, value)) in members.iter().enumerate() {
+                    let key = key.as_deref().unwrap_or("");
+                    let seen = members[..i].iter().any(|(other, _)| other.as_deref().is_some_and(|o| same_text(o, key)));
+                    if seen && !found.iter().any(|name| name == key) {
+                        found.push(key.to_string());
+                    }
+                    collect(value, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    collect(value, &mut found);
+    found
+}
+
+fn serialize(root: &Value) -> String {
+    root.to_pretty() + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{TempFolder, busy};
+
+    const TWO: &str = r#"{ "$schema": "x", // 註解
+        "groups": [
+          { "id": "dev", "name": "開發", "extra": 1.0, "items": [
+            { "name": "A", "appId": "a", "note": "😀" }, { "appId": "b" }, { "path": "%SystemRoot%\\c.exe" } ] },
+          { "id": "empty", "items": [] } ] }"#;
+
+    fn open(content: &str) -> (TempFolder, GroupDocument) {
+        let temp = TempFolder::new();
+        std::fs::write(temp.file("groups.json"), content).unwrap();
+        let document = GroupDocument::load(&temp.file("groups.json"));
+        (temp, document)
+    }
+
+    fn names(document: &GroupDocument, group: &str) -> Vec<String> {
+        document.group(group).unwrap().items.into_iter().map(|i| i.name).collect()
+    }
+
+    fn text(temp: &TempFolder) -> String {
+        std::fs::read_to_string(temp.file("groups.json")).unwrap()
+    }
+
+    #[test]
+    fn editing_keeps_everything_that_was_not_touched() {
+        let (temp, mut document) = open(TWO);
+        assert_eq!(document.errors, [""; 0]);
+        assert_eq!(document.groups().iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["開發", "empty"]);
+        assert!(matches!(document.save(), SaveResult::Unchanged));
+        assert!(document.rename_group("dev", " 工作 "));
+        assert!(document.set_admin("dev", 0, true));
+        assert!(document.set_item_icon("dev", 1, Some("i.png")));
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(
+            text(&temp),
+            "{\n  \"$schema\": \"x\",\n  \"groups\": [\n    {\n      \"id\": \"dev\",\n      \"name\": \"工作\",\n      \"extra\": 1.0,\n      \"items\": [\n        {\n          \"name\": \"A\",\n          \"appId\": \"a\",\n          \"note\": \"😀\",\n          \"admin\": true\n        },\n        {\n          \"appId\": \"b\",\n          \"icon\": \"i.png\"\n        },\n        {\n          \"path\": \"%SystemRoot%\\\\c.exe\"\n        }\n      ]\n    },\n    {\n      \"id\": \"empty\",\n      \"items\": []\n    }\n  ]\n}\n"
+        );
+        assert!(document.is_up_to_date(Some(text(&temp).as_bytes())));
+        assert_eq!(std::fs::read_to_string(temp.file("backups/groups-original.json")).unwrap(), TWO);
+        assert_eq!(std::fs::read_dir(temp.file("backups")).unwrap().count(), 2);
+
+        document.set_admin("dev", 0, false);
+        document.set_item_icon("dev", 1, None);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert!(!text(&temp).contains("admin") && !text(&temp).contains("icon"));
+        assert_eq!(std::fs::read_dir(temp.file("backups")).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn missing_file_starts_empty_and_is_created_when_saved() {
+        let temp = TempFolder::new();
+        let mut document = GroupDocument::load(&temp.file("groups.json"));
+        assert!(document.groups().is_empty() && document.is_up_to_date(None));
+        let id = document.add_group("新群組").unwrap();
+        assert!(id.len() == 10 && id.starts_with("g-"));
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(GroupDocument::load(&temp.file("groups.json")).groups()[0].name, "新群組");
+        assert!(!temp.file("backups").exists());
+    }
+
+    #[test]
+    fn group_names_have_a_limit() {
+        let (_temp, mut document) = open(TWO);
+        for name in ["", "  ", &"字".repeat(41)] {
+            assert!(!document.rename_group("dev", name));
+            assert_eq!(document.add_group(name), None);
+        }
+        assert!(document.rename_group("dev", &"字".repeat(40)));
+        assert!(!document.rename_group("no", "x"));
+    }
+
+    #[test]
+    fn unchanged_names_are_not_written() {
+        let (_temp, mut document) = open(TWO);
+        assert!(document.rename_group("empty", "empty") && document.rename_item("dev", 1, "b"));
+        assert!(matches!(document.save(), SaveResult::Unchanged));
+        assert!(!document.rename_item("dev", 0, " ") && !document.rename_item("dev", 9, "x"));
+    }
+
+    #[test]
+    fn same_app_or_path_is_added_once_and_twelve_is_the_limit() {
+        let (_temp, mut document) = open(TWO);
+        assert_eq!(document.add_item("dev", &Item::app("x", "A")), AddResult::AlreadyThere);
+        let path = std::env::var("SystemRoot").unwrap().to_lowercase() + "\\C.EXE";
+        assert_eq!(document.add_item("dev", &Item::path("x", &path)), AddResult::AlreadyThere);
+        assert_eq!(document.add_item("no", &Item::app("x", "x")), AddResult::NoGroup);
+        for i in 0..9 {
+            assert_eq!(document.add_item("dev", &Item::app("x", &format!("n{i}"))), AddResult::Added);
+        }
+        assert_eq!(document.add_item("dev", &Item::app("x", "last")), AddResult::Full);
+        assert_eq!(names(&document, "dev").len(), 12);
+    }
+
+    #[test]
+    fn items_move_and_come_back_where_they_were() {
+        let (_temp, mut document) = open(TWO);
+        assert!(document.move_item("dev", 0, 2) && !document.move_item("dev", 0, 3));
+        assert_eq!(names(&document, "dev")[0], "b");
+        let removed = document.remove_item("dev", 0).unwrap();
+        assert_eq!(document.restore_item(&removed), AddResult::Added);
+        assert_eq!(names(&document, "dev")[0], "b");
+        let removed = document.remove_item("dev", 0).unwrap();
+        document.add_item("dev", &Item::app("again", "b"));
+        assert_eq!(document.restore_item(&removed), AddResult::AlreadyThere);
+    }
+
+    #[test]
+    fn removed_group_comes_back_where_it_was() {
+        let (_temp, mut document) = open(TWO);
+        let removed = document.remove_group("dev").unwrap();
+        assert!(document.remove_group("dev").is_none());
+        assert!(document.restore_group(&removed) && !document.restore_group(&removed));
+        assert_eq!(document.groups()[0].id, "dev");
+        assert!(matches!(document.save(), SaveResult::Unchanged));
+    }
+
+    #[test]
+    fn files_with_errors_are_locked() {
+        let duplicate = r#"{"groups":[{"id":"a","Id":"a","items":[]}]}"#;
+        let escape = r#"{"groups":[],"x":"\ud800"}"#;
+        for (content, message) in [
+            (b"{".to_vec(), Texts::current().format_error(1, 2)),
+            (vec![0xA4, 0xA4], Texts::current().not_utf8()),
+            (duplicate.into(), Texts::current().duplicate_property("Id")),
+            (escape.into(), Texts::current().incomplete_escape()),
+        ] {
+            let temp = TempFolder::new();
+            std::fs::write(temp.file("groups.json"), &content).unwrap();
+            let mut document = GroupDocument::load(&temp.file("groups.json"));
+            assert_eq!(document.errors, [message]);
+            assert!(document.groups().is_empty() && document.add_group("x").is_none());
+            assert!(matches!(document.save(), SaveResult::Locked));
+        }
+    }
+
+    #[test]
+    fn changes_made_elsewhere_are_never_overwritten() {
+        let (temp, mut document) = open(TWO);
+        document.rename_group("dev", "我的");
+        std::fs::write(temp.file("groups.json"), "{}").unwrap();
+        assert!(!document.is_up_to_date(Some(b"{}")));
+        assert!(matches!(document.save(), SaveResult::ChangedElsewhere));
+        assert_eq!(text(&temp), "{}");
+    }
+
+    #[test]
+    fn locked_files_are_never_touched() {
+        let wide = |text: &str, big: bool| -> Vec<u8> {
+            text.encode_utf16().flat_map(|c| if big { c.to_be_bytes() } else { c.to_le_bytes() }).collect()
+        };
+        let many: Vec<String> = (0..13).map(|i| format!(r#"{{"appId":"{i}"}}"#)).collect();
+        for content in [
+            wide("\u{FEFF}{\"groups\":[]}", false),
+            wide("\u{FEFF}{\"groups\":[]}", true),
+            "\u{FEFF}{\"groups\":[]}".chars().flat_map(|c| (c as u32).to_le_bytes()).collect(),
+            format!(r#"{{"groups":[{{"id":"a","items":[{}]}}]}}"#, many.join(",")).into_bytes(),
+        ] {
+            let temp = TempFolder::new();
+            std::fs::write(temp.file("groups.json"), &content).unwrap();
+            let mut document = GroupDocument::load(&temp.file("groups.json"));
+            assert_eq!(document.errors.len(), 1);
+            assert!(document.add_group("x").is_none() && matches!(document.save(), SaveResult::Locked));
+            assert_eq!(std::fs::read(temp.file("groups.json")).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn file_that_cannot_be_read_is_locked_with_a_reason() {
+        let temp = TempFolder::new();
+        std::fs::write(temp.file("groups.json"), "{}").unwrap();
+        let held = busy(&temp.file("groups.json"), None);
+        let mut document = GroupDocument::load(&temp.file("groups.json"));
+        held.join().unwrap();
+        assert_eq!(document.errors, [Texts::current().cannot_read_groups(&Texts::current().file_in_use())]);
+        assert!(document.read_error.is_some() && matches!(document.save(), SaveResult::Locked));
+        assert_eq!(text(&temp), "{}");
+    }
+
+    #[test]
+    fn change_that_leaves_size_and_time_the_same_is_still_noticed() {
+        let (temp, mut document) = open(TWO);
+        document.rename_group("dev", "我的");
+        let time = std::fs::metadata(temp.file("groups.json")).unwrap().modified().unwrap();
+        let other = TWO.replace("開發", "別人");
+        std::fs::write(temp.file("groups.json"), &other).unwrap();
+        std::fs::File::options().write(true).open(temp.file("groups.json")).unwrap().set_modified(time).unwrap();
+        assert!(matches!(document.save(), SaveResult::ChangedElsewhere));
+        assert_eq!(text(&temp), other);
+    }
+
+    #[test]
+    fn deleted_file_is_not_created_again() {
+        let (temp, mut document) = open(TWO);
+        document.rename_group("dev", "我的");
+        std::fs::remove_file(temp.file("groups.json")).unwrap();
+        assert!(matches!(document.save(), SaveResult::ChangedElsewhere));
+        assert!(!temp.file("groups.json").exists());
+    }
+
+    #[test]
+    fn file_changed_while_waiting_is_not_overwritten() {
+        let (temp, mut document) = open(TWO);
+        document.rename_group("dev", "我的");
+        let held = busy(&temp.file("groups.json"), Some("{}"));
+        assert!(matches!(document.save(), SaveResult::ChangedElsewhere));
+        held.join().unwrap();
+        assert_eq!(text(&temp), "{}");
+    }
+
+    #[test]
+    fn no_backup_means_no_save() {
+        let (temp, mut document) = open(TWO);
+        std::fs::write(temp.file("backups"), "占用名稱").unwrap();
+        document.rename_group("dev", "我的");
+        let SaveResult::Failed { reason, .. } = document.save() else { panic!() };
+        assert!(reason.starts_with("備份失敗，"), "{reason}");
+        assert_eq!(text(&temp), TWO);
+    }
+
+    #[test]
+    fn backup_in_use_is_tried_again() {
+        let (temp, mut document) = open(TWO);
+        document.rename_group("dev", "我的");
+        std::fs::create_dir(temp.file("backups")).unwrap();
+        let name = format!("backups/groups-original.json.{}-{}.tmp", std::process::id(), win::thread_id());
+        let held = busy(&temp.file(&name), None);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        held.join().unwrap();
+        assert_eq!(std::fs::read_to_string(temp.file("backups/groups-original.json")).unwrap(), TWO);
+        assert_eq!(std::fs::read_dir(temp.file("backups")).unwrap().count(), 2);
+    }
+}

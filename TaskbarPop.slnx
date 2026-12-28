@@ -1,8 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/TaskbarPop/TaskbarPop.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/TaskbarPop.Tests/TaskbarPop.Tests.csproj" />
-  </Folder>
-</Solution>

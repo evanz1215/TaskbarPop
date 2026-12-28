@@ -18,7 +18,7 @@
 
 ## 安裝
 
-需要 64 位元的 Windows 11 或 Windows 10（22H2），工作列放在螢幕底部。不需要系統管理員，也不用另外安裝 .NET。TaskbarPop 使用 .NET 10，微軟的支援清單沒有列出 Windows 10 家用版與專業版 22H2。
+需要 64 位元的 Windows 11 或 Windows 10（22H2），工作列放在螢幕底部。不需要系統管理員，也不用另外安裝其他軟體。
 
 1. 從[最新版本](../../../../releases/latest)下載 `TaskbarPop-Setup-x.y.z.exe` 並執行。
 2. 安裝檔沒有數位簽章，Windows 可能會跳出「Windows 已保護您的電腦」。確定檔案來源可信的話，按「其他資訊」，再按「仍要執行」。

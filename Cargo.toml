@@ -1,0 +1,71 @@
+[workspace]
+resolver = "3"
+members = ["crates/app", "crates/core", "crates/pop", "crates/settings", "crates/shell", "crates/update"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+taskbarpop-core = { path = "crates/core" }
+taskbarpop-pop = { path = "crates/pop" }
+taskbarpop-shell = { path = "crates/shell" }
+taskbarpop-update = { path = "crates/update" }
+windows-core = "=0.101.0"
+
+# 集中列出，不管建置哪一個 crate 都不用重編。
+[workspace.dependencies.windows]
+version = "=0.101.0"
+features = [
+    "Foundation",
+    "UI_Shell",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Networking_NetworkListManager",
+    "Win32_Networking_WinHttp",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Performance",
+    "Win32_System_Pipes",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+# 每一格畫面都由它算，要快。
+[profile.release.package.taskbarpop-pop]
+opt-level = 3
+
+[profile.dev.package.taskbarpop-pop]
+opt-level = 2

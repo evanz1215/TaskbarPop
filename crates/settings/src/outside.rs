@@ -1,0 +1,138 @@
+//! 設定視窗對外做的事：選檔案、打開程式與資料夾、列出 App、和背景程式說話。測試時全部換掉。
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use futures::channel::oneshot;
+use gpui_kit::{App, AppContext, Task, Window};
+use taskbarpop_core::config::Item;
+use taskbarpop_core::request::Request;
+use taskbarpop_core::texts::Texts;
+use taskbarpop_shell::com::{Sta, take_text, to_io};
+use taskbarpop_shell::{app_catalog, custom_icons, error_log};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::*;
+use windows_core::{HSTRING, PCWSTR};
+
+use crate::files::Files;
+use crate::worker::Worker;
+use crate::{open_target, update_look, window_handle};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choose {
+    /// 要加入群組的檔案，可以選好幾個。
+    Files,
+    /// 圖示要用的一個圖片或程式。
+    Image,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Open {
+    GroupsFile,
+    ShortcutsFolder,
+    /// 連結的文字與網址。
+    Page(String, String),
+}
+
+type Later<T> = Task<T>;
+
+#[derive(Clone)]
+pub struct Outside {
+    /// 取消時是空的。
+    pub choose: Rc<dyn Fn(Choose, &Window, &App) -> Later<Vec<PathBuf>>>,
+    /// 成功時是 None，否則是要告訴使用者的話。
+    pub open: Rc<dyn Fn(Open, &App) -> Later<Option<String>>>,
+    /// 把要求交給背景程式，結果是有沒有送到。
+    pub send: Rc<dyn Fn(Request, &App) -> Later<bool>>,
+    /// 讀不到時是空的：仍然可以瀏覽檔案或自己建立群組。
+    pub list_apps: Rc<dyn Fn(&App) -> Later<Vec<Item>>>,
+    pub start_background: Rc<dyn Fn()>,
+}
+
+impl Outside {
+    pub fn real(files: &Files, shell: Worker) -> Self {
+        let (for_open, for_send, for_start) = (files.clone(), files.clone(), files.clone());
+        Self {
+            choose: Rc::new(|what, window, cx| {
+                let owner = window_handle::of(window).map(|window| window.0 as isize);
+                in_sta_thread(cx, move || ask(what, owner))
+            }),
+            open: Rc::new(move |what, cx| {
+                let files = for_open.clone();
+                in_sta_thread(cx, move || match what {
+                    Open::GroupsFile => open_target::groups_file(&files),
+                    Open::ShortcutsFolder => open_target::shortcuts_folder(&files),
+                    Open::Page(name, address) => open_target::page(&name, &address),
+                })
+            }),
+            send: Rc::new(move |request, cx| {
+                let exe = for_send.exe.clone();
+                in_sta_thread(cx, move || update_look::send_to_resident(&request, &exe))
+            }),
+            list_apps: Rc::new(move |cx| {
+                let apps = shell.run(app_catalog::list);
+                cx.background_spawn(async move {
+                    match apps.await {
+                        Ok(Ok(apps)) => apps,
+                        Ok(Err(error)) => {
+                            error_log::write(error);
+                            Vec::new()
+                        }
+                        Err(_) => Vec::new(),
+                    }
+                })
+            }),
+            start_background: Rc::new(move || {
+                if let Err(error) = update_look::start_background(&for_start.exe) {
+                    error_log::write(error);
+                }
+            }),
+        }
+    }
+}
+
+/// 會等很久或會處理視窗訊息，所以不能在畫面的執行緒做。
+fn in_sta_thread<T: Default + Send + 'static>(cx: &App, work: impl FnOnce() -> T + Send + 'static) -> Task<T> {
+    let (sender, receiver) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _sta = Sta::enter();
+        let _ = sender.send(work());
+    });
+    cx.background_spawn(async move { receiver.await.unwrap_or_default() })
+}
+
+fn ask(what: Choose, owner: Option<isize>) -> Vec<PathBuf> {
+    show_dialog(what, owner).unwrap_or_else(|error| {
+        // 按了取消。
+        if error.code().0 as u32 != 0x8007_04C7 {
+            error_log::write(to_io(error));
+        }
+        Vec::new()
+    })
+}
+
+fn show_dialog(what: Choose, owner: Option<isize>) -> windows_core::Result<Vec<PathBuf>> {
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        // 選到捷徑時要用捷徑本身，和拖進來一樣。
+        let mut options = dialog.GetOptions()? | FOS_NODEREFERENCELINKS | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR;
+        if what == Choose::Files {
+            options |= FOS_ALLOWMULTISELECT;
+        }
+        dialog.SetOptions(options)?;
+        let (name, patterns) = (HSTRING::from(Texts::current().images_and_programs()), HSTRING::from(custom_icons::PATTERNS));
+        if what == Choose::Image {
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(patterns.as_ptr()) }])?;
+        }
+        dialog.Show(owner.map(|window| HWND(window as _)))?;
+        let chosen = dialog.GetResults()?;
+        (0..chosen.GetCount()?)
+            .map(|at| {
+                let path = chosen.GetItemAt(at)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                Ok(PathBuf::from(take_text(path).unwrap_or_default()))
+            })
+            .collect()
+    }
+}

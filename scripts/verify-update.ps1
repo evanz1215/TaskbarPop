@@ -1,12 +1,14 @@
-﻿#Requires -Version 7.3
+#Requires -Version 7.3
 
 <#
 .SYNOPSIS
-用測試版與本機伺服器檢查自動更新：真的從 9.0.0 更新到 9.0.1，以及取消、檔案被改過、裝不了、斷電、舊檔案被占用與解除安裝。包含打包約需四分鐘。程式都在看不見的桌面執行，不會出現視窗，也不搶焦點，執行時可以照常用電腦。只連 127.0.0.1，不碰真的設定、開始功能表與正在執行的 TaskbarPop；「已安裝的應用程式」裡會暫時多一個 TaskbarPop (Test)。目前的網路設成計量付費時，自動更新的檢查會失敗。
+用測試版與本機伺服器檢查自動更新：真的從 9.0.0 更新到 9.0.1，以及取消、檔案被改過、裝不了、斷電、舊檔案被占用與解除安裝。程式都在看不見的桌面執行，不會出現視窗，也不搶焦點，執行時可以照常用電腦。只連 127.0.0.1，不碰真的設定、開始功能表與正在執行的 TaskbarPop；「已安裝的應用程式」裡會暫時多一個 TaskbarPop (Test)。目前的網路設成計量付費時，自動更新的檢查會失敗。
+.PARAMETER OldSource
+1.3.0 原始碼的資料夾。指定時多檢查從 1.3.0 更新到這一版。
 .PARAMETER Packages
-放兩個測試版安裝檔的資料夾。裡面還沒有就打包一份並留著，下次指定同一個資料夾就不用再打包，但是改了程式之後要換一個。不填就用暫存的，用完刪掉。
+放測試版安裝檔的資料夾。裡面還沒有就打包一份並留著，下次指定同一個資料夾就不用再打包，但是改了程式之後要換一個。不填就用暫存的，用完刪掉。
 #>
-param([string]$Packages)
+param([string]$Packages, [string]$OldSource)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -136,7 +138,7 @@ $download = Join-Path $updates 'TaskbarPop-Setup-9.0.1.exe'
 $errorLog = Join-Path $data 'error.log'
 $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TaskbarPop-Test_is1'
 $Packages = if ($Packages) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Packages) } else { Join-Path $temp 'packages' }
-$variables = 'TASKBARPOP_HOME', 'TASKBARPOP_TRAY', 'TASKBARPOP_TRACE', 'TASKBARPOP_UPDATE_URL', 'TASKBARPOP_UPDATE_WAIT', 'TASKBARPOP_UPDATE_IDLE', 'TASKBARPOP_UPDATE_FULLSCREEN', 'DOTNET_EnableEventPipe', 'DOTNET_EventPipeOutputPath'
+$variables = 'TASKBARPOP_HOME', 'TASKBARPOP_TRAY', 'TASKBARPOP_TRACE', 'TASKBARPOP_UPDATE_URL', 'TASKBARPOP_UPDATE_WAIT', 'TASKBARPOP_UPDATE_IDLE', 'TASKBARPOP_UPDATE_FULLSCREEN'
 $script:failed = 0
 
 function Check([string]$name, [bool]$ok, [string]$detail = '') {
@@ -152,10 +154,10 @@ function Wait-Until([scriptblock]$condition, [int]$ms = 20000) {
     $false
 }
 # 只有由這個腳本啟動的，不含使用者正在用的那一份。
-function Get-Mine { @(Get-Process TaskbarPop -ErrorAction Ignore | Where-Object { $_.Path -like "$app\*" -or $_.Path -like "$Packages\*" }) }
+function Get-Mine { @(Get-Process TaskbarPop, TaskbarPopSettings -ErrorAction Ignore | Where-Object { $_.Path -like "$app\*" -or $_.Path -like "$Packages\*" }) }
 function Get-SettingsWindow {
     $visible = [HiddenProcess]::WithWindows($true)
-    @(Get-CimInstance Win32_Process -Filter "Name = 'TaskbarPop.exe'" | Where-Object { $_.ExecutablePath -like "$app\*" -and $_.CommandLine -like '*--settings*' -and $visible -contains $_.ProcessId } | ForEach-Object ProcessId)
+    @(Get-CimInstance Win32_Process -Filter "Name = 'TaskbarPopSettings.exe'" | Where-Object { $_.ExecutablePath -like "$app\*" -and $visible -contains $_.ProcessId } | ForEach-Object ProcessId)
 }
 function Start-App([string]$arguments, [string]$folder = $app) { [HiddenProcess]::Start("`"$folder\TaskbarPop.exe`" $arguments", $temp) }
 function Stop-App([string]$folder = $app) {
@@ -165,10 +167,10 @@ function Stop-App([string]$folder = $app) {
 # 剛啟動的那一份可能只是發現已經有一份而自己結束，所以等 3 秒再看。
 function Test-Running([int]$count = 1) { Start-Sleep 3; (Get-Mine).Count -eq $count }
 function Get-Hashes([string]$folder) { @(Get-ChildItem $folder -Recurse -File -Force | Sort-Object FullName | ForEach-Object { "$($_.FullName.Substring($folder.Length)) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }) }
-function Test-Same([string[]]$a, [string[]]$b) { $a.Count -gt 300 -and -not (Compare-Object $a $b) }
+function Test-Same([string[]]$a, [string[]]$b) { $a.Count -ge 5 -and -not (Compare-Object $a $b) }
 # 安裝後會多出解除安裝用的檔案，所以只看安裝檔裡有的。
 function Test-Installed([string]$version) {
-    (Get-Item "$app\TaskbarPop.dll").VersionInfo.ProductVersion.Split('+')[0] -eq $version -and
+    (Get-Item "$app\TaskbarPop.exe").VersionInfo.ProductVersion -eq $version -and
         -not (Compare-Object (Get-Hashes "$Packages\$version\app") (Get-Hashes $app) | Where-Object SideIndicator -eq '<=')
 }
 function Test-NoBackup { -not (Test-Path $old) -and -not (Test-Path "$old.part") }
@@ -216,10 +218,8 @@ function Reset-App {
     if (-not (Wait-Until { Remove-Item $updates -Recurse -Force -ErrorAction Ignore; -not (Test-Path $updates) })) { throw "刪不掉 $updates。" }
 }
 function Hold-File([string]$name) { [IO.File]::Open("$app\$name", 'Open', 'Read', 'Read') }
-# 檔案裡有沒有這段 UTF-16LE 文字；.NET 的字串與 EventPipe 的記錄都是這樣存的。
-function Test-Text([string]$path, [string]$text) {
-    [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($path)).Contains([Text.Encoding]::Latin1.GetString([Text.Encoding]::Unicode.GetBytes($text)))
-}
+# 執行檔裡有沒有這段文字。
+function Test-Text([string]$path, [string]$text) { [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($path)).Contains($text) }
 
 if ((Test-Path $registry) -and (Test-Path (Get-ItemProperty $registry).InstallLocation)) { throw '這台電腦已經裝了測試版，請先解除安裝。' }
 $previous = @{}
@@ -230,21 +230,25 @@ $null = New-Item $data, $Packages -ItemType Directory -Force
 
 try {
     if (-not (Test-Path "$Packages\9.0.1\TaskbarPop-update.json")) {
-        Write-Host '--- 打包兩個測試版'
+        Write-Host '--- 打包測試版'
         & (Join-Path $PSScriptRoot 'new-update-key.ps1') -PrivateKey "$keys\test.pem" -PublicKey "$keys\test.pub"
+        if ($OldSource) {
+            & (Join-Path $OldSource 'scripts\pack.ps1') -Test -Version '1.3.0' -Output "$Packages\1.3.0" -PrivateKey "$keys\test.pem" -PublicKey "$keys\test.pub" | Out-Null
+        }
         foreach ($version in '9.0.0', '9.0.1') {
-            & (Join-Path $PSScriptRoot 'pack.ps1') -Test -Version $version -Output "$Packages\$version" -PrivateKey "$keys\test.pem" -PublicKey "$keys\test.pub" | Out-Null
+            & (Join-Path $PSScriptRoot 'pack.ps1') -Test -Fast -Version $version -Output "$Packages\$version" -PrivateKey "$keys\test.pem" -PublicKey "$keys\test.pub" | Out-Null
         }
         Remove-Item $keys -Recurse -Force
     }
 
     Write-Host '--- 測試用的環境變數'
-    dotnet build (Join-Path $root 'src\TaskbarPop\TaskbarPop.csproj') -c Release -o "$temp\official" --nologo -v quiet | Out-Null
+    cargo build --quiet --locked --manifest-path (Join-Path $root 'Cargo.toml') --target-dir (Join-Path $root 'target\pack-check') -p taskbarpop-app --features official
     if ($LASTEXITCODE -ne 0) { throw '正式版建置失敗。' }
+    $official = Join-Path $root 'target\pack-check\debug\TaskbarPop.exe'
     foreach ($name in $variables -like 'TASKBARPOP_UPDATE_*') {
-        Check "$name 只在測試版裡" ((Test-Text "$Packages\9.0.1\app\TaskbarPop.dll" $name) -and -not (Test-Text "$temp\official\TaskbarPop.dll" $name))
+        Check "$name 只在測試版裡" ((Test-Text "$Packages\9.0.1\app\TaskbarPop.exe" $name) -and -not (Test-Text "$official" $name))
     }
-    Check '用同樣的方法，正式版裡找得到 TASKBARPOP_HOME' (Test-Text "$temp\official\TaskbarPop.dll" 'TASKBARPOP_HOME')
+    Check '用同樣的方法，正式版裡找得到 TASKBARPOP_HOME' (Test-Text "$official" 'TASKBARPOP_HOME')
 
     $server = [UpdateServer]::new()
     $manifestPath = '/releases/latest/download/TaskbarPop-update.json'
@@ -319,18 +323,18 @@ try {
     Check '每個檔案都和更新前相同，沒有 app-old' ((Test-Same $appBefore (Get-Hashes $app)) -and (Test-NoBackup))
     Check '舊版在背景執行，設定視窗也打開了' ((Wait-Until { (Get-SettingsWindow).Count -eq 1 }) -and (Test-Running 2))
 
-    Write-Host '--- 裝不了：一個 DLL 一直開著，另一個程式的工作目錄是 app'
+    Write-Host '--- 裝不了：一個檔案一直開著，另一個程式的工作目錄是 app'
     Reset-App
     Set-Conditions -Wait 1 -Idle 1000
     $ping = [HiddenProcess]::Start('ping -n 900 127.0.0.1', $app)
-    $lock = Hold-File 'WindowsBase.dll'
+    $lock = Hold-File 'licenses\THIRD-PARTY-NOTICES.txt'
     $null = Start-App '--background'
     $ended = Wait-Setup
     $lock.Dispose()
     Stop-Process -Id $ping.Id
     $ping = $null
     Check '安裝檔結束，狀態是安裝失敗' ($ended -and (Wait-State 'installFailed'))
-    Check '真的換過檔案又換回來' ((Test-Path "$updates\install.log") -and (Get-Content "$updates\install.log" -Raw).Contains('Restored TaskbarPop.dll'))
+    Check '真的換過檔案又換回來' ((Test-Path "$updates\install.log") -and (Get-Content "$updates\install.log" -Raw).Contains('Restored TaskbarPop.exe'))
     Check '每個檔案都和更新前相同，沒有 app-old' ((Test-Same $appBefore (Get-Hashes $app)) -and (Test-NoBackup))
     Start-Sleep 3
     Check '舊版在背景執行，沒有打開設定視窗，也沒有馬上再裝一次' ((Test-Running) -and (Get-SettingsWindow).Count -eq 0 -and (Get-State).status -ceq 'installFailed' -and (Get-State).installAttempts -eq 1)
@@ -350,8 +354,8 @@ try {
 
     Write-Host '--- 換到一半斷電'
     Copy-Item $app $old -Recurse
-    Copy-Item "$Packages\9.0.1\app\TaskbarPop.dll" $app -Force
-    Remove-Item "$app\System.Private.CoreLib.dll"
+    Copy-Item "$Packages\9.0.1\app\licenses\THIRD-PARTY-NOTICES.txt" "$app\licenses" -Force
+    Remove-Item "$app\TaskbarPopSettings.exe"
     [IO.File]::WriteAllText("$app\TaskbarPop.exe", 'broken')
     $code = Install '9.0.1' 'repair'
     Check '再執行一次安裝檔就修好' ($code -eq 0 -and (Test-NoBackup) -and (Test-Installed '9.0.1') -and (Test-Running)) "結束碼 $code"
@@ -367,7 +371,7 @@ try {
     $installing = (Get-State).status -ceq 'installing'
     $setup = Start-Setup '9.0.1' 'held'
     if (-not (Wait-Until { Test-Path $old } 60000)) { throw '沒有出現 app-old。' }
-    $lock = [IO.File]::Open("$old\TaskbarPop.dll", 'Open', 'Read', 'Read')
+    $lock = [IO.File]::Open("$old\TaskbarPop.exe", 'Open', 'Read', 'Read')
     $gaveUp = Wait-Until { (Get-Content "$temp\held.log" -Raw -ErrorAction Ignore) -like '*Could not remove*' } 120000
     Start-Sleep 3
     $lock.Dispose()
@@ -387,15 +391,6 @@ try {
     Check '用過的安裝檔與記錄都刪掉了' (Wait-Until { (Get-Updates) -eq 'state.json' }) (Get-Updates)
     Check '沒有新的錯誤記錄' ((Get-Item $errorLog -ErrorAction Ignore).Length -eq $errorsBefore)
 
-    Write-Host '--- 點群組的那一份載入的元件'
-    $trace = "$temp\group.nettrace"
-    $env:DOTNET_EnableEventPipe, $env:DOTNET_EventPipeOutputPath = '1', $trace
-    $process = Start-App '--group dev'
-    $sent = $process.Exited(20000) -and $process.Code -eq 0
-    $env:DOTNET_EnableEventPipe = $env:DOTNET_EventPipeOutputPath = $null
-    Check '記錄看得到 TaskbarPop.dll 與送出要求用的元件' ($sent -and (Test-Text $trace 'TaskbarPop.dll') -and (Test-Text $trace 'System.IO.Pipes.dll'))
-    Check '沒有載入網路與加密的元件' ($sent -and -not (Test-Text $trace 'System.Net.Http.dll') -and -not (Test-Text $trace 'System.Security.Cryptography.dll'))
-
     Write-Host '--- 設定視窗開著時按立即更新'
     Reset-App
     $null = Start-App '--background'
@@ -412,6 +407,40 @@ try {
     Check '群組與設定不變' ((& $files) -eq $filesBefore)
     $visible = [HiddenProcess]::WithWindows($false)
     Check '使用者的桌面沒有這些視窗' ($visible.Count -gt 0 -and -not (Get-Mine | Where-Object { $visible -contains $_.Id }))
+
+    if (Test-Path "$Packages\1.3.0") {
+        Write-Host '--- 從 1.3.0 更新'
+        if ((Get-Mine).Count -gt 0) { Stop-App }
+        Remove-Item $updates -Recurse -Force
+        Set-Conditions
+        if ((Install '1.3.0' 'previous') -ne 0) { throw '裝不了 1.3.0。' }
+        $isPrevious = (Get-Item "$app\TaskbarPop.dll").VersionInfo.ProductVersion.StartsWith('1.3.0')
+        Stop-App
+        $previousApp = Get-Hashes $app
+        foreach ($locked in $true, $false) {
+            if (Test-Path $updates) { Remove-Item $updates -Recurse -Force }
+            $null = Start-App '--background'
+            Send-Request 'check-update'
+            $found = Wait-State 'available'
+            if ($locked) { $lock = Hold-File 'TaskbarPop.exe' }
+            Send-Request 'update-now'
+            $ended = Wait-Setup
+            if ($locked) {
+                $lock.Dispose()
+                Check '裝不了時 1.3.0 的每個檔案都還原' ($isPrevious -and $found -and $ended -and (Wait-State 'installFailed') -and (Test-Same $previousApp (Get-Hashes $app)) -and (Test-NoBackup))
+                Check '1.3.0 在背景執行' (Wait-Until { @(Get-Mine | Where-Object Name -eq 'TaskbarPop').Count -ge 1 })
+                Start-Sleep 3
+                Stop-App
+            }
+        }
+        Check '1.3.0 自己更新成 9.0.1' ($found -and $ended -and (Wait-State 'upToDate') -and (Test-Installed '9.0.1') -and (Test-NoBackup))
+        # 按「立即更新」的人正在看設定視窗，所以更新好會再打開。
+        $names = @(if (Wait-Until { (Get-SettingsWindow).Count -eq 1 }) { Get-Mine | ForEach-Object Name | Sort-Object }) -join ', '
+        Check '更新後在背景執行，設定視窗也打開了' ($names -eq 'TaskbarPop, TaskbarPopSettings') $names
+        $left = @(Get-ChildItem $app -Recurse -File | Where-Object Name -NotLike 'unins*').Count
+        Check '.NET 的舊檔案都刪掉了' ($left -eq (Get-ChildItem "$Packages\9.0.1\app" -Recurse -File).Count -and @(Get-ChildItem $app -Recurse -Directory).Count -eq 1) "剩 $left 個檔案"
+        Check '群組與設定不變' ((& $files) -eq $filesBefore)
+    }
 
     Write-Host '--- 解除安裝'
     foreach ($name in 'TaskbarPop-Setup-9.0.0.exe', 'TaskbarPop-Setup-9.0.1.exe.part', 'install.log', 'note.txt') { [IO.File]::WriteAllText("$updates\$name", 'x') }
