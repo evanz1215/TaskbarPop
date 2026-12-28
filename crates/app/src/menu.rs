@@ -43,6 +43,11 @@ pub fn show_texts(owner: HWND, texts: &[String], x: i32, y: i32) -> Option<usize
 fn show_labels(owner: HWND, labels: &[(MENU_ITEM_FLAGS, String)], x: i32, y: i32) -> Option<usize> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
+        // 沒有可以打勾的項目時，左邊不留打勾用的空位。
+        if labels.iter().all(|(flags, _)| !flags.contains(MF_CHECKED)) {
+            let info = MENUINFO { cbSize: size_of::<MENUINFO>() as u32, fMask: MIM_STYLE, dwStyle: MNS_NOCHECK, ..Default::default() };
+            let _ = SetMenuInfo(menu, &info);
+        }
         for (index, (flags, text)) in labels.iter().enumerate() {
             let text = HSTRING::from(text);
             let text = if flags.contains(MF_SEPARATOR) { PCWSTR::null() } else { PCWSTR(text.as_ptr()) };

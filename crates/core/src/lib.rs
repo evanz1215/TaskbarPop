@@ -19,7 +19,6 @@ pub mod store;
 pub mod suggestions;
 pub mod texts;
 pub mod version;
-pub mod warm_up;
 pub mod window_match;
 
 mod win;

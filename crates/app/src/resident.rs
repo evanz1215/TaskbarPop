@@ -67,6 +67,8 @@ struct Resident {
     taskbar_created: u32,
     store: GroupStore,
     lookup: Lookup,
+    /// 比視窗早查到的結果，視窗建立後才用得到。
+    found: Option<(u64, crate::lookup::Found)>,
     gate: ToggleGate,
     fans: Vec<FanWindow>,
     /// 最後一次開啟要求；等待期間又點了一次時以最後一次為準。
@@ -75,6 +77,8 @@ struct Resident {
     busy: usize,
     was_busy: bool,
     preparing: Option<Arc<AtomicBool>>,
+    /// 已經先查過一次工作列。
+    is_taskbar_ready: bool,
     showing: HashSet<String>,
     tray: Option<Tray>,
     tray_due: Option<Instant>,
@@ -119,12 +123,14 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
         taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
         store: GroupStore::new(paths::groups_file()),
         lookup: Lookup::default(),
+        found: None,
         gate: ToggleGate::default(),
         fans: Vec::new(),
         number: 0,
         busy: 0,
         was_busy: false,
         preparing: None,
+        is_taskbar_ready: false,
         showing: HashSet::new(),
         tray: None,
         tray_due: paths::shows_tray_icon().then(|| now + if first.is_some() { START_DELAY } else { Duration::ZERO }),
@@ -364,10 +370,9 @@ impl Resident {
             }
             Event::Searched { number, plan, search } => {
                 let found = self.lookup.finish(plan, search);
-                if let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == number) {
-                    fan.fan.set_elevatable(found.elevatable);
-                    fan.fan.set_running(found.running, now());
-                    fan.redraw();
+                if number == self.number {
+                    self.found = Some((number, found));
+                    self.use_found();
                 }
             }
             Event::Prepared { icons, plan, search } => {
@@ -516,9 +521,20 @@ impl Resident {
                 fan.open();
                 self.next_poll = Instant::now() + POLL_INTERVAL;
                 self.fans.push(fan);
+                self.use_found();
             }
             Err(error) => error_log::write(error),
         }
+    }
+
+    /// 查詢視窗和建立視窗不一定哪個先完成，兩邊都好了才能標示開著的 App。
+    fn use_found(&mut self) {
+        let Some((number, _)) = &self.found else { return };
+        let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == *number) else { return };
+        let (_, found) = self.found.take().expect("剛才還在");
+        fan.fan.set_elevatable(found.elevatable);
+        fan.fan.set_running(found.running, now());
+        fan.redraw();
     }
 
     fn outcomes(&mut self, i: usize, outcomes: Vec<Outcome>) {
@@ -623,13 +639,19 @@ impl Resident {
         }
         let missing = self.lookup.missing_icons(items.iter());
         let plan = self.lookup.plan(&items, true);
-        if missing.is_empty() && plan.unknown.is_empty() {
+        let first_group = (!self.is_taskbar_ready).then(|| self.store.config.groups[0].id.clone());
+        if missing.is_empty() && plan.unknown.is_empty() && first_group.is_none() {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
         self.preparing = Some(stop.clone());
+        self.is_taskbar_ready = true;
         let poster = self.poster.clone();
         std::thread::spawn(move || {
+            // 第一次查工作列比較慢，先查過一次，使用者第一次點的時候才不會逾時。
+            if let Some(group) = first_group {
+                taskbar::locate(&group);
+            }
             let icons = load_icons(&missing, Some(&stop));
             let _sta = Sta::enter();
             let search = (!plan.unknown.is_empty() && !stop.load(Ordering::Relaxed)).then(|| switcher::search(&plan.unknown, &stop));

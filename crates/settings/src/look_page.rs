@@ -171,9 +171,7 @@ impl LookPage {
             .aria_toggled(if checked { Toggled::True } else { Toggled::False })
             .aria_position_in_set(at + 1)
             .aria_size_of_set(3)
-            .track_focus(&self.focus[field][at])
-            .tab_index(0)
-            .tab_stop(checked)
+            .track_focus(&self.focus[field][at].clone().tab_stop(checked))
             .flex()
             .gap(px(10.))
             .px(px(12.))
@@ -201,7 +199,7 @@ impl LookPage {
 }
 
 impl Render for LookPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let texts = Texts::current();
         let fields = Self::fields(texts).into_iter().enumerate().map(|(field, (id, title, options))| {
             let options: Vec<_> = options.into_iter().enumerate().map(|(at, option)| self.option(field, id, at, option, cx)).collect();
@@ -218,7 +216,7 @@ impl Render for LookPage {
             .child(glyph_text('\u{E768}', texts.play_again()))
             .on_click(cx.listener(|page, _, _, cx| page.show_preview(true, cx)));
         let side = div()
-            .w(px(preview::WIDTH))
+            .w(px(preview::WIDTH * preview::zoom(window)))
             .flex_none()
             .child(div().font_weight(FontWeight::SEMIBOLD).mb(px(6.)).child(texts.preview()))
             .child(self.preview.clone())

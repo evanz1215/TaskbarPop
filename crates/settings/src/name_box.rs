@@ -17,6 +17,9 @@ pub struct NameBox {
     /// App 的名稱欄平常看不到框。
     plain: bool,
     original: String,
+    max_length: usize,
+    /// 上一次的長度；檔案裡原本就太長的名稱可以改短，但是不能再變長。
+    length: usize,
 }
 
 impl EventEmitter<NameEvent> for NameBox {}
@@ -25,7 +28,23 @@ impl NameBox {
     pub fn new(name: &str, plain: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name.to_string()));
         cx.subscribe_in(&input, window, Self::on_input).detach();
-        Self { input, label: "".into(), plain, original: name.into() }
+        Self { input, label: "".into(), plain, original: name.into(), max_length: usize::MAX, length: name.chars().count() }
+    }
+
+    /// 最多可以打幾個字，貼上時只留前面的。
+    pub fn max_length(mut self, max: usize) -> Self {
+        self.max_length = max;
+        self
+    }
+
+    fn limit_length(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value();
+        let (length, limit) = (text.chars().count(), self.max_length.max(self.length));
+        self.length = length.min(limit);
+        if length > limit {
+            let text: String = text.chars().take(limit).collect();
+            self.input.update(cx, |input, cx| input.set_value(text, window, cx));
+        }
     }
 
     fn on_input(&mut self, _: &Entity<InputState>, event: &InputEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -33,7 +52,10 @@ impl NameBox {
             InputEvent::Focus => self.original = self.edited_name(cx),
             // 選字途中的內容不能存；選好或取消後會再通知一次。
             InputEvent::Change if self.input.read(cx).is_composing() => {}
-            InputEvent::Change if self.is_focused(window, cx) => cx.emit(NameEvent::Typing(self.edited_name(cx))),
+            InputEvent::Change if self.is_focused(window, cx) => {
+                self.limit_length(window, cx);
+                cx.emit(NameEvent::Typing(self.edited_name(cx)));
+            }
             InputEvent::Change | InputEvent::Blur => {
                 let name = self.edited_name(cx);
                 let changed = name != self.original;
@@ -60,6 +82,7 @@ impl NameBox {
     /// 換成另一個名稱，不算使用者的輸入。
     pub fn show(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.original = name.into();
+        self.length = name.chars().count();
         // 內容相同就不碰，游標才不會跳走。
         if *self.input.read(cx).value() != *name {
             self.input.update(cx, |input, cx| input.set_value(name.to_string(), window, cx));

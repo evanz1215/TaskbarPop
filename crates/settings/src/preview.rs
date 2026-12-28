@@ -20,6 +20,8 @@ use crate::worker::Worker;
 
 pub const WIDTH: f32 = 372.;
 pub const HEIGHT: f32 = 320.;
+/// 視窗寬度扣掉導覽欄、邊界、間距與選項最少要的寬度，剩下的才給預覽。
+const OTHERS: f32 = 168. + 40. + 16. + 210.;
 const TASKBAR: f32 = 48.;
 const BUTTON: f32 = 42.;
 const GROUP_ICON: f32 = 28.;
@@ -70,11 +72,6 @@ impl Preview {
             started: None,
             old_pictures: Vec::new(),
         }
-    }
-
-    #[cfg(test)]
-    pub fn is_playing(&self) -> bool {
-        self.started.is_some() || self.play_when_ready
     }
 
     #[cfg(test)]
@@ -171,9 +168,17 @@ impl Preview {
     }
 }
 
+/// 視窗太窄時預覽跟著縮小，不會放大。
+pub fn zoom(window: &Window) -> f32 {
+    ((window.viewport_size().width.as_f32() - OTHERS) / WIDTH).clamp(0.1, 1.)
+}
+
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scale = window.scale_factor() as f64;
+        let zoom = zoom(window);
+        // 畫面的一個像素對應預覽原本大小的多少。
+        let scale = window.scale_factor() as f64 * zoom as f64;
+        let px = |size: f32| px(size * zoom);
         if self.fan.as_ref().is_some_and(|fan| fan.frame.scale != scale) {
             self.drop_fan();
         }

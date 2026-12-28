@@ -13,7 +13,7 @@ use taskbarpop_update::state::{State, Status, Time};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-use windows_core::{HSTRING, PCWSTR};
+use windows_core::{PCWSTR, w};
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -70,24 +70,23 @@ fn time_in(language: Language, time: Time) -> String {
 
 fn format_time(language: Language, time: &SYSTEMTIME) -> String {
     // 只寫語言時，Windows 不一定知道要用哪一種格式。
-    let locale = HSTRING::from(match language {
-        Language::ZhHant => "zh-TW",
-        Language::En => "en-US",
-        Language::ZhHans => "zh-CN",
-        Language::Ja => "ja-JP",
-        Language::Ko => "ko-KR",
-        Language::Es => "es-ES",
-        Language::PtBr => "pt-BR",
-        Language::Fr => "fr-FR",
-        Language::De => "de-DE",
-    });
+    // 格式直接寫明，和 1.3.0 相同；Windows 自己的和它有幾種語言不一樣。
+    let (locale, date_format, time_format) = match language {
+        Language::ZhHant => (w!("zh-TW"), w!("yyyy/M/d"), w!("tth:mm")),
+        Language::En => (w!("en-US"), w!("M/d/yyyy"), w!("h:mm tt")),
+        Language::ZhHans => (w!("zh-CN"), w!("yyyy/M/d"), w!("HH:mm")),
+        Language::Ja => (w!("ja-JP"), w!("yyyy/MM/dd"), w!("H:mm")),
+        Language::Ko => (w!("ko-KR"), w!("yyyy. M. d."), w!("tt h:mm")),
+        Language::Es => (w!("es-ES"), w!("d/M/yyyy"), w!("H:mm")),
+        Language::PtBr => (w!("pt-BR"), w!("dd/MM/yyyy"), w!("HH:mm")),
+        Language::Fr => (w!("fr-FR"), w!("dd/MM/yyyy"), w!("HH:mm")),
+        Language::De => (w!("de-DE"), w!("dd.MM.yyyy"), w!("HH:mm")),
+    };
     let (mut date, mut clock) = ([0u16; 80], [0u16; 80]);
     let text = |buffer: &[u16], length: i32| String::from_utf16_lossy(&buffer[..(length - 1).max(0) as usize]);
     unsafe {
-        let flags = ENUM_DATE_FORMATS_FLAGS(DATE_SHORTDATE.0 | LOCALE_NOUSEROVERRIDE);
-        let d = GetDateFormatEx(&locale, flags, Some(time), PCWSTR::null(), Some(&mut date), PCWSTR::null());
-        let flags = TIME_FORMAT_FLAGS(TIME_NOSECONDS.0 | LOCALE_NOUSEROVERRIDE);
-        let t = GetTimeFormatEx(&locale, flags, Some(time), PCWSTR::null(), Some(&mut clock));
+        let d = GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), Some(time), date_format, Some(&mut date), PCWSTR::null());
+        let t = GetTimeFormatEx(locale, TIME_FORMAT_FLAGS(0), Some(time), time_format, Some(&mut clock));
         format!("{} {}", text(&date, d), text(&clock, t))
     }
 }
@@ -141,10 +140,14 @@ mod tests {
             (Language::De, "05.03.2026 14:07"),
             (Language::Fr, "05/03/2026 14:07"),
             (Language::Ja, "2026/03/05 14:07"),
+            (Language::ZhHant, "2026/3/5 下午2:07"),
+            (Language::ZhHans, "2026/3/5 14:07"),
+            (Language::Ko, "2026. 3. 5. 오후 2:07"),
+            (Language::Es, "5/3/2026 14:07"),
+            (Language::PtBr, "05/03/2026 14:07"),
         ] {
-            assert_eq!(format_time(language, &time).replace('\u{202f}', " "), text, "{language:?}");
+            assert_eq!(format_time(language, &time), text, "{language:?}");
         }
-        assert!(format_time(Language::ZhHant, &time).contains("下午"));
     }
 
     #[test]

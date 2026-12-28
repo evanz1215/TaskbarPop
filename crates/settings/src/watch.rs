@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::future::{Either, select};
@@ -42,11 +42,18 @@ impl Watch {
         let filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
         let changes = unsafe { FindFirstChangeNotificationW(&HSTRING::from(folder.as_os_str()), false, filter) }.map_err(to_io)?;
         let changes = Changes(changes);
+        let path = path.to_path_buf();
         Self::start(cx, changed, move |stop, notify| {
             // 整個搬進執行緒，結束時才關閉。
             let changes = changes;
+            let mut last = stamp(&path);
             while signaled(stop, changes.0) {
-                let _ = notify.unbounded_send(SETTLE);
+                // 同一個資料夾裡的其他檔案（例如下載中的安裝檔）一直在變，不能跟著一直重新等。
+                let now = stamp(&path);
+                if now != last || now.is_none() {
+                    last = now;
+                    let _ = notify.unbounded_send(SETTLE);
+                }
                 if let Err(error) = unsafe { FindNextChangeNotification(changes.0) } {
                     return error_log::write(to_io(error));
                 }
@@ -112,6 +119,12 @@ impl Drop for Watch {
             let _ = thread.join();
         }
     }
+}
+
+/// 檔案換過內容就會不同；檔案不在或暫時讀不到時是 None。
+fn stamp(path: &Path) -> Option<(SystemTime, SystemTime, u64)> {
+    let file = std::fs::metadata(path).ok()?;
+    Some((file.modified().ok()?, file.created().ok()?, file.len()))
 }
 
 /// 有動靜時是 true，要停止時是 false。

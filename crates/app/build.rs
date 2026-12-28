@@ -3,7 +3,18 @@
 fn main() {
     println!("cargo:rerun-if-changed=TaskbarPop.ico");
     println!("cargo:rerun-if-changed=app.manifest");
-    winresource::WindowsResource::new()
+    println!("cargo:rerun-if-env-changed=TASKBARPOP_VERSION");
+    let mut resource = winresource::WindowsResource::new();
+    // 測試版可以指定版本，和程式裡的相同。
+    if let (Some(_), Ok(version)) = (std::env::var_os("CARGO_FEATURE_UPDATE_TEST"), std::env::var("TASKBARPOP_VERSION")) {
+        let number = version.split('.').fold(0, |number, part| number << 16 | part.parse::<u64>().expect("版本要是 x.y.z")) << 16;
+        resource
+            .set("ProductVersion", &version)
+            .set("FileVersion", &version)
+            .set_version_info(winresource::VersionInfo::PRODUCTVERSION, number)
+            .set_version_info(winresource::VersionInfo::FILEVERSION, number);
+    }
+    resource
         .set_icon("TaskbarPop.ico")
         .set_manifest_file("app.manifest")
         .set("ProductName", "TaskbarPop")

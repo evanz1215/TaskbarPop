@@ -17,11 +17,16 @@ pub fn reason(error: &io::Error) -> String {
     } else if matches!(error.raw_os_error(), Some(39 | 112)) {
         Texts::current().disk_full()
     } else {
-        let text = error.to_string();
-        match text.rfind(" (os error ") {
-            Some(end) => text[..end].trim_end().to_string(),
-            None => text,
-        }
+        system_reason(error)
+    }
+}
+
+/// Windows 自己的說明，不含錯誤碼。
+pub fn system_reason(error: &io::Error) -> String {
+    let text = error.to_string();
+    match text.rfind(" (os error ") {
+        Some(end) => text[..end].trim_end().to_string(),
+        None => text,
     }
 }
 

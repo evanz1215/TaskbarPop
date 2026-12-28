@@ -577,7 +577,7 @@ fn group_unpinned_after_its_button_was_seen_unticks_at_once(cx: &mut TestAppCont
     test.pass(2500);
     test.assert_shows(PinState::Pinned);
     test.found(PinState::NotPinned);
-    test.taskbar_changes();
+    let _ = test.taskbar_changes();
     test.pass(500);
     test.assert_shows(PinState::NotPinned);
 }
@@ -648,7 +648,7 @@ fn search_from_elsewhere_does_not_start_a_second_round(cx: &mut TestAppContext) 
 fn taskbar_change_that_finds_nothing_keeps_what_was_known(cx: &mut TestAppContext) {
     let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| bench.taskbar.found.set(PinState::Pinned));
     test.found(PinState::Unknown);
-    test.taskbar_changes();
+    let _ = test.taskbar_changes();
     test.pass(3000);
     test.assert_shows(PinState::Pinned);
     test.act(Session::check_pin);
@@ -661,7 +661,7 @@ fn nothing_is_searched_after_closing(cx: &mut TestAppContext) {
     let mut test = Test::new(cx, Some(PIN_GROUPS));
     test.ask();
     test.answer(true);
-    test.taskbar_changes();
+    let _ = test.taskbar_changes();
     let before = test.searches();
     test.act(|s, _| s.close());
     test.bench.events.borrow_mut().clear();

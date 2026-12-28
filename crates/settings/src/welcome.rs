@@ -157,7 +157,7 @@ impl Welcome {
     fn show(&mut self, installed: Vec<Item>, window: &mut Window, cx: &mut Context<Self>) {
         let new = |Suggestion { group, chosen }| Category {
             checked: vec![chosen; group.items.len()],
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             apps_focus: group.items.iter().map(|_| cx.focus_handle()).collect(),
             current: 0,
             group,
@@ -384,11 +384,10 @@ impl Welcome {
                     category.current = at;
                     cx.notify();
                 });
-                let focus = &category.apps_focus[at];
+                let focus = &category.apps_focus[at].clone().tab_stop(at == category.current);
                 let checkbox = style::check_box(("app", index * 100 + at), item.name.clone(), category.checked[at], focus, cx);
                 style::on_press(checkbox, toggle)
                     // App 很多，所以按 Tab 只停一次，裡面用方向鍵移動。
-                    .tab_stop(at == category.current)
                     .tooltip(move |window, cx| Tooltip::new(full_name.clone()).build(window, cx))
                     .w(relative(0.5))
                     .h(px(38.))
@@ -475,7 +474,6 @@ impl Render for Welcome {
             .aria_level(1)
             .aria_label(title.clone())
             .track_focus(&self.heading)
-            .tab_stop(false)
             .mt(px(2.))
             .text_size(px(20.))
             .line_height(px(28.))
@@ -531,7 +529,6 @@ impl Render for Welcome {
             .id("welcome")
             .role(Role::Dialog)
             .aria_label(texts.settings_title())
-            .m(px(12.))
             .w_full()
             .max_w(px(680.))
             .h_full()
@@ -547,6 +544,6 @@ impl Render for Welcome {
             .child(top)
             .child(div().flex_1().min_h_0().child(step))
             .child(footer);
-        overlay(cx).child(panel).focus_trap("welcome-trap", &self.trap)
+        overlay(cx).p(px(12.)).child(panel).focus_trap("welcome-trap", &self.trap)
     }
 }

@@ -176,9 +176,7 @@ pub fn option(id: impl Into<ElementId>, label: String, at: usize, count: usize, 
         .aria_selected(selected)
         .aria_position_in_set(at + 1)
         .aria_size_of_set(count)
-        .track_focus(focus)
-        .tab_index(0)
-        .tab_stop(selected)
+        .track_focus(&focus.clone().tab_stop(selected))
         .border_1()
         .border_color(transparent_black())
         .focus_visible(move |style| style.border_color(colors.text))
@@ -199,6 +197,7 @@ pub fn moved(key: &str, at: usize, count: usize) -> Option<usize> {
 }
 
 /// 焦點由呼叫的人管理的勾選方塊，後面接著內容；內建的勾選方塊不能指定焦點。
+/// 能不能用 Tab 到，由 focus 自己的 tab_stop 決定；元件上的 tab_stop 對指定了 focus 的不起作用。
 pub fn check_box(id: impl Into<ElementId>, label: String, checked: bool, focus: &FocusHandle, cx: &App) -> Observed {
     let colors = Colors::of(cx);
     let mark = div()
@@ -218,8 +217,6 @@ pub fn check_box(id: impl Into<ElementId>, label: String, checked: bool, focus: 
         .aria_label(label)
         .aria_toggled(if checked { Toggled::True } else { Toggled::False })
         .track_focus(focus)
-        .tab_index(0)
-        .tab_stop(true)
         .flex()
         .items_center()
         .gap(px(8.))

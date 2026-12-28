@@ -35,6 +35,7 @@ mod worker;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -47,7 +48,8 @@ use taskbarpop_shell::auto_start::AutoStart;
 use taskbarpop_shell::com::Sta;
 use taskbarpop_shell::instance::{self, Mutex};
 use taskbarpop_shell::pipe::{self, Listener};
-use taskbarpop_shell::{error_log, shortcuts};
+use taskbarpop_shell::{error_log, shortcuts, update_files};
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 use crate::files::Files;
 use crate::outside::Outside;
@@ -59,6 +61,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 錯誤訊息開著時，同一個錯誤可能一直發生，不要疊出一堆訊息。
 static SHOWING_ERROR: AtomicBool = AtomicBool::new(false);
+static OPENED: OnceLock<Instant> = OnceLock::new();
 
 fn main() {
     // 畫面元件會自己初始化 OLE，兩者相容。
@@ -71,6 +74,7 @@ fn main() {
         // 發生在畫面更新途中，訊息視窗要在別的執行緒開，才不會又回到畫面的程式。
         let text = panic.to_string();
         let _ = std::thread::spawn(move || error_log::write_and_show(text)).join();
+        reopen();
     }));
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     let first_run = arguments.first().is_some_and(|argument| argument == "--welcome");
@@ -80,9 +84,28 @@ fn main() {
     }
 }
 
+/// 畫面元件出錯後不能繼續用，所以換一個新的程式，視窗才不會就這樣消失。剛打開就出錯的不再打開，免得一直重複。
+fn reopen() {
+    const LONG_ENOUGH: Duration = Duration::from_secs(10);
+    if OPENED.get().is_some_and(|opened| opened.elapsed() > LONG_ENOUGH)
+        && let Ok(exe) = std::env::current_exe()
+    {
+        let _ = std::process::Command::new(exe).arg("--settings").spawn();
+    }
+    // 直接結束：出錯的當下可能還占用著鎖，不能再執行別的清理。
+    let _ = unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+}
+
 fn run(group: Option<String>, first_run: bool) -> std::io::Result<()> {
     let names = instance::settings()?;
-    let mutex = Mutex::open(&names.mutex)?;
+    let mutex = match Mutex::open(&names.mutex) {
+        // 已經開著的那一份是系統管理員身分，要請使用者先結束它。
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            error_log::write_and_show(Texts::reload().running_as_administrator());
+            return Ok(());
+        }
+        mutex => mutex?,
+    };
     // 同時打開兩次時，把要求交給先開的那一份；它也可能正好在結束，所以兩邊輪流試。
     let waiting = Instant::now();
     while !mutex.try_own() {
@@ -93,6 +116,10 @@ fn run(group: Option<String>, first_run: bool) -> std::io::Result<()> {
             return Err(std::io::Error::other(Texts::reload().settings_not_responding()));
         }
     }
+    // 安裝檔正在換檔案時直接結束，才不會占用它們。
+    if update_files::is_replacing_files() {
+        return Ok(());
+    }
     // 從捷徑或從群組打開時，工作列都要當成同一個程式。
     let (files, taskbar) = (Files::for_current_user()?, Rc::new(RealTaskbar::new()));
     taskbar.use_app_id(&shortcuts::settings_app_id())?;
@@ -101,6 +128,7 @@ fn run(group: Option<String>, first_run: bool) -> std::io::Result<()> {
         let _ = sender.unbounded_send(request);
     })?;
     let listener = Cell::new(Some(listener));
+    let _ = OPENED.set(Instant::now());
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         cx.set_quit_mode(QuitMode::LastWindowClosed);

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::component::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestInput, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, Focusable, MouseButton,
+    AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, MouseButton,
     PlatformInput, Task, TestAppContext, Window, point, px, size,
 };
 use taskbarpop_core::config::{Group, Item};
@@ -258,14 +258,22 @@ fn cleared_name_goes_back_after_leaving(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn too_long_name_goes_back_with_a_notice(cx: &mut TestAppContext) {
+fn name_stops_at_forty_characters(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx, Some(GROUPS));
     ui.type_group_name(&"長".repeat(41));
-    assert_eq!(ui.notice(), None);
+    assert_eq!(ui.shown_group_name(), "長".repeat(40));
+    assert_eq!(ui.saved()[0].name, "長".repeat(40));
+}
+
+#[gpui_kit::test]
+fn long_name_from_the_file_goes_back_when_it_is_still_too_long(cx: &mut TestAppContext) {
+    let long = "長".repeat(50);
+    let mut ui = Ui::new(cx, Some(&GROUPS.replace("開發", &long)));
+    ui.type_group_name(&"短".repeat(45));
     ui.click(("group", 0usize));
-    assert_eq!(ui.shown_group_name(), "開發");
+    assert_eq!(ui.shown_group_name(), long);
     assert_eq!(ui.notice(), Some(Texts::current().name_too_long(40)));
-    assert_eq!(ui.saved()[0].name, "開發");
+    assert_eq!(ui.saved()[0].name, long);
 }
 
 #[gpui_kit::test]
@@ -490,6 +498,23 @@ fn picker_searches_marks_added_apps_and_closes_with_escape(cx: &mut TestAppConte
     assert_eq!(ui.find(("app", 1usize)).label(), Some(format!("Beta, {}", Texts::current().added()).as_str()));
 }
 
+#[gpui_kit::test]
+fn picker_list_is_one_tab_stop_and_works_with_the_keyboard(cx: &mut TestAppContext) {
+    let names: Vec<_> = (0..60).map(|n| format!("App {n:02}")).collect();
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |_, calls| *calls.apps.borrow_mut() = names.iter().map(|name| Item::app(name, name)).collect());
+    ui.click("add-apps");
+    ui.press("tab");
+    assert_eq!(ui.find("app-list").focused(), Some(true));
+    ui.press("space");
+    ui.press("end");
+    ui.press("space");
+    assert_eq!(ui.find(("app", 59usize)).checked(), Some(true));
+    ui.press("tab");
+    assert_eq!(ui.find("cancel").focused(), Some(true));
+    ui.click("add");
+    assert_eq!(ui.items(), ["甲", "乙", "丙", "App 00", "App 59"]);
+}
+
 /* ---------- 外觀頁 ---------- */
 
 #[gpui_kit::test]
@@ -627,6 +652,42 @@ fn selection_and_typing_survive_a_language_change(cx: &mut TestAppContext) {
     assert_eq!(ui.shown_group_name(), "打到一半");
     assert!(ui.labels().contains(&"打到一半".to_string()));
     assert_eq!(ui.saved()[1].name, "打到一半");
+}
+
+/// 從頭一直按 Tab，依序到了哪些元件，繞回第一個時停下。
+fn tab_order(ui: &mut Ui) -> Vec<String> {
+    let mut order: Vec<String> = Vec::new();
+    loop {
+        ui.press("tab");
+        let focused = ui.act(|window, _| {
+            let elements = window.elements();
+            let found = elements.iter().find(|element| element.try_focused().ok().flatten() == Some(true));
+            found.map_or("?".into(), |element| element.author_id().or(element.label()).map_or_else(|| format!("{:?}", element.path().last().unwrap()), str::to_string))
+        });
+        if order.first() == Some(&focused) || order.len() > 60 {
+            return order;
+        }
+        order.push(focused);
+    }
+}
+
+#[gpui_kit::test]
+fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
+    ui.act(|window, cx| window.blur(cx));
+    let order = tab_order(&mut ui);
+    assert_eq!(order.len(), 23, "{order:?}");
+    assert_eq!(order[..4], ["群組", "開發", "新增群組", "更換群組圖示"]);
+    assert_eq!(order[7..9], ["調整「甲」的順序", "更換「甲」的圖示"]);
+    assert_eq!(order[21..], ["加入 App", "瀏覽檔案…"]);
+    ui.go_to(Page::Look);
+    assert_eq!(tab_order(&mut ui), ["外觀", "圓形底", "絲滑微彈", "跟隨系統", "再播一次"]);
+    ui.go_to(Page::General);
+    let order = ["一般", "語言（Language）", "切換到已開的視窗", "打開資料夾", "打開 groups.json", "自動更新", "檢查更新"];
+    assert_eq!(tab_order(&mut ui), order);
+    drop(ui);
+    let mut ui = welcome(cx, browsers());
+    assert_eq!(tab_order(&mut ui), ["Google Chrome", "下一步", "瀏覽器"]);
 }
 
 /* ---------- 視窗 ---------- */

@@ -68,7 +68,7 @@ fn outcome(result: std::io::Result<()>, describe: impl FnOnce(Texts, &str) -> St
     match result {
         Ok(()) => Outcome::Started,
         Err(error) if error.raw_os_error() == Some(CANCELLED) => Outcome::CancelledByUser,
-        Err(error) => Outcome::Failed(describe(Texts::reload(), &safe_file::reason(&error))),
+        Err(error) => Outcome::Failed(describe(Texts::reload(), &safe_file::system_reason(&error))),
     }
 }
 
@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn failures_come_with_the_reason_of_windows() {
         in_sta(|| {
-            let reason = safe_file::reason(&std::io::Error::from_raw_os_error(2));
+            let reason = safe_file::system_reason(&std::io::Error::from_raw_os_error(2));
             let missing = launch(&Item::path("不存在", r"C:\taskbarpop-no-such-file.exe"));
             assert_eq!(missing, Outcome::Failed(format!("打不開「不存在」：{reason}")));
             let Outcome::Failed(text) = launch(&Item::app("舊 App", "TaskbarPop.Tests.NoSuchApp")) else { panic!() };

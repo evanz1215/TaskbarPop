@@ -10,3 +10,5 @@ publish.workspace = true
 official = []
 # 給其他 crate 的測試用的暫存資料夾。
 testing = []
+# 見 taskbarpop-update 的 update-test。
+update-test = []

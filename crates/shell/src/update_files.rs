@@ -14,7 +14,13 @@ const STATE_NAME: &str = "state.json";
 const INSTALL_LOG_NAME: &str = "install.log";
 
 /// 安裝檔執行時才有的互斥鎖，和 setup.iss 的 SetupMutex 相同。
-pub const SETUP_MUTEX: &str = if cfg!(feature = "official") { "TaskbarPop-Setup" } else { "TaskbarPop-rs-Setup" };
+pub const SETUP_MUTEX: &str = if cfg!(feature = "update-test") {
+    "TaskbarPop-Test-Setup"
+} else if cfg!(feature = "official") {
+    "TaskbarPop-Setup"
+} else {
+    "TaskbarPop-rs-Setup"
+};
 
 #[derive(Clone, Debug)]
 pub struct UpdateFiles {

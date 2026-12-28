@@ -479,6 +479,7 @@ impl Render for SettingsWindow {
             Page::General => self.general_page.clone().into_any_element(),
         };
         let is_covered = self.picker.is_some() || self.welcome.is_some();
+        self.groups_page.update(cx, |page, _| page.is_covered = is_covered);
         // 上面蓋著面板時，輔助工具也不能讀到或按到後面的東西。
         let behind = div()
             .id("behind")

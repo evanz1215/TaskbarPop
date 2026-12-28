@@ -71,6 +71,8 @@ pub struct GroupsPage {
     drag_scroll: Option<Task<()>>,
     /// 有檔案拖到右欄上方。
     pub drop_hint: bool,
+    /// 上面蓋著面板，不能把檔案放進來。
+    pub is_covered: bool,
     browsing: Rc<Cell<bool>>,
 }
 
@@ -78,7 +80,7 @@ impl EventEmitter<PageEvent> for GroupsPage {}
 
 impl GroupsPage {
     pub fn new(session: Entity<Session>, icons: Entity<Icons>, outside: Outside, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let group_name = cx.new(|cx| NameBox::new("", false, window, cx));
+        let group_name = cx.new(|cx| NameBox::new("", false, window, cx).max_length(MAX_GROUP_NAME_LENGTH));
         cx.subscribe_in(&group_name, window, Self::on_group_name).detach();
         cx.subscribe_in(&session, window, |page, _, event, window, cx| match event {
             Event::Changed => page.redraw(window, cx),
@@ -101,6 +103,7 @@ impl GroupsPage {
             pointer: Point::default(),
             drag_scroll: None,
             drop_hint: false,
+            is_covered: false,
             browsing: Rc::default(),
         };
         page.redraw(window, cx);
@@ -178,7 +181,7 @@ impl GroupsPage {
             page.sync_items(cx);
         })
         .detach();
-        Row { item, name, grip: cx.focus_handle(), remove: cx.focus_handle() }
+        Row { item, name, grip: cx.focus_handle().tab_stop(true), remove: cx.focus_handle() }
     }
 
     /// 只更新各列的內容，列本身不變。
@@ -496,8 +499,6 @@ impl GroupsPage {
             .role(Role::Button)
             .aria_label(texts.reorder(&item.name))
             .track_focus(&row.grip)
-            .tab_index(0)
-            .tab_stop(true)
             .flex_none()
             .size(px(32.))
             .flex()
@@ -658,7 +659,7 @@ impl GroupsPage {
             .flex()
             .flex_col()
             .on_drag_move(cx.listener(|page, event: &DragMoveEvent<ExternalPaths>, _, cx| {
-                let inside = event.bounds.contains(&event.event.position);
+                let inside = !page.is_covered && event.bounds.contains(&event.event.position);
                 if page.drop_hint != inside {
                     page.drop_hint = inside;
                     cx.notify();
@@ -687,11 +688,12 @@ impl GroupsPage {
             .min_h_0()
             .child(texts.groups_file_has_errors())
             .child(
-                div().id("errors").role(Role::List).w_full().max_h(px(320.)).my(px(12.)).overflow_y_scroll().children(
+                div().id("errors").role(Role::List).w_full().max_h(px(320.)).my(px(12.)).children(
                     errors.into_iter().enumerate().map(|(at, error)| {
                         div().id(("error", at)).role(Role::ListItem).aria_label(error.clone()).mb(px(4.)).child(error)
                     }),
-                ),
+                )
+                .overflow_y_scrollbar(),
             )
             .child(
                 Button::new("open-groups-file")

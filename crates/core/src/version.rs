@@ -1,7 +1,15 @@
 //! x.y.z 的版本號，逐段比數字。
 
 /// 執行中的程式的版本。
-pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+pub const CURRENT: &str = match test_version() {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// 測試版可以在建置時指定版本，才能檢查從一版更新到下一版。
+const fn test_version() -> Option<&'static str> {
+    if cfg!(feature = "update-test") { option_env!("TASKBARPOP_VERSION") } else { None }
+}
 
 /// 兩個都是 x.y.z，而且 candidate 比較新。
 pub fn is_newer(candidate: &str, current: &str) -> bool {

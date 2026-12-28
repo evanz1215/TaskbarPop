@@ -1,5 +1,6 @@
 //! 加入 App 的面板，蓋在設定視窗上。
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::{ActiveTheme, FocusTrapElement};
 use gpui_kit::component::Disableable;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -27,6 +28,9 @@ pub struct Picker {
     loading: bool,
     rows: Vec<usize>,
     scroll: UniformListScrollHandle,
+    /// 鍵盤在清單的第幾列；整份清單只有一個 Tab 停駐點。
+    current: usize,
+    list_focus: FocusHandle,
     focus: FocusHandle,
 }
 
@@ -46,7 +50,7 @@ impl Picker {
         cx.observe(&icons, |_, _, cx| cx.notify()).detach();
         // 清單讀進來之前先顯示還可以加幾個。
         let list = PickList::new(Vec::new(), &group);
-        Self { group, icons, search, list, loading: true, rows: Vec::new(), scroll: UniformListScrollHandle::new(), focus: cx.focus_handle() }
+        Self { group, icons, search, list, loading: true, rows: Vec::new(), scroll: UniformListScrollHandle::new(), current: 0, list_focus: cx.focus_handle().tab_stop(true), focus: cx.focus_handle() }
     }
 
     pub fn group_id(&self) -> &str {
@@ -61,10 +65,37 @@ impl Picker {
 
     fn find(&mut self, cx: &mut Context<Self>) {
         self.rows = self.list.search(&self.search.read(cx).value());
+        self.current = 0;
         cx.notify();
     }
 
-    fn row(&self, row: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn on_list_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        const PAGE: usize = 8;
+        let Some(last) = self.rows.len().checked_sub(1) else { return };
+        let to = match event.keystroke.key.as_str() {
+            "up" => self.current.saturating_sub(1),
+            "down" => (self.current + 1).min(last),
+            "pageup" => self.current.saturating_sub(PAGE),
+            "pagedown" => (self.current + PAGE).min(last),
+            "home" => 0,
+            "end" => last,
+            "space" => {
+                let row = self.rows[self.current];
+                if self.list.can_change(row) && !event.is_held {
+                    self.list.check(row, !self.list.is_checked(row));
+                }
+                self.current
+            }
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.current = to;
+        self.scroll.scroll_to_item(to, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    fn row(&self, at: usize, is_current: bool, cx: &mut Context<Self>) -> AnyElement {
+        let row = self.rows[at];
         let (app, added, can_change) = (self.list.app(row), self.list.is_added(row), self.list.can_change(row));
         let status = added.then(|| Texts::current().added());
         let label = status.as_ref().map_or(app.name.clone(), |status| format!("{}, {status}", app.name));
@@ -73,15 +104,21 @@ impl Picker {
             .w_full()
             .flex()
             .items_center()
+            .rounded(px(4.))
+            .border_1()
+            .border_color(if is_current { Colors::of(cx).text } else { transparent_black() })
             .child(
                 Checkbox::new(("app", row))
+                    .tab_stop(false)
                     .w_full()
                     .items_center()
                     .checked(self.list.is_checked(row))
                     .disabled(!can_change)
                     .accessibility_label(label)
-                    .on_change(cx.listener(move |picker, on, _, cx| {
+                    .on_change(cx.listener(move |picker, on, window, cx| {
                         picker.list.check(row, *on);
+                        picker.current = at;
+                        picker.list_focus.focus(window, cx);
                         cx.notify();
                     }))
                     .child(
@@ -113,10 +150,20 @@ impl Render for Picker {
             div().p(px(20.)).h(px(340.)).flex_shrink_1().flex().items_center().justify_center().child(text).into_any_element()
         } else {
             // 有上百個 App，只做看得見的列；圖示也因此只載入看得見的。
-            let render = cx.processor(|picker: &mut Self, range: std::ops::Range<usize>, _, cx| {
-                range.map(|at| picker.row(picker.rows[at], cx)).collect::<Vec<_>>()
+            let render = cx.processor(|picker: &mut Self, range: std::ops::Range<usize>, window, cx| {
+                let has_focus = picker.list_focus.is_focused(window) && window.last_input_was_keyboard();
+                range.map(|at| picker.row(at, has_focus && at == picker.current, cx)).collect::<Vec<_>>()
             });
             let list = uniform_list("apps", self.rows.len(), render).track_scroll(&self.scroll).size_full();
+            let list = div()
+                .id("app-list")
+                .test_support()
+                .role(Role::List)
+                .aria_label(texts.add_apps())
+                .track_focus(&self.list_focus)
+                .size_full()
+                .on_key_down(cx.listener(Self::on_list_key))
+                .child(list);
             let area = div().relative().h(px(340.)).flex_shrink_1().min_h_0().pl(px(16.)).pr(px(8.)).child(list);
             area.vertical_scrollbar(&self.scroll).into_any_element()
         };
