@@ -2,7 +2,7 @@
 
 <#
 .SYNOPSIS
-用測試版與本機伺服器檢查自動更新：真的從 9.0.0 更新到 9.0.1，以及取消、檔案被改過、裝不了、斷電與解除安裝。包含打包約需四分鐘。程式都在看不見的桌面執行，不會出現視窗，也不搶焦點，執行時可以照常用電腦。只連 127.0.0.1，不碰真的設定、開始功能表與正在執行的 TaskbarPop；「已安裝的應用程式」裡會暫時多一個 TaskbarPop (Test)。目前的網路設成計量付費時，自動更新的檢查會失敗。
+用測試版與本機伺服器檢查自動更新：真的從 9.0.0 更新到 9.0.1，以及取消、檔案被改過、裝不了、斷電、舊檔案被占用與解除安裝。包含打包約需四分鐘。程式都在看不見的桌面執行，不會出現視窗，也不搶焦點，執行時可以照常用電腦。只連 127.0.0.1，不碰真的設定、開始功能表與正在執行的 TaskbarPop；「已安裝的應用程式」裡會暫時多一個 TaskbarPop (Test)。目前的網路設成計量付費時，自動更新的檢查會失敗。
 .PARAMETER Packages
 放兩個測試版安裝檔的資料夾。裡面還沒有就打包一份並留著，下次指定同一個資料夾就不用再打包，但是改了程式之後要換一個。不填就用暫存的，用完刪掉。
 #>
@@ -192,11 +192,14 @@ function Wait-Setup {
     $started = Wait-Until { Get-Process 'TaskbarPop-Setup-9.0.1*' -ErrorAction Ignore } 60000
     $started -and (Wait-Until { -not (Get-Process 'TaskbarPop-Setup-9.0.1*' -ErrorAction Ignore) } 180000)
 }
-function Install([string]$version, [string]$log) {
-    $setup = [HiddenProcess]::Start("`"$Packages\$version\TaskbarPop-Setup-$version-test.exe`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$temp\$log.log`"", $temp)
+function Start-Setup([string]$version, [string]$log) {
+    [HiddenProcess]::Start("`"$Packages\$version\TaskbarPop-Setup-$version-test.exe`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$temp\$log.log`"", $temp)
+}
+function Get-ExitCode([HiddenProcess]$setup) {
     if (-not $setup.Exited(180000)) { throw '安裝檔沒有結束。' }
     $setup.Code
 }
+function Install([string]$version, [string]$log) { Get-ExitCode (Start-Setup $version $log) }
 # Wait 是背景程式多久看一次有沒有事要做。預設是電腦有人在用，而且不會自己檢查，只聽要求。
 function Set-Conditions([int]$Wait = 100000, [int]$Idle = 0, [int]$FullScreen = 0) {
     $env:TASKBARPOP_UPDATE_WAIT, $env:TASKBARPOP_UPDATE_IDLE, $env:TASKBARPOP_UPDATE_FULLSCREEN = $Wait, $Idle, $FullScreen
@@ -352,6 +355,24 @@ try {
     [IO.File]::WriteAllText("$app\TaskbarPop.exe", 'broken')
     $code = Install '9.0.1' 'repair'
     Check '再執行一次安裝檔就修好' ($code -eq 0 -and (Test-NoBackup) -and (Test-Installed '9.0.1') -and (Test-Running)) "結束碼 $code"
+
+    Write-Host '--- 換好之後 app-old 還被占用'
+    Reset-App
+    $null = Start-App '--background'
+    Send-Request 'check-update'
+    $null = Wait-State 'available'
+    Stop-App
+    # 和自動更新啟動安裝檔時相同的狀態；自己執行安裝檔才拿得到結束碼。
+    [IO.File]::WriteAllText("$updates\state.json", [IO.File]::ReadAllText("$updates\state.json").Replace('"available"', '"installing"'))
+    $installing = (Get-State).status -ceq 'installing'
+    $setup = Start-Setup '9.0.1' 'held'
+    if (-not (Wait-Until { Test-Path $old } 60000)) { throw '沒有出現 app-old。' }
+    $lock = [IO.File]::Open("$old\TaskbarPop.dll", 'Open', 'Read', 'Read')
+    $gaveUp = Wait-Until { (Get-Content "$temp\held.log" -Raw -ErrorAction Ignore) -like '*Could not remove*' } 120000
+    Start-Sleep 3
+    $lock.Dispose()
+    $code = Get-ExitCode $setup
+    Check '放開後刪掉 app-old，9.0.1 在背景執行，狀態是最新版' ($installing -and $gaveUp -and $code -eq 0 -and (Test-NoBackup) -and (Test-Installed '9.0.1') -and (Wait-State 'upToDate') -and (Test-Running)) "結束碼 $code，記錄有寫刪不掉：$gaveUp，app-old 還在：$(Test-Path $old)，執行中 $((Get-Mine).Count) 份，狀態 $((Get-State).status)"
 
     Write-Host '--- 自動更新'
     Reset-App

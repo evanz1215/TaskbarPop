@@ -80,12 +80,14 @@ Filename: "{app}\TaskbarPop.exe"; Description: "{cm:LaunchProgram,TaskbarPop}"; 
 const
   ExitChecks = 250; { 每次 0.1 秒。--exit 最久約 20 秒才會放棄 }
   RetryLimit = 10000; { 毫秒。防毒軟體常會暫時開著剛寫好的檔案 }
+  LastRetryLimit = 60000; { 安裝檔結束前刪 app-old 用的。安裝畫面已經關了，等久一點也不會看到沒有回應的視窗 }
   DesktopOffered = 'DesktopShortcutOffered';
   COPY_FILE_NO_BUFFERING = $1000;
 
 var
   DesktopOfferedBefore: Boolean;
   Replacing: Boolean; { 開始換檔案了，還沒有全部換好 }
+  OldAppLeft: Boolean; { 檔案都換好了，但是 app-old 還刪不掉 }
 
 function SetEnvironmentVariable(Name, Value: String): Boolean;
   external 'SetEnvironmentVariableW@kernel32.dll stdcall';
@@ -218,7 +220,7 @@ begin
 end;
 
 { 先改名再刪除，刪到一半停下時才不會留下不完整的 app-old }
-function RemoveOldApp: Boolean;
+function RemoveOldApp(Limit: Integer): Boolean;
 var
   Started: Int64;
 begin
@@ -228,7 +230,7 @@ begin
     Result := RenameFile(OldApp, PartialOldApp);
     if not Result then
       Sleep(200);
-  until Result or (GetTickCount64 - Started > RetryLimit);
+  until Result or (GetTickCount64 - Started > Limit);
   if not Result then
     Log('Could not remove ' + OldApp)
   else if not DelTree(PartialOldApp, True, True, True) then
@@ -349,7 +351,7 @@ begin
   end;
   if not Restored then
     Log('Could not restore the previous version. It is still in ' + OldApp)
-  else if RemoveOldApp then
+  else if RemoveOldApp(LastRetryLimit) then
   begin
     Log('Restored the previous version.');
     StartInBackground;
@@ -360,8 +362,7 @@ end;
 procedure FinishReplacing;
 begin
   Replacing := False;
-  if DirExists(OldApp) then
-    RemoveOldApp;
+  OldAppLeft := DirExists(OldApp) and not RemoveOldApp(RetryLimit);
 end;
 
 function InitializeSetup: Boolean;
@@ -422,7 +423,7 @@ begin
   end;
   Result := StillRunning;
   { 還沒有動任何檔案。占用執行檔的可能是別的程式，TaskbarPop 自己已經結束了 }
-  if BackedUp and RemoveOldApp then
+  if BackedUp and RemoveOldApp(RetryLimit) then
     StartInBackground;
 end;
 
@@ -430,7 +431,10 @@ end;
 procedure DeinitializeSetup;
 begin
   if Replacing then
-    RestoreOldApp;
+    RestoreOldApp
+  { app-old 還在時，[Run] 啟動的那一份以為正在換檔案，已經自己結束了 }
+  else if OldAppLeft and RemoveOldApp(LastRetryLimit) then
+    StartInBackground;
 end;
 
 #ifdef Test
