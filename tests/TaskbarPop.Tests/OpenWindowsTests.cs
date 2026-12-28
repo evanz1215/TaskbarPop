@@ -32,7 +32,8 @@ public sealed class OpenWindowsTests : IDisposable
 
     private string Shortcut(string target, string arguments)
     {
-        var path = _temp.File("捷徑.lnk");
+        // WScript.Shell 只能用系統字碼頁有的字，英文的 Windows 存不了中文檔名。
+        var path = _temp.File("shortcut.lnk");
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
         var link = shell.CreateShortcut(path);
         link.TargetPath = target;

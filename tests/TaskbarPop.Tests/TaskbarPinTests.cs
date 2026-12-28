@@ -6,7 +6,9 @@ namespace TaskbarPop.Tests;
 /// <summary>直接呼叫真的 Windows，但是只讀取狀態，不發出釘選請求。</summary>
 public class TaskbarPinTests
 {
+    // GitHub 的主機是 Windows Server，不支援由程式釘選，所以那裡不跑這一個。
     [Fact]
+    [Trait("Needs", "Windows 11")]
     public void Real_taskbar_can_be_asked_from_a_desktop_program() => Ui.Run(() =>
     {
         var taskbar = new TaskbarPin();

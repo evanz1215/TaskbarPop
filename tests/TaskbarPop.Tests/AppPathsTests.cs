@@ -96,7 +96,8 @@ public class AppPathsTests
             // 桌面搬到別的地方時，新的位置記在這個機碼。只比對路徑，不碰桌面。
             using var folders = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders");
             expected ??= Assert.IsType<string>(folders?.GetValue("Desktop"));
-            Assert.Equal(Environment.ExpandEnvironmentVariables(expected), AppPaths.DesktopFolder, ignoreCase: true);
+            // %TEMP% 可能是 RUNNER~1 這種短檔名。
+            Assert.Equal(Path.GetFullPath(Environment.ExpandEnvironmentVariables(expected)), AppPaths.DesktopFolder, ignoreCase: true);
         }
         finally
         {

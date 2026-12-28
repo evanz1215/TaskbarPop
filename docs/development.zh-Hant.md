@@ -13,6 +13,8 @@ pwsh scripts\verify-update.ps1
 pwsh scripts\pack.ps1
 ```
 
+每個 PR 和每次上傳 `main`，GitHub 都會自動建置與測試（`.github/workflows/test.yml`）。標成 `[Trait("Needs", "Windows 11")]` 的測試在那裡不跑，因為 GitHub 的主機是 Windows Server；在自己的電腦執行 `dotnet test` 才會包含它們。
+
 `pack.ps1` 把程式連同 .NET 做成 `artifacts\TaskbarPop-Setup-<版本>.exe`，約半分鐘，不會安裝。版本號寫在 `src/TaskbarPop/TaskbarPop.csproj` 的 `Version`，發新版前先改它。第一次執行會從 nuget.org 下載 Inno Setup，只放在 `artifacts`。TaskbarPop 與 .NET 的授權聲明會裝在 `app\licenses`。加上 `-Test` 會做測試版，只能裝到 `TASKBARPOP_HOME` 指定的資料夾。
 
 它也會在安裝檔旁邊產生 `TaskbarPop-update.json`。已經安裝的程式靠這份簽過名的小檔知道有新版。簽章要用 PowerShell 7 執行，也要有私鑰（見[更新用的金鑰](#更新用的金鑰)）。少了任何一樣，照樣會做出安裝檔並顯示警告，但是不要發布它，因為已經安裝的程式沒辦法更新成那一版。
