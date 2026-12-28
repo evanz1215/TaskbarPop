@@ -532,14 +532,12 @@ internal sealed class GroupsSession
             case PinAnswer.NotPinned:
                 await TakeBackShortcut(group.Id);
                 if (CurrentName() is { } name)
-                    Noticed?.Invoke(PinsDirectly
-                        ? new Notice(Texts.Current.NotPinnedOpenFolder(name), OffersFolder: true)
-                        : new Notice(Texts.Current.NotPinned(name)));
+                    NotifyNotPinned(name, () => Texts.Current.NotPinned(name));
                 break;
             case PinAnswer.NoAnswer:
                 WaitForLateAnswer(group.Id, late!, pinnedLate);
-                if (CurrentName() is not null)
-                    Notify(noAnswer());
+                if (CurrentName() is { } waiting)
+                    NotifyNotPinned(waiting, noAnswer);
                 break;
         }
         return answer == PinAnswer.Pinned;
@@ -682,6 +680,11 @@ internal sealed class GroupsSession
                 Notify(Texts.Current.ShortcutsNotUpdated(SafeFile.Reason(ex)));
         }
     }
+
+    /// <summary>直接改工作列的做法沒有確認可以等，只能請使用者自己從捷徑釘選。</summary>
+    private void NotifyNotPinned(string name, Func<string> otherwise) => Noticed?.Invoke(PinsDirectly
+        ? new Notice(Texts.Current.NotPinnedOpenFolder(name), OffersFolder: true)
+        : new Notice(otherwise()));
 
     private void Notify(string text, Action? undo = null) => Noticed?.Invoke(new Notice(text, undo));
 

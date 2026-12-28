@@ -46,7 +46,7 @@ TaskbarPop connects to GitHub once a day to look for a new version. It downloads
 
 Open TaskbarPop from the Start menu, select a group and turn on “Show on taskbar”. Choose “Yes” if Windows asks. Do this once for each group.
 
-- **Windows doesn't ask:** check that Windows notifications are on. If you chose “No” before, you may need to restart your PC first.
+- **Windows doesn't ask:** Windows 10 never does. On Windows 11, check that Windows notifications are on. If you chose “No” before, you may need to restart your PC first.
 - **To take a group off the taskbar:** right-click its icon and choose “Unpin from taskbar”. On Windows 10 you can also clear the checkbox. Windows 11 doesn't let programs unpin icons, so clearing it there has no effect.
 - **Start menu shortcuts:** pinned groups also appear in the `TaskbarPop` folder of the Start menu. Windows needs these shortcuts, so please keep them.
 - **There's no “Show on taskbar” checkbox:** your version of Windows doesn't support it. Open `%USERPROFILE%\.taskbarpop\shortcuts`, Shift + right-click the group's shortcut and choose “Pin to taskbar”.

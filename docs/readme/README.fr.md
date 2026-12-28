@@ -18,7 +18,7 @@ Regroupez les applications de la barre des tâches. Cliquez sur l’icône d’u
 
 ## Installation
 
-Il vous faut Windows 11 ou Windows 10 (22H2) en version 64 bits, avec la barre des tâches en bas de l’écran. Les droits d’administrateur et l’installation séparée de .NET ne sont pas nécessaires. TaskbarPop utilise .NET 10, et Microsoft n’inclut pas Windows 10 Famille et Professionnel 22H2 dans la liste des systèmes pris en charge.
+Il vous faut Windows 11 ou Windows 10 (22H2) en version 64 bits, avec la barre des tâches en bas de l’écran. Les droits d’administrateur et l’installation séparée de .NET ne sont pas nécessaires. TaskbarPop utilise .NET 10, et Microsoft n’inclut pas Windows 10 Famille et Professionnel 22H2 dans la liste des systèmes pris en charge par .NET 10.
 
 1. Téléchargez `TaskbarPop-Setup-x.y.z.exe` depuis la [dernière version](../../../../releases/latest) et lancez-le.
 2. Le programme d’installation n’est pas signé : Windows peut afficher « Windows a protégé votre ordinateur ». Si vous faites confiance à la source du fichier, choisissez « Informations complémentaires », puis « Exécuter quand même ».
@@ -46,7 +46,7 @@ TaskbarPop se connecte à GitHub une fois par jour pour rechercher une nouvelle 
 
 Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez « Afficher dans la barre des tâches ». Choisissez « Oui » si Windows le demande. Faites-le une fois par groupe.
 
-- **Windows ne demande rien :** vérifiez que les notifications de Windows sont activées. Si vous avez déjà choisi « Non », il faudra peut-être redémarrer le PC.
+- **Windows ne demande rien :** Windows 10 ne le fait jamais. Sous Windows 11, vérifiez que les notifications de Windows sont activées. Si vous avez déjà choisi « Non », il faudra peut-être redémarrer le PC.
 - **Pour retirer un groupe de la barre des tâches :** faites un clic droit sur son icône et désépinglez-la. Sous Windows 10, vous pouvez aussi décocher la case. Windows 11 ne permet pas aux programmes de désépingler les icônes : y décocher la case n’a donc aucun effet.
 - **Raccourcis du menu Démarrer :** les groupes épinglés apparaissent aussi dans le dossier `TaskbarPop` du menu Démarrer. Windows a besoin de ces raccourcis, ne les supprimez pas.
 - **La case « Afficher dans la barre des tâches » n’apparaît pas :** votre version de Windows ne la prend pas en charge. Ouvrez `%USERPROFILE%\.taskbarpop\shortcuts`, faites Maj + clic droit sur le raccourci du groupe et choisissez « Épingler à la barre des tâches ».

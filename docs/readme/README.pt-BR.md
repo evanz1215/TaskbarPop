@@ -18,7 +18,7 @@ Agrupe os aplicativos da barra de tarefas. Clique no ícone de um grupo e os apl
 
 ## Instalação
 
-Você precisa do Windows 11 ou do Windows 10 (22H2) de 64 bits com a barra de tarefas na parte inferior da tela. Não é preciso ser administrador nem instalar o .NET separadamente. O TaskbarPop usa o .NET 10, e a Microsoft não inclui o Windows 10 Home e Pro 22H2 na lista de sistemas compatíveis.
+Você precisa do Windows 11 ou do Windows 10 (22H2) de 64 bits com a barra de tarefas na parte inferior da tela. Não é preciso ser administrador nem instalar o .NET separadamente. O TaskbarPop usa o .NET 10, e a Microsoft não inclui o Windows 10 Home e Pro 22H2 na lista de sistemas compatíveis com o .NET 10.
 
 1. Baixe `TaskbarPop-Setup-x.y.z.exe` da [versão mais recente](../../../../releases/latest) e execute.
 2. O instalador não é assinado, então o Windows pode mostrar “O Windows protegeu o computador”. Se você confia na origem do arquivo, escolha “Mais informações” e depois “Executar assim mesmo”.
@@ -46,7 +46,7 @@ O TaskbarPop se conecta ao GitHub uma vez por dia para procurar uma versão nova
 
 Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na barra de tarefas”. Responda “Sim” se o Windows perguntar. Faça isso uma vez para cada grupo.
 
-- **O Windows não pergunta:** verifique se as notificações do Windows estão ativadas. Se você já escolheu “Não” antes, talvez precise reiniciar o PC.
+- **O Windows não pergunta:** o Windows 10 nunca pergunta. No Windows 11, verifique se as notificações do Windows estão ativadas. Se você já escolheu “Não” antes, talvez precise reiniciar o PC.
 - **Para tirar um grupo da barra de tarefas:** clique com o botão direito no ícone e escolha “Desafixar da barra de tarefas”. No Windows 10, você também pode desmarcar a caixa. O Windows 11 não permite que programas desafixem ícones, então desmarcá-la não tem efeito.
 - **Atalhos do menu Iniciar:** os grupos fixados também aparecem na pasta `TaskbarPop` do menu Iniciar. O Windows precisa desses atalhos, então não os apague.
 - **A caixa “Mostrar na barra de tarefas” não aparece:** sua versão do Windows não oferece suporte. Abra `%USERPROFILE%\.taskbarpop\shortcuts`, use Shift + clique com o botão direito no atalho do grupo e escolha “Fixar na barra de tarefas”.

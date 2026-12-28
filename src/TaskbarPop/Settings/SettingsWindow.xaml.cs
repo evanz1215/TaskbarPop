@@ -20,6 +20,8 @@ internal sealed partial class SettingsWindow : Window
     private const string TaskbandKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband";
 
     private static readonly TimeSpan NoticeTime = TimeSpan.FromSeconds(7);
+    // 要照著說明到別的視窗操作。
+    private static readonly TimeSpan FolderNoticeTime = TimeSpan.FromSeconds(30);
 
     private readonly SettingsFiles _files;
     private readonly AutoStart _autoStart;
@@ -404,6 +406,7 @@ internal sealed partial class SettingsWindow : Window
         ShowNoticeButton();
         NoticeBar.Visibility = Visibility.Visible;
         _noticeTimer.Stop();
+        _noticeTimer.Interval = _offersFolder ? FolderNoticeTime : NoticeTime;
         _noticeTimer.Start();
         UIElementAutomationPeer.CreatePeerForElement(NoticeText).RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
@@ -420,10 +423,17 @@ internal sealed partial class SettingsWindow : Window
 
     private void OnNoticeButton(object sender, RoutedEventArgs e)
     {
-        var (undo, offersFolder) = (_undo, _offersFolder);
+        if (_offersFolder)
+        {
+            // 說明裡寫了打開之後要做的事，所以留著，重新計時。
+            _noticeTimer.Stop();
+            _noticeTimer.Start();
+            if (OpenTarget.ShortcutsFolder(_files) is { } problem)
+                ShowNotice(new Notice(problem));
+            return;
+        }
+        var undo = _undo;
         HideNotice();
         undo?.Invoke();
-        if (offersFolder && OpenTarget.ShortcutsFolder(_files) is { } problem)
-            ShowNotice(new Notice(problem));
     }
 }

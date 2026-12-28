@@ -14,6 +14,7 @@ namespace TaskbarPop.Shell;
 internal sealed class Windows10Pin(string? startMenu, string pinnedFolder) : ITaskbarPin
 {
     private const int ExplorerCaller = 4;
+    private static readonly TimeSpan CheckInterval = TimeSpan.FromMilliseconds(200);
 
     // 檔案總管的元件要在 STA 使用；它沒有回應時不能卡住畫面。
     private readonly Lazy<StaThread> _thread = new(() => new StaThread("TaskbarPop 釘選"));
@@ -51,7 +52,26 @@ internal sealed class Windows10Pin(string? startMenu, string pinnedFolder) : ITa
     }
 
     public Task<bool> UnpinAsync(string appId) => _thread.Value.Run(() =>
-        ShortcutWriter.Find(pinnedFolder, appId) is not { } shortcut || Modify(shortcut, pin: false));
+    {
+        // 檔案總管正在改檔案時可能讀不到，看起來像沒有釘選，所以隔一下再看一次。
+        if ((ShortcutWriter.Find(pinnedFolder, appId) ?? FindAgain(appId)) is not { } shortcut)
+            return true;
+        Modify(shortcut, pin: false);
+        // 真的從資料夾消失才算成功。
+        for (var i = 0; i < 15; i++)
+        {
+            if (!File.Exists(shortcut))
+                return true;
+            Thread.Sleep(CheckInterval);
+        }
+        return false;
+    });
+
+    private string? FindAgain(string appId)
+    {
+        Thread.Sleep(CheckInterval);
+        return ShortcutWriter.Find(pinnedFolder, appId);
+    }
 
     /// <summary>Windows 10 會為每個釘選的項目留一份捷徑，取消時刪掉，所以直接看資料夾。</summary>
     public Task<PinState> PinStateAsync(string groupId) => Task.Run(() =>

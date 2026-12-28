@@ -391,7 +391,13 @@ internal sealed partial class WelcomePage : UserControl
             Announce(status);
     }
 
-    private void OnOpenFolder(object sender, RoutedEventArgs e) => ShowProblem(OpenTarget.ShortcutsFolder(_files) ?? "");
+    private void OnOpenFolder(object sender, RoutedEventArgs e)
+    {
+        var problem = OpenTarget.ShortcutsFolder(_files);
+        // 說明裡寫了打開之後要做的事，所以要留著。
+        if (problem is not null || sender != ProblemFolder)
+            ShowProblem(problem ?? "");
+    }
 
     private void SaveAutoStart()
     {
