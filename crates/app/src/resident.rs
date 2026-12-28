@@ -224,7 +224,7 @@ fn main_loop() {
         }
         match next {
             Next::Quit => return,
-            Next::Frame => frame_clock::wait(),
+            Next::Frame { refresh_ms } => frame_clock::wait(refresh_ms),
             Next::Wait(due) => {
                 let wait = due.map_or(u32::MAX, |due| due.saturating_duration_since(Instant::now()).as_millis() as u32 + 1);
                 unsafe { MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
@@ -235,7 +235,8 @@ fn main_loop() {
 
 enum Next {
     Quit,
-    Frame,
+    /// 還在動，要畫下一格。
+    Frame { refresh_ms: f64 },
     Wait(Option<Instant>),
 }
 
@@ -305,9 +306,11 @@ impl Resident {
             }
         }
         let at = now();
-        let mut moving = false;
+        let mut moving = None;
         for fan in &mut self.fans {
-            moving |= fan.frame(at);
+            if fan.frame(at) {
+                moving = Some(fan.anchor.screen.refresh_ms);
+            }
         }
         self.fans.retain(|fan| !fan.is_closed());
 
@@ -319,8 +322,8 @@ impl Resident {
         if self.quit {
             return Next::Quit;
         }
-        if moving {
-            return Next::Frame;
+        if let Some(refresh_ms) = moving {
+            return Next::Frame { refresh_ms };
         }
         let poll = (!self.fans.is_empty()).then_some(self.next_poll);
         Next::Wait([poll, self.tray_due, self.tray.as_ref().and_then(Tray::due)].into_iter().flatten().min())
