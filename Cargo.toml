@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/core", "crates/pop", "crates/shell", "crates/update"]
+members = ["crates/app", "crates/core", "crates/pop", "crates/settings", "crates/shell", "crates/update"]
 
 [workspace.package]
 version = "2.0.0"
@@ -45,6 +45,7 @@ features = [
     "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_Variant",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",

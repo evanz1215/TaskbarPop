@@ -19,7 +19,7 @@ use crate::resident;
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
-const SETTINGS_EXE: &str = "TaskbarPop.Settings.exe";
+const SETTINGS_EXE: &str = "TaskbarPopSettings.exe";
 /// 設定視窗是由這個程式打開，不是使用者自己加的參數。
 const WELCOME: &str = "--welcome";
 

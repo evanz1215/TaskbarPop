@@ -1,0 +1,979 @@
+//! 群組頁的資料：存檔、捷徑、別處的改動，以及釘選。
+
+use std::time::Duration;
+
+use gpui_kit::{App, Entity, TestAppContext};
+use taskbarpop_core::config::{Group, Item};
+use taskbarpop_core::document::GroupDocument;
+use taskbarpop_core::safe_file;
+use taskbarpop_core::testing::TempFolder;
+use taskbarpop_shell::com::in_sta;
+use taskbarpop_shell::shortcuts;
+use taskbarpop_shell::taskbar::PinState;
+
+use crate::session::{Created, Event, Session, Undo};
+use crate::testing::{Bench, hold, names_in, write_shortcut};
+
+const TWO_GROUPS: &str = r#"{
+  "groups": [
+    {
+      "id": "dev",
+      "name": "開發",
+      "note": "留著",
+      "items": [
+        { "name": "檔案總管", "appId": "Microsoft.Windows.Explorer", "extra": 1 },
+        { "path": "%WINDIR%\\notepad.exe" }
+      ]
+    },
+    { "id": "chat", "name": "通訊", "items": [ { "name": "記事本", "path": "C:\\Windows\\notepad.exe" } ] }
+  ]
+}"#;
+
+const PIN_GROUPS: &str = r#"{
+  "groups": [
+    { "id": "dev", "name": "開發", "items": [ { "name": "A", "path": "D:\\x\\a.exe" } ] },
+    { "id": "chat", "name": "通訊", "items": [ { "name": "B", "path": "D:\\x\\b.exe" } ] },
+    { "id": "empty", "name": "空的", "items": [] }
+  ]
+}"#;
+
+const IN_USE: &str = "檔案正在被其他程式使用，或沒有寫入權限。";
+const NO_ANSWER: &str = "Windows 還沒有回應。按「是」之後，勾選會自動更新。";
+const ELSEWHERE: &str = "設定檔在別處改過，已重新載入，剛才的改動沒有存。";
+
+fn settings_id() -> String {
+    shortcuts::settings_app_id()
+}
+
+struct Test {
+    bench: Bench,
+    session: Entity<Session>,
+}
+
+impl Test {
+    fn new(cx: &mut TestAppContext, groups: Option<&str>) -> Self {
+        Self::with(cx, groups, |_| {})
+    }
+
+    fn with(cx: &mut TestAppContext, groups: Option<&str>, prepare: impl FnOnce(&mut Bench)) -> Self {
+        let mut bench = Bench::new(cx, groups);
+        prepare(&mut bench);
+        let session = bench.open();
+        Self { bench, session }
+    }
+
+    fn act<T>(&mut self, act: impl FnOnce(&mut Session, &mut gpui_kit::Context<Session>) -> T) -> T {
+        let session = self.session.clone();
+        self.bench.cx.update(|cx: &mut App| session.update(cx, act))
+    }
+
+    fn see<T>(&mut self, see: impl FnOnce(&Session) -> T) -> T {
+        self.act(|session, _| see(session))
+    }
+
+    fn built(&mut self) {
+        let session = self.session.clone();
+        self.bench.built(&session);
+    }
+
+    fn save(&mut self) {
+        assert!(self.act(Session::save_now));
+        self.built();
+    }
+
+    fn rename(&mut self, name: &str) {
+        self.act(|session, cx| session.rename_group(name, cx));
+    }
+
+    fn undo_last(&mut self) {
+        let undo: Undo = self.bench.notices.borrow().last().unwrap().undo.clone().unwrap();
+        self.act(|session, cx| session.undo(&undo, cx));
+    }
+
+    fn last_notice(&self) -> String {
+        self.bench.texts().last().cloned().unwrap_or_default()
+    }
+
+    fn on_disk(&self) -> Vec<Group> {
+        GroupDocument::load(&self.bench.files.groups).groups()
+    }
+
+    fn content(&self) -> String {
+        std::fs::read_to_string(&self.bench.files.groups).unwrap()
+    }
+
+    fn write(&self, content: &str) {
+        std::fs::write(&self.bench.files.groups, content).unwrap();
+    }
+
+    fn shortcuts(&self) -> Vec<String> {
+        names_in(&self.bench.files.shortcuts)
+    }
+
+    fn start_menu(&self) -> Vec<String> {
+        names_in(self.bench.files.start_menu.as_ref().unwrap())
+    }
+
+    fn group_names(&mut self) -> Vec<String> {
+        self.see(|session| session.groups().iter().map(|g| g.name.clone()).collect())
+    }
+
+    fn until(&mut self, what: &str, mut done: impl FnMut(&Session) -> bool) {
+        let session = self.session.clone();
+        self.bench.until(what, |cx| done(session.read(cx)));
+    }
+
+    /* ---------- 釘選 ---------- */
+
+    fn found(&self, state: PinState) {
+        self.bench.taskbar.found.set(state);
+    }
+
+    /// 勾選並等到請求發出。
+    fn ask(&mut self) {
+        assert!(self.see(Session::can_change_pin));
+        let before = self.bench.taskbar.requested.borrow().len();
+        self.act(Session::request_pin);
+        let taskbar = self.bench.taskbar.clone();
+        self.until("發出請求", |_| taskbar.requested.borrow().len() > before);
+        self.bench.cx.run_until_parked();
+    }
+
+    fn answer(&mut self, pinned: bool) {
+        let last = self.bench.taskbar.answers.borrow().len() - 1;
+        self.bench.taskbar.answer(last, pinned);
+        let taskbar = self.bench.taskbar.clone();
+        self.until("請求結束", |session| !session.is_pinning() && *taskbar.app_ids.borrow().last().unwrap() == settings_id());
+        self.built();
+    }
+
+    /// 通知工作列有變動，回傳算出之後每次查詢從那時起算幾毫秒的函式。
+    fn taskbar_changes(&mut self) -> impl Fn(&Test) -> Vec<u128> + use<> {
+        let before = self.bench.taskbar.searched.borrow().len();
+        let at = self.bench.cx.executor().now();
+        self.act(Session::taskbar_changed);
+        self.built();
+        move |test: &Test| {
+            let searched = test.bench.taskbar.searched.borrow();
+            searched[before..].iter().map(|(_, time)| (*time - at).as_millis()).collect()
+        }
+    }
+
+    /// 時間每次前進 100ms，每一步都等到查詢的結果更新了才繼續。
+    fn pass(&mut self, milliseconds: u64) {
+        for _ in 0..milliseconds / 100 {
+            self.bench.advance(100);
+            self.built();
+        }
+    }
+
+    fn assert_shows(&mut self, pin: PinState) {
+        assert_eq!(self.see(Session::pin), pin);
+        assert!(self.see(Session::can_change_pin));
+    }
+
+    fn searches(&self) -> usize {
+        self.bench.taskbar.searched.borrow().len()
+    }
+}
+
+fn not_pinned(name: &str) -> String {
+    format!("「{name}」沒有釘選。Windows 沒有跳出確認的話，請確定通知已開啟，或重新開機後再試。")
+}
+
+fn files(range: std::ops::RangeInclusive<i32>) -> Vec<Item> {
+    range.map(|i| Item::path(&i.to_string(), &format!(r"D:\x\{i}.exe"))).collect()
+}
+
+#[gpui_kit::test]
+fn new_group_gets_a_shortcut_with_its_first_app(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, None);
+    assert_eq!(test.see(|s| s.selected_id().map(str::to_string)), None);
+    assert!(!test.bench.files.groups.exists());
+
+    test.act(Session::add_group);
+    test.save();
+    assert_eq!(test.on_disk().iter().map(|g| (g.name.as_str(), g.items.len())).collect::<Vec<_>>(), [("新群組", 0)]);
+    assert!(test.shortcuts().is_empty());
+
+    test.act(|s, cx| s.add_apps(&[Item::app("檔案總管", "Microsoft.Windows.Explorer")], cx));
+    test.save();
+    assert_eq!(test.shortcuts(), ["新群組.lnk"]);
+    let id = test.see(|s| s.selected_id().unwrap().to_string());
+    let link = in_sta(|| shortcuts::read(&test.bench.files.shortcuts.join("新群組.lnk")).unwrap());
+    assert_eq!(link.arguments, format!("--group {id}"));
+}
+
+#[gpui_kit::test]
+fn new_groups_are_numbered_and_selected(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    for _ in 0..3 {
+        test.act(Session::add_group);
+    }
+    assert_eq!(test.group_names(), ["開發", "通訊", "新群組", "新群組 2", "新群組 3"]);
+    assert_eq!(test.see(|s| s.selected().unwrap().name.clone()), "新群組 3");
+}
+
+#[gpui_kit::test]
+fn typing_is_saved_once_after_a_pause_and_the_shortcut_follows(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.rename("工");
+    test.bench.advance(300);
+    test.rename("工作");
+    test.bench.advance(399);
+    assert_eq!(test.content(), TWO_GROUPS);
+
+    test.bench.advance(1);
+    assert_eq!(test.on_disk()[0].name, "工作");
+    test.built();
+    assert_eq!(test.shortcuts(), ["工作.lnk", "通訊.lnk"]);
+}
+
+#[gpui_kit::test]
+fn deleting_a_group_that_was_emptied_removes_its_shortcut(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.rename("工作");
+    test.save();
+    test.act(|s, cx| s.remove_item(1, cx));
+    test.act(|s, cx| s.remove_item(0, cx));
+    test.save();
+    assert_eq!(test.shortcuts(), ["工作.lnk", "通訊.lnk"]);
+
+    test.act(Session::remove_group);
+    test.save();
+    assert_eq!(test.shortcuts(), ["通訊.lnk"]);
+}
+
+#[gpui_kit::test]
+fn deleting_a_group_emptied_before_opening_removes_its_shortcut(cx: &mut TestAppContext) {
+    let old = r#"{ "groups": [ { "id": "old", "name": "以前的", "items": [] } ] }"#;
+    let mut test = Test::with(cx, Some(old), |bench| write_shortcut(&bench.files.shortcuts, "old", "以前的", &bench.files.exe));
+    assert_eq!(test.shortcuts(), ["以前的.lnk"]);
+    test.act(Session::remove_group);
+    test.save();
+    assert!(test.shortcuts().is_empty());
+}
+
+#[gpui_kit::test]
+fn only_names_and_the_first_four_apps_rebuild_the_shortcuts(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.act(|s, cx| s.add_apps(&files(1..=3), cx));
+    test.save();
+    assert_eq!(test.shortcuts().len(), 2);
+    let folder = test.bench.files.shortcuts.clone();
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    // 第五個 App 的名稱與位置都不影響群組圖示。
+    test.act(|s, cx| s.rename_item(4, "改名", cx));
+    test.act(|s, cx| s.add_apps(&files(6..=6), cx));
+    assert!(test.act(|s, cx| s.move_item(5, 4, cx)));
+    test.save();
+    assert_eq!(test.on_disk()[0].items[4..].iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["6", "改名"]);
+    assert!(test.shortcuts().is_empty());
+
+    assert!(test.act(|s, cx| s.move_item(5, 0, cx)));
+    test.save();
+    assert_eq!(test.shortcuts().len(), 2);
+}
+
+#[gpui_kit::test]
+fn renaming_an_empty_group_does_not_rebuild_the_shortcuts(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.rename("工作");
+    test.act(Session::add_group);
+    test.save();
+    std::fs::remove_dir_all(&test.bench.files.shortcuts).unwrap();
+
+    test.rename("還是空的");
+    test.save();
+    assert_eq!(test.on_disk()[2].name, "還是空的");
+    assert!(test.shortcuts().is_empty());
+}
+
+#[gpui_kit::test]
+fn removed_app_can_be_restored_in_place(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.act(|s, cx| s.rename_item(1, "筆記", cx));
+    test.save();
+    let before = test.content();
+
+    test.act(|s, cx| s.remove_item(0, cx));
+    test.save();
+    assert_eq!(test.on_disk()[0].items.len(), 1);
+    assert_eq!(test.last_notice(), "已移除「檔案總管」。");
+
+    test.undo_last();
+    test.save();
+    assert_eq!(test.content(), before);
+}
+
+fn removed_group_can_be_restored(cx: &mut TestAppContext, pin: PinState, text: &str) {
+    let mut test = Test::with(cx, Some(TWO_GROUPS), |bench| bench.taskbar.found.set(pin));
+    test.rename("開發 ");
+    test.act(|s, cx| s.rename_item(1, "筆記", cx));
+    test.save();
+    let before = test.content();
+
+    test.act(Session::remove_group);
+    test.save();
+    assert_eq!(test.on_disk().iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["chat"]);
+    assert_eq!(test.see(|s| s.selected_id().unwrap().to_string()), "chat");
+    assert_eq!(test.last_notice(), text);
+
+    test.undo_last();
+    test.save();
+    assert_eq!(test.content(), before);
+    assert_eq!(test.see(|s| s.selected_id().unwrap().to_string()), "dev");
+}
+
+#[gpui_kit::test]
+fn removed_group_can_be_restored_in_place(cx: &mut TestAppContext) {
+    removed_group_can_be_restored(cx, PinState::Unknown, "已刪除「開發」。");
+}
+
+#[gpui_kit::test]
+fn removed_pinned_group_mentions_the_taskbar(cx: &mut TestAppContext) {
+    removed_group_can_be_restored(cx, PinState::Pinned, "已刪除「開發」。工作列上的圖示要自己取消釘選。");
+}
+
+#[gpui_kit::test]
+fn restoring_into_a_full_group_or_twice_says_so(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.act(|s, cx| s.remove_item(0, cx));
+    test.act(|s, cx| s.add_apps(&[Item::app("又加一次", "microsoft.windows.explorer")], cx));
+    test.undo_last();
+    assert_eq!(test.last_notice(), "這些已經在群組裡了。");
+
+    test.act(|s, cx| s.remove_item(1, cx));
+    test.act(|s, cx| s.add_apps(&files(1..=11), cx));
+    test.undo_last();
+    assert_eq!(test.see(|s| s.selected().unwrap().items.len()), 12);
+    assert_eq!(test.last_notice(), "一個群組最多 12 個，有 1 個沒加入。");
+}
+
+#[gpui_kit::test]
+fn files_go_to_the_given_group_or_nowhere(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    let dev = test.see(|s| s.selected().unwrap().clone());
+    test.act(|s, cx| s.select("chat", cx));
+    let new = [r"D:\x\新的.exe".to_string()];
+    test.act(|s, cx| s.add_files(&dev, &new, cx));
+    assert_eq!(test.see(|s| s.groups().iter().map(|g| g.items.len()).collect::<Vec<_>>()), [3, 1]);
+    assert_eq!(test.see(|s| s.selected_id().unwrap().to_string()), "chat");
+    assert!(test.bench.texts().is_empty());
+
+    test.act(|s, cx| s.select("dev", cx));
+    test.act(Session::remove_group);
+    test.act(|s, cx| s.add_files(&dev, &new, cx));
+    assert_eq!(test.last_notice(), "找不到「開發」，檔案沒有加入。");
+}
+
+#[gpui_kit::test]
+fn change_made_elsewhere_wins_over_an_unsaved_one(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.rename("沒存到");
+    test.write(&TWO_GROUPS.replace("開發", "別處改的"));
+    assert!(!test.act(Session::save_now));
+    assert_eq!(test.group_names()[0], "別處改的");
+    assert_eq!(test.last_notice(), ELSEWHERE);
+    // 重新載入後可以接著改。
+    test.rename("再改一次");
+    test.save();
+    assert_eq!(test.on_disk()[0].name, "再改一次");
+
+    test.rename("又沒存到");
+    test.write(TWO_GROUPS);
+    test.act(Session::check_file);
+    assert_eq!(test.group_names()[0], "開發");
+    assert_eq!(test.bench.texts(), [ELSEWHERE, ELSEWHERE]);
+}
+
+#[gpui_kit::test]
+fn change_made_elsewhere_shows_up_by_itself(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.act(|s, cx| s.select("chat", cx));
+    test.write(&TWO_GROUPS.replace("通訊", "聊天"));
+    let session = test.session.clone();
+    test.bench.until_in_time("看到別處的改動", |cx| session.read(cx).selected().unwrap().name == "聊天");
+    assert!(test.bench.texts().is_empty());
+}
+
+#[gpui_kit::test]
+fn own_save_is_not_a_change_made_elsewhere(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.rename("工作");
+    test.save();
+    test.bench.events.borrow_mut().clear();
+    // 看到檔案有動靜時呼叫的就是這個。
+    test.act(Session::check_file);
+    assert!(!test.bench.events.borrow().iter().any(|e| matches!(e, Event::Changed)));
+    assert!(test.bench.texts().is_empty());
+}
+
+#[gpui_kit::test]
+fn file_with_errors_locks_the_groups_until_it_is_fixed(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.act(|s, cx| s.select("chat", cx));
+    for (content, error) in [
+        (&b"{"[..], "groups.json 第 1 行第 2 個字附近的格式有誤。"),
+        (&[0xB6, 0x7D][..], "groups.json 不是 UTF-8 編碼，請改用 UTF-8 重新存檔。"),
+    ] {
+        std::fs::write(&test.bench.files.groups, content).unwrap();
+        test.act(Session::check_file);
+        assert_eq!(test.see(|s| s.errors().to_vec()), [error]);
+        assert!(test.group_names().is_empty());
+        test.bench.events.borrow_mut().clear();
+        test.act(Session::check_file);
+        assert!(!test.bench.events.borrow().iter().any(|e| matches!(e, Event::Changed)), "只載入一次");
+    }
+    test.act(Session::add_group);
+    assert!(test.act(Session::save_now));
+    assert_eq!(std::fs::read(&test.bench.files.groups).unwrap(), [0xB6, 0x7D]);
+
+    test.write(TWO_GROUPS);
+    test.act(Session::check_file);
+    assert_eq!(test.see(|s| s.selected_id().unwrap().to_string()), "chat");
+}
+
+#[gpui_kit::test]
+fn change_is_kept_when_the_file_is_in_use_for_a_moment(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.rename("工作");
+    let held = hold(&test.bench.files.groups);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(held);
+    });
+    test.save();
+    release.join().unwrap();
+    assert_eq!(test.on_disk()[0].name, "工作");
+    assert!(test.bench.texts().is_empty());
+}
+
+#[gpui_kit::test]
+fn failed_save_goes_back_to_the_file(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    test.rename("工作");
+    let held = hold(&test.bench.files.groups);
+    assert!(!test.act(Session::save_now));
+    drop(held);
+    assert_eq!(test.last_notice(), format!("沒有存下來：{IN_USE}"));
+    assert_eq!(test.content(), TWO_GROUPS);
+    assert!(!test.bench.error_log().is_empty());
+    // 剛才也讀不到，等一下會自己再讀。
+    test.act(Session::check_file);
+    assert_eq!(test.group_names()[0], "開發");
+}
+
+#[gpui_kit::test]
+fn shortcuts_that_cannot_be_updated_are_explained_and_tried_again(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    std::fs::create_dir_all(&test.bench.files.icons).unwrap();
+    let held = hold(&test.bench.files.icons.join("dev.ico"));
+    test.rename("工作");
+    test.save();
+    assert_eq!(test.last_notice(), format!("捷徑沒有更新：{IN_USE}"));
+    assert!(!test.bench.error_log().is_empty());
+    drop(held);
+
+    test.act(|s, cx| s.rename_item(1, "只改名稱", cx));
+    test.save();
+    assert_eq!(test.shortcuts(), ["工作.lnk", "通訊.lnk"]);
+}
+
+#[gpui_kit::test]
+fn creating_never_overwrites(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx, None);
+    let session = bench.session();
+    let mut test = Test { bench, session };
+    let group = Group { id: "g".into(), name: "遊戲".into(), items: files(1..=2), icon: None };
+    assert_eq!(test.act(|s, cx| s.create(std::slice::from_ref(&group), cx)), Created::Saved);
+    test.built();
+    assert_eq!(test.shortcuts(), ["遊戲.lnk"]);
+    let before = test.content();
+    assert_eq!(test.act(|s, cx| s.create(&[], cx)), Created::AlreadyThere);
+    assert_eq!(test.content(), before);
+}
+
+#[gpui_kit::test]
+fn icon_is_copied_and_can_be_restored(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    let temp = TempFolder::new();
+    let (bad, good) = (temp.file("壞的.png"), std::path::PathBuf::from(r"C:\Windows\explorer.exe"));
+    std::fs::write(&bad, "不是圖片").unwrap();
+    let item = test.see(|s| s.selected().unwrap().items[1].clone());
+
+    test.act(|s, cx| s.change_icon("dev", Some(item.clone()), 1, &bad, cx));
+    test.built();
+    assert_eq!(test.last_notice(), "無法使用「壞的.png」，圖示沒有改變。");
+
+    // 複製時順序改了，仍然換到同一個 App。
+    test.act(|s, cx| s.change_icon("dev", Some(item.clone()), 1, &good, cx));
+    test.act(|s, cx| s.move_item(1, 0, cx));
+    test.built();
+    let icons = |test: &mut Test| test.see(|s| s.selected().unwrap().items.iter().map(|i| i.icon.is_some()).collect::<Vec<_>>());
+    assert_eq!(icons(&mut test), [true, false]);
+
+    // 還沒複製好就恢復，之後不會又換上。
+    test.act(|s, cx| s.change_icon("dev", Some(item.clone()), 0, &good, cx));
+    test.act(|s, cx| s.restore_icon("dev", Some(&item), 0, cx));
+    test.built();
+    assert_eq!(icons(&mut test), [false, false]);
+
+    // 關閉視窗前等它複製好。
+    test.act(|s, cx| s.change_icon("chat", None, 0, &good, cx));
+    test.act(Session::finish_icon_changes);
+    test.save();
+    assert!(test.on_disk()[1].icon.is_some());
+}
+
+/* ---------- 釘選 ---------- */
+
+#[gpui_kit::test]
+fn ticking_puts_the_shortcut_in_the_start_menu_and_asks_windows(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.assert_shows(PinState::NotPinned);
+    test.ask();
+    let group = shortcuts::app_id_for("dev");
+    assert_eq!(*test.bench.taskbar.requested.borrow(), [group.clone()]);
+    assert!(test.see(|s| s.is_pinning() && !s.can_change_pin()));
+    test.answer(true);
+
+    assert_eq!(test.start_menu(), ["開發.lnk"]);
+    let files = test.bench.files.clone();
+    in_sta(|| {
+        let link = shortcuts::read(&files.start_menu.unwrap().join("開發.lnk")).unwrap();
+        assert_eq!(link, shortcuts::read(&files.shortcuts.join("開發.lnk")).unwrap());
+    });
+    test.assert_shows(PinState::Pinned);
+    assert_eq!(*test.bench.taskbar.app_ids.borrow(), [group, settings_id()]);
+    assert!(test.bench.texts().is_empty());
+}
+
+#[gpui_kit::test]
+fn taskbar_that_lags_behind_is_not_believed_for_five_seconds(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.answer(true);
+    test.bench.advance(4900);
+    test.act(Session::check_pin);
+    test.built();
+    test.assert_shows(PinState::Pinned);
+    let before = test.searches();
+    // 到 5 秒時自己再查一次。
+    test.pass(100);
+    assert_eq!(test.searches(), before + 1);
+    test.assert_shows(PinState::NotPinned);
+    test.pass(10_000);
+    assert_eq!(test.searches(), before + 1);
+}
+
+#[gpui_kit::test]
+fn group_unpinned_after_its_button_was_seen_unticks_at_once(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.found(PinState::Pinned);
+    test.answer(true);
+    test.pass(2500);
+    test.assert_shows(PinState::Pinned);
+    test.found(PinState::NotPinned);
+    test.taskbar_changes();
+    test.pass(500);
+    test.assert_shows(PinState::NotPinned);
+}
+
+#[gpui_kit::test]
+fn taskbar_change_is_followed_for_two_seconds_and_no_longer(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| bench.taskbar.found.set(PinState::Pinned));
+    let searches = test.taskbar_changes();
+    test.pass(500);
+    test.found(PinState::NotPinned);
+    test.pass(1600);
+    test.assert_shows(PinState::NotPinned);
+    test.pass(10_000);
+    assert_eq!(searches(&test), [0, 300, 600, 900, 1200, 1500, 1800, 2100]);
+
+    // 又有變動時重新計時。
+    let searches = test.taskbar_changes();
+    test.pass(1000);
+    test.act(Session::taskbar_changed);
+    test.built();
+    test.pass(12_000);
+    assert_eq!(searches(&test), [0, 300, 600, 900, 1000, 1300, 1600, 1900, 2200, 2500, 2800, 3100]);
+}
+
+#[gpui_kit::test]
+fn slow_searches_are_not_thrown_away(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| bench.taskbar.found.set(PinState::Pinned));
+    test.found(PinState::NotPinned);
+    test.bench.taskbar.search_time.set(Duration::from_millis(500));
+    let searches = test.taskbar_changes();
+    test.pass(400);
+    test.assert_shows(PinState::Pinned);
+    test.pass(100);
+    test.assert_shows(PinState::NotPinned);
+    test.pass(10_000);
+    assert_eq!(searches(&test), [0, 800, 1600]);
+
+    // 第一次就查到逾時，還是要再查一次。
+    test.found(PinState::Unknown);
+    test.bench.taskbar.search_time.set(Duration::from_millis(2100));
+    let searches = test.taskbar_changes();
+    test.found(PinState::Pinned);
+    test.bench.taskbar.search_time.set(Duration::ZERO);
+    test.pass(2300);
+    test.assert_shows(PinState::NotPinned);
+    test.pass(100);
+    test.assert_shows(PinState::Pinned);
+    test.pass(10_000);
+    assert_eq!(searches(&test), [0, 2400]);
+}
+
+#[gpui_kit::test]
+fn search_from_elsewhere_does_not_start_a_second_round(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.bench.taskbar.search_time.set(Duration::from_millis(200));
+    for (after, expected) in [(300, vec![0, 300, 800, 1300, 1800]), (100, vec![0, 100, 600, 1100, 1600, 2100])] {
+        let searches = test.taskbar_changes();
+        test.pass(after);
+        // 第一個例子裡，自己排的那一次是查完後 300ms，還沒到。
+        test.act(Session::check_pin);
+        test.built();
+        test.pass(12_000);
+        assert_eq!(searches(&test), expected);
+    }
+}
+
+#[gpui_kit::test]
+fn taskbar_change_that_finds_nothing_keeps_what_was_known(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| bench.taskbar.found.set(PinState::Pinned));
+    test.found(PinState::Unknown);
+    test.taskbar_changes();
+    test.pass(3000);
+    test.assert_shows(PinState::Pinned);
+    test.act(Session::check_pin);
+    test.built();
+    assert!(test.see(|s| s.pin() == PinState::Unknown && !s.can_change_pin()));
+}
+
+#[gpui_kit::test]
+fn nothing_is_searched_after_closing(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.answer(true);
+    test.taskbar_changes();
+    let before = test.searches();
+    test.act(|s, _| s.close());
+    test.bench.events.borrow_mut().clear();
+    test.pass(10_000);
+    test.act(Session::taskbar_changed);
+    test.built();
+    assert_eq!(test.searches(), before);
+    assert!(test.bench.events.borrow().is_empty());
+}
+
+fn failure_takes_back_only_a_new_shortcut(cx: &mut TestAppContext, problem: &str, was_there: bool) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| {
+        let folder = bench.files.start_menu.clone().unwrap();
+        write_shortcut(&folder, "chat", "通訊", &bench.files.exe);
+        if was_there {
+            write_shortcut(&folder, "dev", "開發", &bench.files.exe);
+        }
+    });
+    let taskbar = test.bench.taskbar.clone();
+    taskbar.allowed.set(problem != "不允許");
+    taskbar.fails.set(problem == "出錯");
+    test.bench.foreground.set(problem != "不在前景");
+    match problem {
+        "拒絕" => {
+            test.ask();
+            test.answer(false);
+        }
+        "出錯" => test.ask(),
+        _ => {
+            test.act(Session::request_pin);
+            test.until("開始等 Windows 允許", |_| taskbar.app_ids.borrow().len() == 1);
+            test.bench.advance(14_900);
+            assert!(test.see(Session::is_pinning) && test.bench.texts().is_empty());
+            assert!(test.start_menu().contains(&"開發.lnk".to_string()));
+            test.bench.advance(200);
+            assert!(taskbar.requested.borrow().is_empty());
+        }
+    }
+    test.until("可以再試", Session::can_change_pin);
+    assert_eq!(test.bench.texts(), [not_pinned("開發")], "{problem}");
+    test.assert_shows(PinState::NotPinned);
+    assert_eq!(test.start_menu(), if was_there { vec!["通訊.lnk", "開發.lnk"] } else { vec!["通訊.lnk"] });
+    assert_eq!(*taskbar.app_ids.borrow(), [shortcuts::app_id_for("dev"), settings_id()]);
+}
+
+#[gpui_kit::test]
+fn refused_request_takes_back_a_new_shortcut(cx: &mut TestAppContext) {
+    failure_takes_back_only_a_new_shortcut(cx, "拒絕", false);
+}
+#[gpui_kit::test]
+fn refused_request_keeps_an_old_shortcut(cx: &mut TestAppContext) {
+    failure_takes_back_only_a_new_shortcut(cx, "拒絕", true);
+}
+#[gpui_kit::test]
+fn failed_request_takes_back_a_new_shortcut(cx: &mut TestAppContext) {
+    failure_takes_back_only_a_new_shortcut(cx, "出錯", false);
+}
+#[gpui_kit::test]
+fn request_that_is_never_allowed_keeps_an_old_shortcut(cx: &mut TestAppContext) {
+    failure_takes_back_only_a_new_shortcut(cx, "不允許", true);
+}
+#[gpui_kit::test]
+fn request_without_the_foreground_takes_back_a_new_shortcut(cx: &mut TestAppContext) {
+    failure_takes_back_only_a_new_shortcut(cx, "不在前景", false);
+}
+
+#[gpui_kit::test]
+fn request_waits_until_windows_allows_it(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    let taskbar = test.bench.taskbar.clone();
+    taskbar.allowed.set(false);
+    test.act(Session::request_pin);
+    test.until("開始等", |_| taskbar.app_ids.borrow().len() == 1);
+    test.bench.advance(10_000);
+    assert!(taskbar.requested.borrow().is_empty());
+    taskbar.allowed.set(true);
+    test.bench.advance(100);
+    assert_eq!(taskbar.requested.borrow().len(), 1);
+    test.answer(true);
+    test.assert_shows(PinState::Pinned);
+}
+
+#[gpui_kit::test]
+fn right_after_renaming_the_new_name_is_used(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.rename("工作");
+    test.ask();
+    // 同時只能有一個請求。
+    test.act(Session::request_pin);
+    test.act(|s, cx| s.select("chat", cx));
+    test.act(Session::request_pin);
+    test.act(|s, cx| s.select("dev", cx));
+    test.built();
+    assert_eq!(test.bench.taskbar.requested.borrow().len(), 1);
+    assert_eq!(test.on_disk()[0].name, "工作");
+    assert_eq!(test.start_menu(), ["工作.lnk"]);
+    test.answer(false);
+    assert_eq!(test.bench.texts(), [not_pinned("工作")]);
+    assert!(!test.bench.files.start_menu.clone().unwrap().exists(), "空的資料夾要移除");
+}
+
+#[gpui_kit::test]
+fn nothing_is_asked_when_saving_or_the_shortcut_fails(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.rename("工作");
+    test.write(&PIN_GROUPS.replace("開發", "別處改的"));
+    test.act(Session::request_pin);
+    test.until("可以再試", Session::can_change_pin);
+    assert_eq!(test.last_notice(), ELSEWHERE);
+
+    std::fs::create_dir_all(&test.bench.files.icons).unwrap();
+    let held = hold(&test.bench.files.icons.join("dev.ico"));
+    test.act(Session::request_pin);
+    test.until("可以再試", Session::can_change_pin);
+    drop(held);
+    assert_eq!(test.last_notice(), format!("捷徑沒有更新：{IN_USE}"));
+    assert!(test.bench.taskbar.app_ids.borrow().is_empty());
+    assert!(test.start_menu().is_empty());
+}
+
+#[gpui_kit::test]
+fn closing_does_not_wait_and_keeps_the_shortcut(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.act(|s, _| s.close());
+    test.bench.taskbar.answer(0, false);
+    test.built();
+    assert_eq!(test.start_menu(), ["開發.lnk"]);
+    assert!(test.bench.texts().is_empty());
+}
+
+#[gpui_kit::test]
+fn result_belongs_to_the_group_that_asked(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.act(|s, cx| s.select("chat", cx));
+    test.built();
+    assert!(test.see(|s| s.pin() == PinState::NotPinned && !s.can_change_pin() && !s.is_pinning()));
+    test.bench.taskbar.answer(0, true);
+    test.until("另一組可以勾選", Session::can_change_pin);
+    test.assert_shows(PinState::NotPinned);
+    test.act(|s, cx| s.select("dev", cx));
+    test.built();
+    test.assert_shows(PinState::Pinned);
+}
+
+#[gpui_kit::test]
+fn group_deleted_while_waiting_loses_its_shortcut_quietly(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.act(Session::remove_group);
+    test.save();
+    assert!(test.start_menu().is_empty());
+    test.answer(false);
+    test.until("請求結束", Session::can_change_pin);
+    assert_eq!(test.bench.texts(), ["已刪除「開發」。"]);
+    test.undo_last();
+    test.save();
+    // 沒有釘選成功的就不該在開始功能表。
+    assert!(test.start_menu().is_empty());
+}
+
+#[gpui_kit::test]
+fn restored_group_gets_its_start_menu_shortcut_back(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.act(Session::remove_group);
+    test.save();
+    test.undo_last();
+    test.save();
+    assert_eq!(test.start_menu(), ["開發.lnk"]);
+    test.answer(true);
+    test.assert_shows(PinState::Pinned);
+}
+
+fn no_answer_for_a_minute(cx: &mut TestAppContext, late: bool) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.ask();
+    test.bench.advance(59_900);
+    assert!(test.see(Session::is_pinning) && test.bench.texts().is_empty());
+    test.bench.advance(100);
+    test.until("不再等", Session::can_change_pin);
+    test.assert_shows(PinState::NotPinned);
+    assert_eq!(test.bench.taskbar.app_ids.borrow().last(), Some(&settings_id()));
+
+    test.bench.taskbar.answer(0, late);
+    test.built();
+    test.assert_shows(if late { PinState::Pinned } else { PinState::NotPinned });
+    assert_eq!(test.bench.texts(), [NO_ANSWER]);
+    assert_eq!(test.start_menu(), ["開發.lnk"]);
+    let told = test.bench.events.borrow().iter().any(|e| matches!(e, Event::PinnedLate(id) if id == "dev"));
+    assert_eq!(told, late);
+}
+
+#[gpui_kit::test]
+fn late_success_still_counts(cx: &mut TestAppContext) {
+    no_answer_for_a_minute(cx, true);
+}
+#[gpui_kit::test]
+fn late_refusal_changes_nothing(cx: &mut TestAppContext) {
+    no_answer_for_a_minute(cx, false);
+}
+
+#[gpui_kit::test]
+fn unticking_only_explains_how_to_unpin(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| bench.taskbar.found.set(PinState::Pinned));
+    test.act(Session::unpin);
+    test.assert_shows(PinState::Pinned);
+    assert_eq!(test.last_notice(), "Windows 不讓程式取消釘選。請在工作列的圖示上按右鍵，選「從工作列取消釘選」。");
+    assert!(test.bench.taskbar.unpinned.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn unpinning_directly_waits_at_most_ten_seconds(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| {
+        bench.taskbar.found.set(PinState::Pinned);
+        bench.taskbar.direct.set(true);
+    });
+    let taskbar = test.bench.taskbar.clone();
+    taskbar.unpin_answer.borrow_mut().push_back(None);
+    test.act(Session::unpin);
+    test.bench.advance(9_900);
+    assert!(!test.see(Session::can_change_pin) && test.bench.texts().is_empty());
+    test.bench.advance(100);
+    test.built();
+    test.assert_shows(PinState::Pinned);
+    assert_eq!(test.bench.texts().len(), 1);
+
+    test.found(PinState::NotPinned);
+    test.act(Session::unpin);
+    test.built();
+    test.assert_shows(PinState::NotPinned);
+    assert_eq!(*taskbar.unpinned.borrow(), ["dev", "dev"]);
+    assert_eq!(test.bench.texts().len(), 1);
+
+    // 剛釘選就取消，馬上相信。
+    test.ask();
+    test.answer(true);
+    test.act(Session::unpin);
+    test.built();
+    test.assert_shows(PinState::NotPinned);
+
+    // 直接改工作列的做法失敗時，改成請使用者從資料夾釘選。
+    test.ask();
+    test.answer(false);
+    assert!(test.bench.notices.borrow().last().unwrap().offers_folder);
+}
+
+#[gpui_kit::test]
+fn cannot_change_an_empty_group_or_without_a_start_menu(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| bench.files.start_menu = None);
+    assert!(!test.see(Session::can_change_pin) && !test.see(Session::can_put_on_taskbar));
+    // 沒有捷徑時不提示。
+    assert!(!test.see(Session::can_pin));
+    test.rename("工作");
+    test.save();
+    assert!(test.see(Session::can_pin));
+    test.act(|s, cx| s.select("empty", cx));
+    test.built();
+    assert!(!test.see(Session::can_pin) && !test.see(Session::can_change_pin));
+}
+
+#[gpui_kit::test]
+fn renaming_a_pinned_group_asks_to_pin_again(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    test.act(Session::group_renamed);
+    assert!(test.bench.texts().is_empty());
+    test.found(PinState::Pinned);
+    test.act(Session::check_pin);
+    test.built();
+    test.act(Session::group_renamed);
+    assert_eq!(test.last_notice(), "工作列上的名稱要重新釘選才會更新。");
+}
+
+#[gpui_kit::test]
+fn welcome_waits_at_most_five_seconds_for_the_state(cx: &mut TestAppContext) {
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| bench.taskbar.found.set(PinState::Unknown));
+    let pinned = std::rc::Rc::new(std::cell::Cell::new(None));
+    let look = |test: &mut Test| {
+        let task = test.act(|s, cx| s.is_pinned("dev", cx));
+        let pinned = pinned.clone();
+        pinned.set(None);
+        test.bench.cx.update(|cx| cx.spawn(async move |_| pinned.set(Some(task.await))).detach());
+    };
+    look(&mut test);
+    test.pass(4900);
+    assert_eq!(pinned.get(), None);
+    test.pass(100);
+    assert_eq!(pinned.get(), Some(false));
+    look(&mut test);
+    test.pass(500);
+    test.found(PinState::Pinned);
+    test.pass(300);
+    assert_eq!(pinned.get(), Some(true));
+}
+
+#[gpui_kit::test]
+fn settings_shortcut_follows_the_language(cx: &mut TestAppContext) {
+    use taskbarpop_core::language::{Language, LanguageChoice};
+    use taskbarpop_core::texts::Texts;
+    let mut test = Test::with(cx, Some(PIN_GROUPS), |bench| {
+        std::fs::create_dir_all(&bench.files.shortcuts).unwrap();
+        in_sta(|| shortcuts::write_settings(&bench.files.shortcuts, &bench.files.exe).unwrap());
+    });
+    let before = test.shortcuts();
+    test.write("{");
+    test.act(Session::check_file);
+    Texts::use_language(LanguageChoice::Set(Language::En));
+    test.act(Session::language_changed);
+    test.built();
+    assert!(test.see(|s| s.errors()[0].is_ascii()), "錯誤要換成新的語言");
+    assert_eq!(test.shortcuts().len(), 1);
+    assert_ne!(test.shortcuts(), before);
+    assert!(safe_file::read_or_none(&test.bench.files.groups).unwrap().is_some());
+}

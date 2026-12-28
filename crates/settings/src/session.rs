@@ -1,0 +1,924 @@
+//! 群組頁的資料與操作：改動先留在記憶體，稍後存檔並重建捷徑；檔案在別處改過就重新載入。
+
+use std::collections::HashSet;
+use std::io;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use futures::channel::oneshot;
+use gpui_kit::{App, Context, EventEmitter, Task};
+use taskbarpop_core::config::{Group, Item, Target};
+use taskbarpop_core::document::{AddResult, GroupDocument, RemovedGroup, RemovedItem, SaveResult};
+use taskbarpop_core::texts::Texts;
+use taskbarpop_core::{safe_file, suggestions};
+use taskbarpop_shell::error_log;
+use taskbarpop_shell::taskbar::PinState;
+
+use crate::dropped_files::{self, to_item};
+use crate::files::Files;
+use crate::pin_request::{self, Answer};
+use crate::shortcut_updater::{Import, ShortcutUpdater, left};
+use crate::taskbar::{Taskbar, or_log};
+use crate::watch::Watch;
+
+const SAVE_DELAY: Duration = Duration::from_millis(400);
+/// --exit 最多等 5 秒。關閉前的存檔遇到檔案被占用時會先用掉約 1 秒，再等捷徑 3 秒，還留 1 秒讓程序結束。
+const SHORTCUT_TIMEOUT: Duration = Duration::from_secs(3);
+/// 等圖片複製的時間從上面的 3 秒裡扣。
+const ICON_TIMEOUT: Duration = Duration::from_secs(1);
+/// Windows 說已經釘選後，工作列上的按鈕要過一下才會出現。
+const TASKBAR_DELAY: Duration = Duration::from_secs(5);
+/// 釘選的登錄變動後或剛釘選成功時，工作列上的按鈕可能還沒更新，所以在這段時間內多查幾次。
+const FOLLOW_TIME: Duration = Duration::from_secs(2);
+const FOLLOW_INTERVAL: Duration = Duration::from_millis(300);
+/// 歡迎畫面查不到釘選狀態時，不能讓使用者一直等。
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 畫面下方的提示。
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub text: String,
+    /// 按「復原」要做的事。
+    pub undo: Option<Undo>,
+    /// 按鈕改成打開捷徑資料夾。
+    pub offers_folder: bool,
+}
+
+impl Notice {
+    pub fn new(text: String) -> Self {
+        Self { text, undo: None, offers_folder: false }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Undo {
+    Group(String, RemovedGroup),
+    Item(RemovedItem),
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// 群組、項目或選擇變了，要重畫。改名不會通知，因為名稱欄正在使用。
+    Changed,
+    /// 只有圖示變了；各列都還在，不必重畫。
+    IconsChanged,
+    /// 釘選的狀態，或能不能改它，可能變了。
+    PinChanged,
+    Noticed(Notice),
+    /// 已經不等之後才釘選成功的群組。
+    PinnedLate(String),
+}
+
+/// 建立 groups.json 的結果。
+#[derive(Debug, PartialEq, Eq)]
+pub enum Created {
+    Saved,
+    /// 已經有檔案，沒有動它，改成載入那一份。
+    AlreadyThere,
+    Failed(String),
+}
+
+struct IconChange {
+    number: usize,
+    group: String,
+    item: Option<Item>,
+    index: usize,
+    import: Import,
+}
+
+pub struct Session {
+    files: Files,
+    taskbar: Rc<dyn Taskbar>,
+    is_foreground: Rc<dyn Fn(&App) -> bool>,
+    shortcuts: ShortcutUpdater,
+    document: Option<GroupDocument>,
+    watch: Option<Watch>,
+    groups: Rc<Vec<Group>>,
+    selected: Option<String>,
+    pin: PinState,
+    built: Option<ShortcutContent>,
+    has_shortcut: bool,
+    icon_changes: Vec<IconChange>,
+    icon_number: usize,
+    icon_wait: Duration,
+    save_timer: Option<Task<()>>,
+    next_check: Option<Task<()>>,
+    after_pinning: Option<Task<()>>,
+    pin_checks: usize,
+    pinning: Option<String>,
+    unpinning: bool,
+    just_pinned: Option<(String, Instant)>,
+    follow_from: Option<Instant>,
+    followed: bool,
+    closed: bool,
+}
+
+impl EventEmitter<Event> for Session {}
+
+impl Session {
+    /// is_foreground 是設定視窗是不是在前景。
+    pub fn new(files: Files, taskbar: Rc<dyn Taskbar>, is_foreground: Rc<dyn Fn(&App) -> bool>) -> Self {
+        Self {
+            shortcuts: ShortcutUpdater::new(files.clone()),
+            files,
+            taskbar,
+            is_foreground,
+            document: None,
+            watch: None,
+            groups: Rc::default(),
+            selected: None,
+            pin: PinState::Unknown,
+            built: None,
+            has_shortcut: false,
+            icon_changes: Vec::new(),
+            icon_number: 0,
+            icon_wait: Duration::ZERO,
+            save_timer: None,
+            next_check: None,
+            after_pinning: None,
+            pin_checks: 0,
+            pinning: None,
+            unpinning: false,
+            just_pinned: None,
+            follow_from: None,
+            followed: false,
+            closed: false,
+        }
+    }
+
+    pub fn files(&self) -> &Files {
+        &self.files
+    }
+
+    /// 照檔案的順序，還沒放 App 的也在內；設定檔有錯時是空的。
+    pub fn groups(&self) -> &Rc<Vec<Group>> {
+        &self.groups
+    }
+
+    /// 有任何一項時不能編輯。
+    pub fn errors(&self) -> &[String] {
+        self.document.as_ref().map_or(&[], |document| &document.errors)
+    }
+
+    /// 開啟檔案之前是想要選到的群組；沒有任何群組時是 None。
+    pub fn selected_id(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    pub fn selected(&self) -> Option<&Group> {
+        self.find(self.selected.as_deref()?)
+    }
+
+    fn find(&self, group: &str) -> Option<&Group> {
+        self.groups.iter().find(|g| g.id == group)
+    }
+
+    /// 選到的群組是否釘選在工作列上；還在查的時候也是不知道。
+    pub fn pin(&self) -> PinState {
+        self.pin
+    }
+
+    /// Windows 能不能由程式請求釘選；不能時要請使用者自己從捷徑釘選。
+    pub fn can_request_pin(&self) -> bool {
+        self.taskbar.is_supported()
+    }
+
+    pub fn pins_directly(&self) -> bool {
+        self.taskbar.is_supported() && self.taskbar.is_direct()
+    }
+
+    /// 可以由這裡請求釘選：除了 Windows 要支援，還要有開始功能表的位置。
+    pub fn can_put_on_taskbar(&self) -> bool {
+        self.can_request_pin() && self.files.start_menu.is_some()
+    }
+
+    /// 選到的群組正在請 Windows 釘選。
+    pub fn is_pinning(&self) -> bool {
+        !self.unpinning && self.pinning.is_some() && self.pinning == self.selected
+    }
+
+    fn selected_has_apps(&self) -> bool {
+        self.selected().is_some_and(|group| !group.items.is_empty())
+    }
+
+    /// 現在能不能勾選或取消「顯示在工作列」。同時只能有一個請求，所以別組在請求時也不能。
+    pub fn can_change_pin(&self) -> bool {
+        self.can_put_on_taskbar() && self.pinning.is_none() && self.pin != PinState::Unknown && self.selected_has_apps()
+    }
+
+    /// 捷徑已經做好，而且確定還沒釘選。
+    pub fn can_pin(&self) -> bool {
+        self.pin == PinState::NotPinned && self.has_shortcut && self.selected_has_apps()
+    }
+
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        self.start_watching(cx);
+        self.load(cx);
+        self.built = Some(ShortcutContent::of(&self.groups));
+        self.rename_settings_shortcut(false, cx);
+    }
+
+    fn start_watching(&mut self, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let watch = Watch::file(&self.files.groups, cx, move |cx| {
+            let _ = this.update(cx, |session, cx| session.check_file(cx));
+        });
+        self.watch = watch.inspect_err(|error| error_log::write(error)).ok();
+    }
+
+    /// Texts::current() 剛換成別的語言、畫面也更新了：錯誤改用新的語言，再換設定捷徑的名稱。
+    pub fn language_changed(&mut self, cx: &mut Context<Self>) {
+        if self.document.is_none() || self.closed {
+            return;
+        }
+        // 錯誤的文字在載入時就決定了。這時沒有可以編輯的東西，重新載入不會丟掉改動。
+        if !self.errors().is_empty() {
+            self.load(cx);
+        }
+        // 重建捷徑時不能用還沒存的名稱。沒有存成時原因已經通知了，內容也回到檔案的。
+        self.save_now(cx);
+        self.rename_settings_shortcut(true, cx);
+    }
+
+    /// 歡迎畫面用：建立 groups.json 並開始做捷徑。空的清單也會建立檔案。
+    pub fn create(&mut self, groups: &[Group], cx: &mut Context<Self>) -> Created {
+        let content = suggestions::file_content(groups);
+        let written = safe_file::retry_while_busy(|| safe_file::write_new(&self.files.groups, content.as_bytes()));
+        if let Err(error) = &written
+            && !self.files.groups.exists()
+        {
+            error_log::write(error);
+            return Created::Failed(safe_file::reason(error));
+        }
+        self.load(cx);
+        if written.is_ok() {
+            self.update_shortcuts(cx);
+            Created::Saved
+        } else {
+            self.built = Some(ShortcutContent::of(&self.groups));
+            Created::AlreadyThere
+        }
+    }
+
+    /// 不等正在進行的釘選請求，它的捷徑也留著：使用者之後仍然可能按「是」。
+    pub fn close(&mut self) {
+        self.closed = true;
+        self.watch = None;
+        self.next_check = None;
+        self.after_pinning = None;
+    }
+
+    /// 找不到這一組時維持原本的選擇。
+    pub fn select(&mut self, group: &str, cx: &mut Context<Self>) {
+        if self.document.is_none() {
+            self.selected = Some(group.into());
+        } else if self.selected.as_deref() != Some(group) && self.find(group).is_some() {
+            self.change_selection(Some(group.into()), cx);
+        }
+    }
+
+    pub fn add_group(&mut self, cx: &mut Context<Self>) {
+        let name = Texts::current().new_group_name();
+        let names: HashSet<_> = self.groups.iter().map(|g| g.name.as_str()).collect();
+        let mut candidates = std::iter::once(name.clone()).chain((2..).map(|number| format!("{name} {number}")));
+        let free = candidates.find(|name| !names.contains(name.as_str())).expect("數字用不完");
+        if let Some(id) = self.document.as_mut().and_then(|document| document.add_group(&free)) {
+            self.edited(cx);
+            self.change_selection(Some(id), cx);
+        }
+    }
+
+    pub fn rename_group(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.edit(|document, group| document.rename_group(group, name)) {
+            self.edited(cx);
+        }
+    }
+
+    /// 改選到的群組；沒有選到或沒有改到時是 false。
+    fn edit(&mut self, change: impl FnOnce(&mut GroupDocument, &str) -> bool) -> bool {
+        let (Some(document), Some(group)) = (&mut self.document, &self.selected) else { return false };
+        change(document, group)
+    }
+
+    /// 改完群組名稱、離開欄位後呼叫。
+    pub fn group_renamed(&mut self, cx: &mut Context<Self>) {
+        if self.pin == PinState::Pinned {
+            self.notify(Texts::current().pin_again_to_rename(), cx);
+        }
+    }
+
+    pub fn remove_group(&mut self, cx: &mut Context<Self>) {
+        let Some(group) = self.selected().cloned() else { return };
+        let Some(removed) = self.document.as_mut().and_then(|document| document.remove_group(&group.id)) else { return };
+        let texts = Texts::current();
+        let pinned = self.pin == PinState::Pinned;
+        let text = if pinned { texts.pinned_group_deleted(&group.name) } else { texts.group_deleted(&group.name) };
+        self.edited(cx);
+        let next = self.groups.get(removed.index.min(self.groups.len().saturating_sub(1))).map(|g| g.id.clone());
+        self.change_selection(next, cx);
+        cx.emit(Event::Noticed(Notice { text, undo: Some(Undo::Group(group.id, removed)), offers_folder: false }));
+    }
+
+    pub fn undo(&mut self, undo: &Undo, cx: &mut Context<Self>) {
+        let Some(document) = &mut self.document else { return };
+        match undo {
+            Undo::Group(id, removed) => {
+                if document.restore_group(removed) {
+                    self.edited(cx);
+                    self.change_selection(Some(id.clone()), cx);
+                }
+            }
+            Undo::Item(removed) => match document.restore_item(removed) {
+                AddResult::Added => {
+                    self.edited(cx);
+                    self.change_selection(Some(removed.group.clone()), cx);
+                }
+                // 移除後又加到滿，放不回去了。
+                AddResult::Full => self.notify(dropped_files::not_added(1), cx),
+                AddResult::AlreadyThere => self.notify(Texts::current().already_in_group(), cx),
+                AddResult::NoGroup => {}
+            },
+        }
+    }
+
+    pub fn add_apps(&mut self, items: &[Item], cx: &mut Context<Self>) {
+        if let Some(group) = self.selected.clone() {
+            self.add_to(&group, items, cx);
+        }
+    }
+
+    fn add_to(&mut self, group: &str, items: &[Item], cx: &mut Context<Self>) {
+        let Some(document) = &mut self.document else { return };
+        let message = dropped_files::add(document, group, items);
+        self.edited(cx);
+        cx.emit(Event::Changed);
+        if let Some(message) = message {
+            self.notify(message, cx);
+        }
+    }
+
+    /// 加到指定的群組，不管現在選到哪一組；那一組已經不在時不加入並提示。
+    pub fn add_files(&mut self, group: &Group, paths: &[String], cx: &mut Context<Self>) {
+        if self.find(&group.id).is_some() {
+            let items: Vec<_> = paths.iter().map(|path| to_item(path)).collect();
+            self.add_to(&group.id, &items, cx);
+        } else {
+            self.notify(Texts::current().files_not_added(&group.name), cx);
+        }
+    }
+
+    pub fn rename_item(&mut self, index: usize, name: &str, cx: &mut Context<Self>) {
+        if self.edit(|document, group| document.rename_item(group, index, name)) {
+            self.edited(cx);
+        }
+    }
+
+    /// 設定要不要永遠以系統管理員身分啟動，沒有改到時回 false。
+    pub fn set_admin(&mut self, index: usize, admin: bool, cx: &mut Context<Self>) -> bool {
+        let changed = self.edit(|document, group| document.set_admin(group, index, admin));
+        if changed {
+            self.edited(cx);
+        }
+        changed
+    }
+
+    /// 把群組或其中一個 App 的圖示換成使用者選的檔案。不能用時通知，原本的圖示不變。
+    /// 複製圖片時群組可能又改了，所以複製完再找一次位置；已經不在就不換。
+    /// item 是 None 時換群組的圖示；index 是選檔案時 App 的位置。
+    pub fn change_icon(&mut self, group: &str, item: Option<Item>, index: usize, file: &Path, cx: &mut Context<Self>) {
+        self.icon_number += 1;
+        let (number, (import, copied)) = (self.icon_number, self.shortcuts.import_icon(file));
+        self.icon_changes.push(IconChange { number, group: group.into(), item, index, import });
+        let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        cx.spawn(async move |this, cx| {
+            let _ = copied.await;
+            let _ = this.update(cx, |session, cx| {
+                // 關閉視窗時已經先換好，或是後來按了恢復，就不在清單裡了。
+                let Some(at) = session.icon_changes.iter().position(|change| change.number == number) else { return };
+                let change = session.icon_changes.remove(at);
+                if session.closed {
+                    return;
+                }
+                match change.import.take(Duration::ZERO) {
+                    Some(Ok(icon)) => session.set_icon(&change.group, change.item.as_ref(), change.index, Some(&icon), cx),
+                    result => {
+                        if let Some(Err(error)) = result {
+                            error_log::write(error);
+                        }
+                        session.notify(Texts::current().icon_not_changed(&name), cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 關閉視窗前呼叫：還在複製的圖片最多等 1 秒，複製好就換上，之後再存檔。
+    pub fn finish_icon_changes(&mut self, cx: &mut Context<Self>) {
+        let started = Instant::now();
+        for change in std::mem::take(&mut self.icon_changes) {
+            match change.import.take(left(ICON_TIMEOUT, started)) {
+                Some(Ok(icon)) => self.set_icon(&change.group, change.item.as_ref(), change.index, Some(&icon), cx),
+                Some(Err(error)) => error_log::write(error),
+                // 視窗可能因為沒有存成而留著，複製好時再換。
+                None => self.icon_changes.push(change),
+            }
+        }
+        self.icon_wait = started.elapsed();
+    }
+
+    /// 恢復原本的圖示；參數和 change_icon 相同。
+    pub fn restore_icon(&mut self, group: &str, item: Option<&Item>, index: usize, cx: &mut Context<Self>) {
+        // 還在複製的圖片不能在恢復之後又換上。
+        self.icon_changes.retain(|c| c.group != group || c.item.as_ref().map(|i| &i.target) != item.map(|i| &i.target));
+        self.set_icon(group, item, index, None, cx);
+    }
+
+    fn set_icon(&mut self, group: &str, item: Option<&Item>, index: usize, icon: Option<&str>, cx: &mut Context<Self>) {
+        let Some(now) = self.find(group) else { return };
+        let at = item.map(|item| {
+            // 手寫的設定檔可以有重複的 App，先看原本的位置。
+            let same = |i: &usize| now.items.get(*i).is_some_and(|now| now.target == item.target);
+            std::iter::once(index).chain(0..now.items.len()).find(same)
+        });
+        let Some(document) = &mut self.document else { return };
+        let changed = match at {
+            None => document.set_group_icon(group, icon),
+            Some(Some(at)) => document.set_item_icon(group, at, icon),
+            Some(None) => false,
+        };
+        if changed {
+            self.edited(cx);
+            cx.emit(Event::IconsChanged);
+        }
+    }
+
+    /// to 是移動後的位置。位置超出範圍或沒有移動時回 false。
+    pub fn move_item(&mut self, from: usize, to: usize, cx: &mut Context<Self>) -> bool {
+        let moved = from != to && self.edit(|document, group| document.move_item(group, from, to));
+        if moved {
+            self.edited(cx);
+            cx.emit(Event::Changed);
+        }
+        moved
+    }
+
+    pub fn remove_item(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(group) = self.selected() else { return };
+        let (id, Some(name)) = (group.id.clone(), group.items.get(index).map(|item| item.name.clone())) else { return };
+        let Some(removed) = self.document.as_mut().and_then(|document| document.remove_item(&id, index)) else { return };
+        self.edited(cx);
+        cx.emit(Event::Changed);
+        let text = Texts::current().app_removed(&name);
+        cx.emit(Event::Noticed(Notice { text, undo: Some(Undo::Item(removed)), offers_folder: false }));
+    }
+
+    /// 把還沒存的改動寫進檔案。改動沒有存成而被放棄時回 false，原因已經通知。
+    pub fn save_now(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.save(cx) {
+            Some(written) => {
+                if written {
+                    self.update_shortcuts(cx);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 有沒有寫檔；沒有存成時是 None。
+    fn save(&mut self, cx: &mut Context<Self>) -> Option<bool> {
+        self.save_timer = None;
+        match self.document.as_mut().map_or(SaveResult::Unchanged, GroupDocument::save) {
+            SaveResult::Saved => Some(true),
+            SaveResult::Unchanged | SaveResult::Locked => Some(false),
+            SaveResult::ChangedElsewhere => {
+                self.load(cx);
+                self.notify(Texts::current().changed_elsewhere(), cx);
+                None
+            }
+            SaveResult::Failed { reason, error } => {
+                error_log::write(error);
+                self.load(cx);
+                self.notify(Texts::current().not_saved(&reason), cx);
+                None
+            }
+        }
+    }
+
+    /// 等捷徑重建完，關閉視窗前要呼叫。時間到了還沒做完時回 false。
+    pub fn wait_for_shortcuts(&self) -> bool {
+        self.shortcuts.wait(SHORTCUT_TIMEOUT.saturating_sub(self.icon_wait))
+    }
+
+    #[cfg(test)]
+    pub fn wait_for_all(&self, timeout: Duration) -> bool {
+        self.shortcuts.wait(timeout)
+    }
+
+    /// 檔案的內容和載入時或自己上次存的不同時重新載入。
+    pub fn check_file(&mut self, cx: &mut Context<Self>) {
+        let Some(document) = &self.document else { return };
+        let Ok(now) = safe_file::read_or_none(&self.files.groups) else { return self.try_again_later() };
+        if document.is_up_to_date(now.as_deref()) {
+            return;
+        }
+        let editing = self.save_timer.is_some();
+        self.load(cx);
+        if editing {
+            self.notify(Texts::current().changed_elsewhere(), cx);
+        }
+    }
+
+    fn try_again_later(&self) {
+        if let Some(watch) = &self.watch {
+            watch.try_again_later();
+        }
+    }
+
+    /// 重新查選到的群組有沒有釘選。
+    pub fn check_pin(&mut self, cx: &mut Context<Self>) {
+        self.look_for_pin(false, cx);
+    }
+
+    /// 工作列釘選的登錄剛變動：現在查一次，接下來 2 秒內再多查幾次。
+    pub fn taskbar_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.closed {
+            self.follow_taskbar(cx);
+            self.look_for_pin(true, cx);
+        }
+    }
+
+    /// 從現在起算 2 秒，每次查完都再排下一次。第一次由呼叫的人查。
+    fn follow_taskbar(&mut self, cx: &App) {
+        (self.follow_from, self.followed) = (Some(cx.background_executor().now()), false);
+    }
+
+    fn look_after(&self, delay: Duration, cx: &mut Context<Self>) -> Option<Task<()>> {
+        Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |session, cx| session.look_for_pin(true, cx));
+        }))
+    }
+
+    // 不因為結果變了就提前停：工作列可能短暫查不到按鈕，後面的查詢才能更正。
+    fn plan_next_check(&mut self, cx: &mut Context<Self>) {
+        // 第一次就查到逾時的話，時間已經過了，還是要再查一次。
+        let Some(from) = self.follow_from else { return };
+        if self.followed && cx.background_executor().now() - from >= FOLLOW_TIME {
+            return;
+        }
+        self.followed = true;
+        self.next_check = self.look_after(FOLLOW_INTERVAL, cx);
+    }
+
+    /// keep_known：查到不知道時維持原本的狀態。不是使用者的動作引起的查詢才用，勾選才不會無緣無故消失或停用。
+    fn look_for_pin(&mut self, keep_known: bool, cx: &mut Context<Self>) {
+        // 計時器可能在關閉之前就排入了。
+        if self.closed {
+            return;
+        }
+        self.pin_checks += 1;
+        // 這一次查完才排下一次，查得慢時結果才不會被下一次蓋掉。
+        self.next_check = None;
+        let (check, started) = (self.pin_checks, cx.background_executor().now());
+        let search = self.selected().map(|group| (self.taskbar.state(&group.id, cx), self.shortcuts.has_shortcut(&group.id)));
+        cx.spawn(async move |this, cx| {
+            let (pin, has_shortcut) = match search {
+                Some((pin, shortcut)) => {
+                    let has_shortcut = shortcut.await.unwrap_or_default();
+                    (pin.await, has_shortcut)
+                }
+                None => (PinState::Unknown, false),
+            };
+            let _ = this.update(cx, |session, cx| session.pin_found(check, started, pin, has_shortcut, keep_known, cx));
+        })
+        .detach();
+    }
+
+    fn pin_found(&mut self, check: usize, started: Instant, mut pin: PinState, has_shortcut: bool, keep_known: bool, cx: &mut Context<Self>) {
+        // 等待時又查了一次，例如選了別的群組，由那一次接著做。
+        if self.closed || check != self.pin_checks {
+            return;
+        }
+        self.plan_next_check(cx);
+        // 請求進行中查到的可能還是舊的，結束後會再查。
+        if self.is_pinning() {
+            return;
+        }
+        let just_pinned = self.just_pinned.as_ref().filter(|(group, _)| Some(group) == self.selected.as_ref()).map(|(_, at)| *at);
+        match just_pinned {
+            Some(_) if pin == PinState::Pinned => {
+                // 工作列已經更新，之後查到沒有釘選就是真的取消了。
+                self.just_pinned = None;
+                self.after_pinning = None;
+            }
+            Some(at) if started - at < TASKBAR_DELAY => {
+                pin = PinState::Pinned;
+                // 也可能是使用者剛釘上就取消，等到可以相信工作列時再查一次。
+                let left = TASKBAR_DELAY.saturating_sub(cx.background_executor().now() - at);
+                self.after_pinning = self.look_after(left, cx);
+            }
+            _ if pin == PinState::Unknown && keep_known => pin = self.pin,
+            _ => {}
+        }
+        (self.pin, self.has_shortcut) = (pin, has_shortcut);
+        cx.emit(Event::PinChanged);
+    }
+
+    /// 請 Windows 把選到的群組釘選到工作列，由使用者確認。沒有成功時通知原因。
+    pub fn request_pin(&mut self, cx: &mut Context<Self>) {
+        if self.can_change_pin()
+            && self.pin != PinState::Pinned
+            && let Some(group) = self.selected().cloned()
+        {
+            self.request_pin_for(&group, Texts::no_answer_from_windows, cx).detach();
+        }
+    }
+
+    /// 請 Windows 釘選一個群組，不管選到哪一組，回傳有沒有成功。同時只能有一個請求，由呼叫的人確認。
+    /// no_answer 是使用者太久沒有回應時的提示；之後才成功時發出 PinnedLate。
+    pub fn request_pin_for(&mut self, group: &Group, no_answer: fn(Texts) -> String, cx: &mut Context<Self>) -> Task<bool> {
+        self.pinning = Some(group.id.clone());
+        cx.emit(Event::PinChanged);
+        let group = group.clone();
+        cx.spawn(async move |this, cx| {
+            let pinned = Self::pin_group(&this, group, no_answer, cx).await.unwrap_or(false);
+            let _ = this.update(cx, |session, cx| {
+                session.pinning = None;
+                if !session.closed {
+                    cx.emit(Event::PinChanged);
+                    session.check_pin(cx);
+                }
+            });
+            pinned
+        })
+    }
+
+    /// session 已經不在時是 None。
+    async fn pin_group(this: &gpui_kit::WeakEntity<Self>, group: Group, no_answer: fn(Texts) -> String, cx: &mut gpui_kit::AsyncApp) -> Option<bool> {
+        let id = &group.id;
+        // 改動沒有存成或捷徑沒有做好時，原因已經通知了。
+        let built = this.update(cx, |session, cx| session.save(cx).map(|_| session.rebuild_shortcuts(Some(id), cx))).ok()?;
+        let Some(built) = built else { return Some(false) };
+        if !built.await.unwrap_or(false) {
+            Self::take_back(this, id, cx).await;
+            return Some(false);
+        }
+        // 等待時可能又選了別的群組、改了名稱或刪除這一組，所以都用 id 找現在的內容。設定檔暫時有錯時還不算刪除。
+        let taskbar = this.read_with(cx, |session, _| session.taskbar.clone()).ok()?;
+        let can_ask = |cx: &mut gpui_kit::AsyncApp| {
+            this.read_with(cx, |session, cx| {
+                !session.closed && (!session.errors().is_empty() || session.find(id).is_some()) && (session.is_foreground)(cx)
+            })
+            .unwrap_or(false)
+        };
+        let answer = pin_request::ask(taskbar, id, can_ask, cx).await;
+        let pinned = matches!(answer, Answer::Pinned);
+        if this.read_with(cx, |session, _| session.closed).ok()? {
+            return Some(pinned);
+        }
+        let current_name = |session: &Self| {
+            session.find(id).map(|g| g.name.clone()).or_else(|| (!session.errors().is_empty()).then(|| group.name.clone()))
+        };
+        match answer {
+            Answer::Pinned => this.update(cx, |session, cx| session.mark_pinned(id, cx)).ok()?,
+            Answer::NotPinned => {
+                Self::take_back(this, id, cx).await;
+                this.update(cx, |session, cx| {
+                    if let Some(name) = current_name(session) {
+                        session.notify_not_pinned(&name, Texts::current().not_pinned(&name), cx);
+                    }
+                })
+                .ok()?;
+            }
+            Answer::None(request) => this
+                .update(cx, |session, cx| {
+                    session.wait_for_late_answer(id.clone(), request, cx);
+                    if let Some(name) = current_name(session) {
+                        session.notify_not_pinned(&name, no_answer(Texts::current()), cx);
+                    }
+                })
+                .ok()?,
+        }
+        Some(pinned)
+    }
+
+    /// 歡迎畫面用：查一個群組有沒有釘選。查到不知道就再查，超過 5 秒當成還沒有。
+    pub fn is_pinned(&self, group: &str, cx: &mut Context<Self>) -> Task<bool> {
+        let (taskbar, group) = (self.taskbar.clone(), group.to_string());
+        cx.spawn(async move |this, cx| {
+            let executor = cx.background_executor().clone();
+            let search = async {
+                loop {
+                    let state = cx.update(|cx| taskbar.state(&group, cx)).await;
+                    if state != PinState::Unknown {
+                        return state == PinState::Pinned;
+                    }
+                    executor.timer(FOLLOW_INTERVAL).await;
+                    if this.read_with(cx, |session, _| session.closed).unwrap_or(true) {
+                        return false;
+                    }
+                }
+            };
+            let timeout = executor.timer(SEARCH_TIMEOUT);
+            futures::pin_mut!(search);
+            match futures::future::select(search, timeout).await {
+                futures::future::Either::Left((pinned, _)) => pinned,
+                futures::future::Either::Right(_) => false,
+            }
+        })
+    }
+
+    /// 使用者取消勾選「顯示在工作列」時呼叫。Windows 沒有取消釘選的方法，或沒有成功時，說明怎麼自己取消。
+    pub fn unpin(&mut self, cx: &mut Context<Self>) {
+        if !self.pins_directly() {
+            return self.notify(Texts::current().cannot_unpin(), cx);
+        }
+        let (true, Some(group)) = (self.can_change_pin(), self.selected.clone()) else { return };
+        (self.pinning, self.unpinning) = (Some(group.clone()), true);
+        cx.emit(Event::PinChanged);
+        let taskbar = self.taskbar.clone();
+        cx.spawn(async move |this, cx| {
+            let unpinned = pin_request::unpin(taskbar, &group, cx).await;
+            let _ = this.update(cx, |session, cx| {
+                (session.pinning, session.unpinning) = (None, false);
+                if session.closed {
+                    return;
+                }
+                if unpinned {
+                    if session.just_pinned.as_ref().is_some_and(|(id, _)| *id == group) {
+                        session.just_pinned = None;
+                    }
+                    if session.selected.as_ref() == Some(&group) {
+                        session.pin = PinState::NotPinned;
+                    }
+                    session.follow_taskbar(cx);
+                } else {
+                    session.notify(Texts::current().not_unpinned(), cx);
+                }
+                cx.emit(Event::PinChanged);
+                session.check_pin(cx);
+            });
+        })
+        .detach();
+    }
+
+    // 工作列更新較慢，先當成已經釘選。呼叫的人接著要查一次。
+    fn mark_pinned(&mut self, group: &str, cx: &App) {
+        self.just_pinned = Some((group.into(), cx.background_executor().now()));
+        self.follow_taskbar(cx);
+        if self.selected.as_deref() == Some(group) {
+            self.pin = PinState::Pinned;
+        }
+    }
+
+    fn wait_for_late_answer(&mut self, group: String, request: Task<io::Result<bool>>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            // 已經不等了，失敗只要記下來。
+            let pinned = or_log(request.await);
+            let _ = this.update(cx, |session, cx| {
+                if session.closed {
+                    return;
+                }
+                if pinned {
+                    session.mark_pinned(&group, cx);
+                    cx.emit(Event::PinnedLate(group));
+                }
+                cx.emit(Event::PinChanged);
+                session.check_pin(cx);
+            });
+        })
+        .detach();
+    }
+
+    async fn take_back(this: &gpui_kit::WeakEntity<Self>, group: &str, cx: &mut gpui_kit::AsyncApp) {
+        let Ok(done) = this.read_with(cx, |session, _| session.shortcuts.take_back(group)) else { return };
+        // 要通知的是沒有釘選，多留一個捷徑不影響使用。
+        if let Ok(Err(error)) = done.await {
+            error_log::write(error);
+        }
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.save_timer = None;
+        let document = GroupDocument::load(&self.files.groups);
+        if let Some(problem) = &document.read_error {
+            error_log::write(problem);
+            self.try_again_later();
+        }
+        self.groups = Rc::new(document.groups());
+        self.document = Some(document);
+        // 設定檔暫時有錯時先記著，修好後才會回到同一組。
+        if self.errors().is_empty() && self.selected().is_none() {
+            self.selected = self.groups.first().map(|g| g.id.clone());
+        }
+        cx.emit(Event::Changed);
+        self.check_pin(cx);
+    }
+
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.groups = Rc::new(self.document.as_ref().map(GroupDocument::groups).unwrap_or_default());
+        self.save_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            let _ = this.update(cx, |session, cx| session.save_now(cx));
+        }));
+    }
+
+    fn change_selection(&mut self, group: Option<String>, cx: &mut Context<Self>) {
+        self.selected = group;
+        // 查到之前不能沿用上一組的結果。
+        self.pin = PinState::Unknown;
+        cx.emit(Event::Changed);
+        cx.emit(Event::PinChanged);
+        self.check_pin(cx);
+    }
+
+    fn update_shortcuts(&mut self, cx: &mut Context<Self>) {
+        if self.built.as_ref() == Some(&ShortcutContent::of(&self.groups)) {
+            return;
+        }
+        let built = self.rebuild_shortcuts(None, cx);
+        cx.spawn(async move |this, cx| {
+            let _ = built.await;
+            let _ = this.update(cx, |session, cx| session.check_pin(cx));
+        })
+        .detach();
+    }
+
+    /// pin 是要釘選的群組，它的捷徑也會放進開始功能表。失敗時是 false，原因已經通知。
+    fn rebuild_shortcuts(&mut self, pin: Option<&str>, cx: &mut Context<Self>) -> oneshot::Receiver<bool> {
+        let wanted = ShortcutContent::of(&self.groups);
+        let icons_changed = self.built.as_ref().is_none_or(|built| built.icons != wanted.icons);
+        self.built = Some(wanted);
+        let updated = self.shortcuts.update(self.groups.to_vec(), icons_changed, pin);
+        let (sender, receiver) = oneshot::channel();
+        cx.spawn(async move |this, cx| {
+            let result = updated.await.unwrap_or_else(|_| Err(io::Error::other("更新捷徑的執行緒停止了")));
+            let done = result.is_ok();
+            if let Err(error) = result {
+                let _ = this.update(cx, |session, cx| {
+                    // 下次存檔再試一次。
+                    session.built = None;
+                    session.shortcuts_failed(&error, cx);
+                });
+            }
+            let _ = sender.send(done);
+        })
+        .detach();
+        receiver
+    }
+
+    fn shortcuts_failed(&mut self, error: &io::Error, cx: &mut Context<Self>) {
+        error_log::write(error);
+        self.notify(Texts::current().shortcuts_not_updated(&safe_file::reason(error)), cx);
+    }
+
+    /// notify 是失敗時要不要提示；打開視窗時的那一次只寫進記錄檔。
+    fn rename_settings_shortcut(&mut self, notify: bool, cx: &mut Context<Self>) {
+        let groups = self.errors().is_empty().then(|| self.groups.to_vec());
+        let renamed = self.shortcuts.rename_settings(groups);
+        cx.spawn(async move |this, cx| {
+            if let Ok(Err(error)) = renamed.await {
+                let _ = this.update(cx, |session, cx| {
+                    if notify { session.shortcuts_failed(&error, cx) } else { error_log::write(&error) }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// 直接改工作列的做法沒有確認可以等，只能請使用者自己從捷徑釘選。
+    fn notify_not_pinned(&self, name: &str, otherwise: String, cx: &mut Context<Self>) {
+        cx.emit(Event::Noticed(if self.pins_directly() {
+            Notice { text: Texts::current().not_pinned_open_folder(name), undo: None, offers_folder: true }
+        } else {
+            Notice::new(otherwise)
+        }));
+    }
+
+    fn notify(&self, text: String, cx: &mut Context<Self>) {
+        cx.emit(Event::Noticed(Notice::new(text)));
+    }
+}
+
+/// 會影響捷徑與群組圖示的內容：群組名稱、前四個 App 與自訂的圖示。空群組的捷徑只會留著或刪掉，所以只看 id。
+#[derive(PartialEq)]
+struct ShortcutContent {
+    names: Vec<(String, String)>,
+    icons: Vec<(String, Option<String>, Vec<(Target, Option<String>)>)>,
+    empty: Vec<String>,
+}
+
+impl ShortcutContent {
+    fn of(groups: &[Group]) -> Self {
+        let used = || groups.iter().filter(|g| !g.items.is_empty());
+        let icons = |g: &Group| g.items.iter().take(4).map(|i| (i.target.clone(), i.icon.clone())).collect();
+        Self {
+            names: used().map(|g| (g.id.clone(), g.name.clone())).collect(),
+            icons: used().map(|g| (g.id.clone(), g.icon.clone(), icons(g))).collect(),
+            empty: groups.iter().filter(|g| g.items.is_empty()).map(|g| g.id.clone()).collect(),
+        }
+    }
+}

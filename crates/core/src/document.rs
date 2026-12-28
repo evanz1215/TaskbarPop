@@ -40,7 +40,8 @@ pub enum AddResult {
 /// 復原用；content 是檔案裡原本的內容，包含不認得的屬性。
 #[derive(Clone, Debug)]
 pub struct RemovedGroup {
-    index: usize,
+    /// 刪除前是第幾個。
+    pub index: usize,
     content: Value,
 }
 

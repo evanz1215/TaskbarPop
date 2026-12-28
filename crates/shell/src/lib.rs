@@ -26,5 +26,5 @@ pub mod taskbar;
 pub mod uninstaller;
 pub mod update_files;
 
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
