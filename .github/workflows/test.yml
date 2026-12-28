@@ -1,4 +1,4 @@
-name: 測試
+name: Tests
 
 on:
   pull_request:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test:
-    name: 建置與測試
+    name: Build and test
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -26,8 +26,8 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
-      - name: 建置
+      - name: Build
         run: dotnet build TaskbarPop.slnx -c Release
       # 標成需要 Windows 11 的測試在這裡跑不了，發布前要在自己的電腦上跑全部。
-      - name: 測試
+      - name: Test
         run: dotnet test tests/TaskbarPop.Tests -c Release --no-build --filter "Needs!=Windows 11" --blame-hang-timeout 5m --logger "console;verbosity=normal"
