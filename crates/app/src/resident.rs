@@ -23,13 +23,13 @@ use taskbarpop_shell::pipe::{self, Listener};
 use taskbarpop_shell::{appearance, error_log, instance, screens, shell_icon, switcher, taskbar};
 use taskbarpop_update::service::Service;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::w;
 
 use crate::events::{Event, Icons, Opening, Poster, Then, WAKE, now};
+use crate::frame_clock;
 use crate::fan_window::{self, FanWindow, Outcome};
 use crate::lookup::Lookup;
 use crate::tray::{self, Notice, Tray};
@@ -224,12 +224,7 @@ fn main_loop() {
         }
         match next {
             Next::Quit => return,
-            Next::Frame => {
-                // 等到下一次畫面更新；停用時會失敗，那樣就自己等。
-                if unsafe { DwmFlush() }.is_err() {
-                    std::thread::sleep(Duration::from_millis(8));
-                }
-            }
+            Next::Frame => frame_clock::wait(),
             Next::Wait(due) => {
                 let wait = due.map_or(u32::MAX, |due| due.saturating_duration_since(Instant::now()).as_millis() as u32 + 1);
                 unsafe { MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };

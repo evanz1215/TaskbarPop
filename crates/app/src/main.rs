@@ -6,6 +6,7 @@ mod automation;
 mod cli;
 mod events;
 mod fan_window;
+mod frame_clock;
 mod frame_trace;
 mod lookup;
 mod menu;
