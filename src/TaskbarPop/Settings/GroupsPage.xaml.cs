@@ -128,7 +128,7 @@ internal sealed partial class GroupsPage : UserControl
         PinBox.IsChecked = _session.IsPinning || _session.Pin == PinState.Pinned;
         PinBox.IsEnabled = _session.CanChangePin;
         PinBox.ToolTip = _session.Selected is { Items.Count: 0 } ? Texts.Current.AddAnAppFirst : null;
-        PinWaiting.Visibility = Visible(_session.IsPinning);
+        PinWaiting.Visibility = Visible(_session.IsPinning && !_session.PinsDirectly);
         _showingPin = false;
     }
 
@@ -140,7 +140,7 @@ internal sealed partial class GroupsPage : UserControl
         if (PinBox.IsChecked == true)
             _session.RequestPin();
         else
-            _session.ExplainUnpinning();
+            _session.Unpin();
         // 勾選只反映工作列的實際情況，沒有改成時要回到原本的樣子。
         ShowPin();
     }

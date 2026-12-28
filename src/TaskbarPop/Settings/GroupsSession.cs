@@ -10,7 +10,8 @@ namespace TaskbarPop.Settings;
 
 /// <summary>畫面下方的提示。</summary>
 /// <param name="Undo">按「復原」要做的事；沒有可以復原的動作時是 null。</param>
-internal sealed record Notice(string Text, Action? Undo = null);
+/// <param name="OffersFolder">按鈕改成打開捷徑資料夾。</param>
+internal sealed record Notice(string Text, Action? Undo = null, bool OffersFolder = false);
 
 /// <summary>
 /// 群組頁的資料與操作：改動先留在記憶體，稍後存檔並重建捷徑；檔案在別處改過就重新載入。
@@ -43,6 +44,7 @@ internal sealed class GroupsSession
     private bool _hasShortcut;
     private int _pinChecks;
     private string? _pinning;
+    private bool _unpinning;
     private (string GroupId, long At)? _justPinned;
     private long? _followFrom;
     private bool _followed;
@@ -94,11 +96,14 @@ internal sealed class GroupsSession
     /// <summary>Windows 能不能由程式請求釘選；不能時要請使用者自己從捷徑釘選。</summary>
     public bool CanRequestPin => _pinRequest is { IsSupported: true };
 
+    /// <summary>釘選時不會跳出確認，直接改工作列。</summary>
+    public bool PinsDirectly => _pinRequest is { IsDirect: true };
+
     /// <summary>可以由這裡請求釘選：除了 Windows 要支援，還要有開始功能表的位置。</summary>
     public bool CanPutOnTaskbar => CanRequestPin && _files.StartMenu is not null;
 
     /// <summary>選到的群組正在請 Windows 釘選。</summary>
-    public bool IsPinning => _pinning is not null && _pinning == SelectedId;
+    public bool IsPinning => !_unpinning && _pinning is not null && _pinning == SelectedId;
 
     /// <summary>現在能不能勾選或取消「顯示在工作列」。同時只能有一個請求，所以別組在請求時也不能。</summary>
     public bool CanChangePin =>
@@ -472,9 +477,38 @@ internal sealed class GroupsSession
         return false;
     }
 
-    /// <summary>使用者取消勾選「顯示在工作列」時呼叫：Windows 沒有取消釘選的方法，只能說明怎麼做。</summary>
-    public void ExplainUnpinning() =>
-        Notify(Texts.Current.CannotUnpin);
+    /// <summary>使用者取消勾選「顯示在工作列」時呼叫。Windows 沒有取消釘選的方法，或沒有成功時，說明怎麼自己取消。</summary>
+    // async void：意料外的例外會交給 DispatcherUnhandledException 記錄並顯示。
+    public async void Unpin()
+    {
+        if (_pinRequest is not { IsDirect: true })
+        {
+            Notify(Texts.Current.CannotUnpin);
+            return;
+        }
+        if (!CanChangePin || SelectedId is not { } groupId)
+            return;
+        (_pinning, _unpinning) = (groupId, true);
+        PinChanged?.Invoke();
+        var unpinned = await _pinRequest.UnpinAsync(groupId);
+        (_pinning, _unpinning) = (null, false);
+        if (_closed)
+            return;
+        if (unpinned)
+        {
+            if (_justPinned?.GroupId == groupId)
+                _justPinned = null;
+            if (SelectedId == groupId)
+                Pin = PinState.NotPinned;
+            FollowTaskbar();
+        }
+        else
+        {
+            Notify(Texts.Current.NotUnpinned);
+        }
+        PinChanged?.Invoke();
+        CheckPin();
+    }
 
     private async Task<bool> PinAsync(PopGroup group, Func<string> noAnswer, Action? pinnedLate)
     {
@@ -498,12 +532,12 @@ internal sealed class GroupsSession
             case PinAnswer.NotPinned:
                 await TakeBackShortcut(group.Id);
                 if (CurrentName() is { } name)
-                    Notify(Texts.Current.NotPinned(name));
+                    NotifyNotPinned(name, () => Texts.Current.NotPinned(name));
                 break;
             case PinAnswer.NoAnswer:
                 WaitForLateAnswer(group.Id, late!, pinnedLate);
-                if (CurrentName() is not null)
-                    Notify(noAnswer());
+                if (CurrentName() is { } waiting)
+                    NotifyNotPinned(waiting, noAnswer);
                 break;
         }
         return answer == PinAnswer.Pinned;
@@ -646,6 +680,11 @@ internal sealed class GroupsSession
                 Notify(Texts.Current.ShortcutsNotUpdated(SafeFile.Reason(ex)));
         }
     }
+
+    /// <summary>直接改工作列的做法沒有確認可以等，只能請使用者自己從捷徑釘選。</summary>
+    private void NotifyNotPinned(string name, Func<string> otherwise) => Noticed?.Invoke(PinsDirectly
+        ? new Notice(Texts.Current.NotPinnedOpenFolder(name), OffersFolder: true)
+        : new Notice(otherwise()));
 
     private void Notify(string text, Action? undo = null) => Noticed?.Invoke(new Notice(text, undo));
 

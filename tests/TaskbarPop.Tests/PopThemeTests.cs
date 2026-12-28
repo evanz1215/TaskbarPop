@@ -27,6 +27,31 @@ public class PopThemeTests
         Assert.False(PopTheme.IsLightFor(ThemeChoice.Dark, () => throw new InvalidOperationException("不該讀登錄")));
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    [InlineData(null, false)]
+    public void Settings_window_follows_the_app_theme_not_the_taskbar(int? apps, bool dark)
+    {
+        var path = $@"Software\TaskbarPop-test-{Guid.NewGuid():N}";
+        try
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(path))
+            {
+                key.SetValue("SystemUsesLightTheme", dark ? 1 : 0);
+                if (apps is { } value)
+                    key.SetValue("AppsUseLightTheme", value);
+            }
+            Assert.Equal(dark, PopTheme.IsDarkWindow(ThemeChoice.System, path));
+            Assert.True(PopTheme.IsDarkWindow(ThemeChoice.Dark, path));
+            Assert.False(PopTheme.IsDarkWindow(ThemeChoice.Light, path));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(path);
+        }
+    }
+
     [Fact]
     public void Current_theme_follows_the_choice_and_keeps_the_system_accent()
     {

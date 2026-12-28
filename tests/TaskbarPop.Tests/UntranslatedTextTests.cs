@@ -15,6 +15,7 @@ public partial class UntranslatedTextTests
         ("Settings/SettingsWindow.xaml.cs", "TaskbarPop 圖示"),
         ("Settings/SettingsWindow.xaml.cs", "結束前沒有存成："),
         ("Settings/ShortcutUpdater.cs", "TaskbarPop 捷徑"),
+        ("Shell/Windows10Pin.cs", "TaskbarPop 釘選"),
         ("UI/FanWindow.cs", "展開"),
         ("UI/FanWindow.cs", "收合"),
         ("UI/FanWindow.cs", "預演"),

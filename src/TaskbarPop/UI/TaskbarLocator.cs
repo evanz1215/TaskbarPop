@@ -67,9 +67,14 @@ internal static class TaskbarLocator
 
     private static TaskbarSearch FindButtons(string appUserModelId)
     {
-        var condition = new AndCondition(
-            new PropertyCondition(AutomationElement.ClassNameProperty, "Taskbar.TaskListButtonAutomationPeer"),
-            new PropertyCondition(AutomationElement.AutomationIdProperty, $"Appid: {appUserModelId}"));
+        var condition = new OrCondition(
+            new AndCondition(
+                new PropertyCondition(AutomationElement.ClassNameProperty, "Taskbar.TaskListButtonAutomationPeer"),
+                new PropertyCondition(AutomationElement.AutomationIdProperty, $"Appid: {appUserModelId}")),
+            // Windows 10 的按鈕直接用 AppUserModelID 當識別碼。
+            new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.AutomationIdProperty, appUserModelId)));
         var taskbars = 0;
         var found = new List<Rect>();
         foreach (var className in TaskbarClasses)

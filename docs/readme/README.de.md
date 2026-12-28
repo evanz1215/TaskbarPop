@@ -18,7 +18,7 @@ Fassen Sie die Apps in der Taskleiste zu Gruppen zusammen. Klicken Sie auf ein G
 
 ## Installation
 
-Sie benötigen Windows 11 (64 Bit) mit der Taskleiste am unteren Bildschirmrand. Administratorrechte und eine separate .NET-Installation sind nicht nötig.
+Sie benötigen Windows 11 oder Windows 10 (22H2) in der 64-Bit-Version mit der Taskleiste am unteren Bildschirmrand. Administratorrechte und eine separate .NET-Installation sind nicht nötig. TaskbarPop verwendet .NET 10, für das Microsoft Windows 10 Home und Pro 22H2 nicht als unterstützt aufführt.
 
 1. Laden Sie `TaskbarPop-Setup-x.y.z.exe` aus der [neuesten Version](../../../../releases/latest) herunter und führen Sie die Datei aus.
 2. Das Installationsprogramm ist nicht signiert. Windows zeigt daher möglicherweise „Der Computer wurde durch Windows geschützt“ an. Wenn Sie der Quelle vertrauen, wählen Sie „Weitere Informationen“ und dann „Trotzdem ausführen“.
@@ -27,7 +27,7 @@ Sie benötigen Windows 11 (64 Bit) mit der Taskleiste am unteren Bildschirmrand.
 Beim ersten Öffnen führt TaskbarPop Sie durch drei Schritte:
 
 1. **Apps für Ihre Gruppen auswählen.** Jede ausgewählte Kategorie wird zu einer Gruppe. Sie können später alles ändern.
-2. **Gruppen zur Taskleiste hinzufügen.** Wählen Sie für jede Gruppe „Zur Taskleiste hinzufügen“ und dann „Ja“, wenn Windows fragt.
+2. **Gruppen zur Taskleiste hinzufügen.** Wählen Sie für jede Gruppe „Zur Taskleiste hinzufügen“ und dann „Ja“, falls Windows fragt.
 3. **Mit Windows starten.** Schalten Sie dies ein, damit der erste Klick nach dem Start schnell reagiert.
 
 Die letzten beiden Schritte können Sie überspringen und später im Einstellungsfenster nachholen.
@@ -44,10 +44,10 @@ TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach ein
 
 ## Eine Gruppe in der Taskleiste anzeigen
 
-Öffnen Sie TaskbarPop über das Startmenü, wählen Sie eine Gruppe aus und aktivieren Sie „In der Taskleiste anzeigen“. Wählen Sie „Ja“, wenn Windows fragt. Machen Sie das einmal für jede Gruppe.
+Öffnen Sie TaskbarPop über das Startmenü, wählen Sie eine Gruppe aus und aktivieren Sie „In der Taskleiste anzeigen“. Wählen Sie „Ja“, falls Windows fragt. Machen Sie das einmal für jede Gruppe.
 
-- **Windows fragt nicht:** Prüfen Sie, ob die Windows-Benachrichtigungen eingeschaltet sind. Wenn Sie zuvor „Nein“ gewählt haben, müssen Sie den PC eventuell neu starten.
-- **Eine Gruppe aus der Taskleiste entfernen:** Klicken Sie mit der rechten Maustaste auf das Symbol und wählen Sie „Von Taskleiste lösen“. Windows erlaubt es Programmen nicht, Symbole zu lösen. Das Kontrollkästchen zu deaktivieren hat daher keine Wirkung.
+- **Windows fragt nicht:** Windows 10 fragt nie. Prüfen Sie unter Windows 11, ob die Windows-Benachrichtigungen eingeschaltet sind. Wenn Sie zuvor „Nein“ gewählt haben, müssen Sie den PC eventuell neu starten.
+- **Eine Gruppe aus der Taskleiste entfernen:** Klicken Sie mit der rechten Maustaste auf das Symbol und wählen Sie „Von Taskleiste lösen“. Unter Windows 10 können Sie auch das Kontrollkästchen deaktivieren. Windows 11 erlaubt es Programmen nicht, Symbole zu lösen. Dort hat das Deaktivieren daher keine Wirkung.
 - **Verknüpfungen im Startmenü:** Angeheftete Gruppen erscheinen auch im Ordner `TaskbarPop` im Startmenü. Windows benötigt diese Verknüpfungen, bitte löschen Sie sie nicht.
 - **„In der Taskleiste anzeigen“ fehlt:** Ihre Windows-Version unterstützt das nicht. Öffnen Sie `%USERPROFILE%\.taskbarpop\shortcuts`, klicken Sie mit Umschalt + Rechtsklick auf die Verknüpfung der Gruppe und wählen Sie „An Taskleiste anheften“.
 
@@ -128,7 +128,7 @@ Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine geöffnete A
 ## Deinstallation
 
 1. Klicken Sie mit der rechten Maustaste auf jede Gruppe in der Taskleiste und wählen Sie „Von Taskleiste lösen“.
-2. Öffnen Sie in Windows Einstellungen → Apps → Installierte Apps, suchen Sie TaskbarPop und wählen Sie „Deinstallieren“.
+2. Öffnen Sie in Windows Einstellungen → Apps → Installierte Apps (unter Windows 10 „Apps & Features“), suchen Sie TaskbarPop und wählen Sie „Deinstallieren“.
 
 Ihre Gruppen und Einstellungen bleiben für eine spätere Installation in `%USERPROFILE%\.taskbarpop`. Löschen Sie diesen Ordner, wenn Sie sie nicht behalten möchten.
 

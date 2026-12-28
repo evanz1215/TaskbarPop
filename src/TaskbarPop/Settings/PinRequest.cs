@@ -20,8 +20,27 @@ internal sealed class PinRequest(ITaskbarPin taskbar, Func<bool> isInForeground,
     private static readonly TimeSpan AllowTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan AllowInterval = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(60);
+    // 不用等使用者確認。
+    private static readonly TimeSpan UnpinTimeout = TimeSpan.FromSeconds(10);
 
     public bool IsSupported => taskbar.IsSupported;
+
+    public bool IsDirect => taskbar.IsDirect;
+
+    /// <summary>不丟例外。沒有成功、出錯或太久沒有回應時是 false。</summary>
+    public async Task<bool> UnpinAsync(string groupId)
+    {
+        try
+        {
+            return await taskbar.UnpinAsync(ShortcutWriter.AppUserModelIdFor(groupId)).WaitAsync(UnpinTimeout, clock);
+        }
+        // COM 的 HRESULT 會被轉成各種例外型別。
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex);
+            return false;
+        }
+    }
 
     /// <summary>不丟例外。回來時，程序的 AppUserModelID 已經換回設定視窗的。</summary>
     /// <param name="exists">群組還在不在；不在時不發出請求，等待期間復原了就繼續。</param>

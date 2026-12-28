@@ -18,7 +18,7 @@ Regroupez les applications de la barre des tâches. Cliquez sur l’icône d’u
 
 ## Installation
 
-Il vous faut Windows 11 64 bits, avec la barre des tâches en bas de l’écran. Les droits d’administrateur et l’installation séparée de .NET ne sont pas nécessaires.
+Il vous faut Windows 11 ou Windows 10 (22H2) en version 64 bits, avec la barre des tâches en bas de l’écran. Les droits d’administrateur et l’installation séparée de .NET ne sont pas nécessaires. TaskbarPop utilise .NET 10, et Microsoft n’inclut pas Windows 10 Famille et Professionnel 22H2 dans la liste des systèmes pris en charge par .NET 10.
 
 1. Téléchargez `TaskbarPop-Setup-x.y.z.exe` depuis la [dernière version](../../../../releases/latest) et lancez-le.
 2. Le programme d’installation n’est pas signé : Windows peut afficher « Windows a protégé votre ordinateur ». Si vous faites confiance à la source du fichier, choisissez « Informations complémentaires », puis « Exécuter quand même ».
@@ -27,7 +27,7 @@ Il vous faut Windows 11 64 bits, avec la barre des tâches en bas de l’écran.
 À la première ouverture, TaskbarPop vous guide en trois étapes :
 
 1. **Choisissez des applications pour vos groupes.** Chaque catégorie cochée devient un groupe. Vous pourrez tout modifier plus tard.
-2. **Placez vos groupes dans la barre des tâches.** Choisissez « Placer dans la barre des tâches » pour chaque groupe, puis « Oui » quand Windows le demande.
+2. **Placez vos groupes dans la barre des tâches.** Choisissez « Placer dans la barre des tâches » pour chaque groupe, puis « Oui » si Windows le demande.
 3. **Démarrer avec Windows.** Activez cette option pour que le premier clic après le démarrage soit rapide.
 
 Vous pouvez passer les deux dernières et y revenir plus tard dans la fenêtre des paramètres.
@@ -44,10 +44,10 @@ TaskbarPop se connecte à GitHub une fois par jour pour rechercher une nouvelle 
 
 ## Placer un groupe dans la barre des tâches
 
-Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez « Afficher dans la barre des tâches ». Choisissez « Oui » quand Windows le demande. Faites-le une fois par groupe.
+Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez « Afficher dans la barre des tâches ». Choisissez « Oui » si Windows le demande. Faites-le une fois par groupe.
 
-- **Windows ne demande rien :** vérifiez que les notifications de Windows sont activées. Si vous avez déjà choisi « Non », il faudra peut-être redémarrer le PC.
-- **Pour retirer un groupe de la barre des tâches :** faites un clic droit sur son icône et désépinglez-la. Windows ne permet pas aux programmes de désépingler les icônes : décocher la case n’a donc aucun effet.
+- **Windows ne demande rien :** Windows 10 ne le fait jamais. Sous Windows 11, vérifiez que les notifications de Windows sont activées. Si vous avez déjà choisi « Non », il faudra peut-être redémarrer le PC.
+- **Pour retirer un groupe de la barre des tâches :** faites un clic droit sur son icône et désépinglez-la. Sous Windows 10, vous pouvez aussi décocher la case. Windows 11 ne permet pas aux programmes de désépingler les icônes : y décocher la case n’a donc aucun effet.
 - **Raccourcis du menu Démarrer :** les groupes épinglés apparaissent aussi dans le dossier `TaskbarPop` du menu Démarrer. Windows a besoin de ces raccourcis, ne les supprimez pas.
 - **La case « Afficher dans la barre des tâches » n’apparaît pas :** votre version de Windows ne la prend pas en charge. Ouvrez `%USERPROFILE%\.taskbarpop\shortcuts`, faites Maj + clic droit sur le raccourci du groupe et choisissez « Épingler à la barre des tâches ».
 
@@ -128,7 +128,7 @@ Le style, l’animation, le thème, la langue, l’effet d’un clic sur une app
 ## Désinstallation
 
 1. Faites un clic droit sur chaque groupe de la barre des tâches et désépinglez-le.
-2. Dans Windows, ouvrez Paramètres → Applications → Applications installées, trouvez TaskbarPop et choisissez « Désinstaller ».
+2. Dans Windows, ouvrez Paramètres → Applications → Applications installées (« Applications et fonctionnalités » sous Windows 10), trouvez TaskbarPop et choisissez « Désinstaller ».
 
 Vos groupes et vos paramètres restent dans `%USERPROFILE%\.taskbarpop` en cas de réinstallation. Supprimez ce dossier si vous n’en voulez plus.
 

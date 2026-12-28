@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](development.zh-Hant.md)
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and 64-bit Windows 11.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and 64-bit Windows 11. The app also runs on Windows 10 22H2, but some tests expect Windows 11. Pinning works differently there, so try it on a Windows 10 PC after changing `Windows10Pin.cs`.
 
 ```powershell
 dotnet test

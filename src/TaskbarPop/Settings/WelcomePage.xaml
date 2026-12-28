@@ -130,6 +130,7 @@
                 <Border Grid.Row="2" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="20,12" Margin="0,8,0,0">
                     <DockPanel>
                         <Button x:Name="NextButton" DockPanel.Dock="Right" Style="{DynamicResource AccentButtonStyle}" Margin="12,0,0,0" VerticalAlignment="Bottom" Click="OnNext" />
+                        <Button x:Name="ProblemFolder" DockPanel.Dock="Right" Content="{Binding Now.OpenFolder}" Margin="12,0,0,0" VerticalAlignment="Bottom" Visibility="Collapsed" Click="OnOpenFolder" />
                         <TextBlock x:Name="Problem" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive" />
                     </DockPanel>
                 </Border>

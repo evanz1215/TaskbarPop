@@ -18,7 +18,7 @@ Agrupe os aplicativos da barra de tarefas. Clique no ícone de um grupo e os apl
 
 ## Instalação
 
-Você precisa do Windows 11 de 64 bits com a barra de tarefas na parte inferior da tela. Não é preciso ser administrador nem instalar o .NET separadamente.
+Você precisa do Windows 11 ou do Windows 10 (22H2) de 64 bits com a barra de tarefas na parte inferior da tela. Não é preciso ser administrador nem instalar o .NET separadamente. O TaskbarPop usa o .NET 10, e a Microsoft não inclui o Windows 10 Home e Pro 22H2 na lista de sistemas compatíveis com o .NET 10.
 
 1. Baixe `TaskbarPop-Setup-x.y.z.exe` da [versão mais recente](../../../../releases/latest) e execute.
 2. O instalador não é assinado, então o Windows pode mostrar “O Windows protegeu o computador”. Se você confia na origem do arquivo, escolha “Mais informações” e depois “Executar assim mesmo”.
@@ -27,7 +27,7 @@ Você precisa do Windows 11 de 64 bits com a barra de tarefas na parte inferior 
 Na primeira vez que abre, o TaskbarPop mostra três etapas:
 
 1. **Escolha aplicativos para seus grupos.** Cada categoria marcada vira um grupo. Você pode mudar tudo depois.
-2. **Coloque seus grupos na barra de tarefas.** Escolha “Colocar na barra de tarefas” em cada grupo e responda “Sim” quando o Windows perguntar.
+2. **Coloque seus grupos na barra de tarefas.** Escolha “Colocar na barra de tarefas” em cada grupo e responda “Sim” se o Windows perguntar.
 3. **Iniciar com o Windows.** Ative para que o primeiro clique depois de ligar o PC seja rápido.
 
 Você pode pular as duas últimas e fazer isso depois na janela de configurações.
@@ -44,10 +44,10 @@ O TaskbarPop se conecta ao GitHub uma vez por dia para procurar uma versão nova
 
 ## Colocar um grupo na barra de tarefas
 
-Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na barra de tarefas”. Responda “Sim” quando o Windows perguntar. Faça isso uma vez para cada grupo.
+Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na barra de tarefas”. Responda “Sim” se o Windows perguntar. Faça isso uma vez para cada grupo.
 
-- **O Windows não pergunta:** verifique se as notificações do Windows estão ativadas. Se você já escolheu “Não” antes, talvez precise reiniciar o PC.
-- **Para tirar um grupo da barra de tarefas:** clique com o botão direito no ícone e escolha “Desafixar da barra de tarefas”. O Windows não permite que programas desafixem ícones, então desmarcar a caixa não tem efeito.
+- **O Windows não pergunta:** o Windows 10 nunca pergunta. No Windows 11, verifique se as notificações do Windows estão ativadas. Se você já escolheu “Não” antes, talvez precise reiniciar o PC.
+- **Para tirar um grupo da barra de tarefas:** clique com o botão direito no ícone e escolha “Desafixar da barra de tarefas”. No Windows 10, você também pode desmarcar a caixa. O Windows 11 não permite que programas desafixem ícones, então desmarcá-la não tem efeito.
 - **Atalhos do menu Iniciar:** os grupos fixados também aparecem na pasta `TaskbarPop` do menu Iniciar. O Windows precisa desses atalhos, então não os apague.
 - **A caixa “Mostrar na barra de tarefas” não aparece:** sua versão do Windows não oferece suporte. Abra `%USERPROFILE%\.taskbarpop\shortcuts`, use Shift + clique com o botão direito no atalho do grupo e escolha “Fixar na barra de tarefas”.
 
@@ -128,7 +128,7 @@ O estilo, a animação, o tema, o idioma, o que acontece ao clicar em um aplicat
 ## Desinstalação
 
 1. Clique com o botão direito em cada grupo na barra de tarefas e escolha “Desafixar da barra de tarefas”.
-2. No Windows, abra Configurações → Aplicativos → Aplicativos instalados, encontre o TaskbarPop e escolha “Desinstalar”.
+2. No Windows, abra Configurações → Aplicativos → Aplicativos instalados (“Aplicativos e recursos” no Windows 10), encontre o TaskbarPop e escolha “Desinstalar”.
 
 Seus grupos e configurações ficam em `%USERPROFILE%\.taskbarpop` caso você instale de novo. Apague essa pasta se não quiser mantê-los.
 

@@ -859,6 +859,194 @@ public sealed class PinTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Unticking_removes_the_icon_when_windows_lets_programs_do_it(bool succeeds)
+    {
+        _found = PinState.Pinned;
+        _taskbar.IsDirect = true;
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _taskbar.UnpinAnswer = answer.Task;
+        PutInStartMenu("dev", "開發");
+        Run((session, page) =>
+        {
+            Box(page).IsChecked = false;
+
+            // 等的時候不能再按，也不是在等使用者確認。
+            Assert.Equal([ShortcutWriter.AppUserModelIdFor("dev")], _taskbar.Unpinned);
+            Assert.True(Box(page).IsChecked);
+            Assert.False(Box(page).IsEnabled);
+            Assert.False(ShowsWaiting(page));
+
+            if (succeeds)
+            {
+                _found = PinState.NotPinned;
+                answer.SetResult(true);
+            }
+            else
+            {
+                answer.SetException(new COMException("測試", unchecked((int)0x80004005)));
+            }
+            Ui.Until(() => Box(page).IsEnabled, "取消釘選做完");
+            Rebuilt(session);
+
+            Assert.Equal(!succeeds, Box(page).IsChecked);
+            Assert.Equal(succeeds ? [] : ["沒有取消釘選。請在工作列的圖示上按右鍵，選「從工作列取消釘選」。"], Texts);
+            Assert.Empty(_taskbar.Requested);
+            Assert.Equal(["開發.lnk"], StartMenu());
+        });
+    }
+
+    [Fact]
+    public void Unpinning_that_never_answers_stops_after_ten_seconds()
+    {
+        _found = PinState.Pinned;
+        _taskbar.IsDirect = true;
+        _taskbar.UnpinAnswer = new TaskCompletionSource<bool>().Task;
+        Run((_, page) =>
+        {
+            Box(page).IsChecked = false;
+            _clock.Advance(TimeSpan.FromSeconds(9.9));
+            Ui.Settle();
+            Assert.False(Box(page).IsEnabled);
+            Assert.Empty(_notices);
+
+            _clock.Advance(TimeSpan.FromSeconds(0.1));
+            Ui.Until(() => Box(page).IsEnabled, "不再等");
+            Assert.True(Box(page).IsChecked);
+            Assert.Equal(["沒有取消釘選。請在工作列的圖示上按右鍵，選「從工作列取消釘選」。"], Texts);
+        });
+    }
+
+    [Fact]
+    public void Unpinning_one_group_does_not_change_another_selected_meanwhile()
+    {
+        _found = PinState.Pinned;
+        _taskbar.IsDirect = true;
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _taskbar.UnpinAnswer = answer.Task;
+        Run((session, page) =>
+        {
+            Box(page).IsChecked = false;
+            session.Select("chat");
+            Ui.Until(() => session.Pin == PinState.Pinned, "查另一組");
+            Assert.False(Box(page).IsEnabled);
+
+            // 只看取消完成的那一刻，不讓後面的重查蓋掉。
+            var shown = new List<PinState>();
+            session.PinChanged += () => shown.Add(session.Pin);
+            _foundFor["dev"] = PinState.NotPinned;
+            answer.SetResult(true);
+            Ui.Until(() => Box(page).IsEnabled, "取消釘選做完");
+            Rebuilt(session);
+
+            Assert.True(Box(page).IsChecked);
+            Assert.All(shown, pin => Assert.Equal(PinState.Pinned, pin));
+        });
+    }
+
+    [Fact]
+    public void Unpinning_right_after_pinning_is_believed_at_once()
+    {
+        _taskbar.IsDirect = true;
+        Run((session, page) =>
+        {
+            Ask(page);
+            _taskbar.Answers[^1].SetResult(true);
+            Ui.Until(() => Box(page) is { IsEnabled: true, IsChecked: true }, "釘選做完");
+
+            // 剛釘選的 5 秒內，平常查到沒有釘選是不採用的。
+            Box(page).IsChecked = false;
+            Ui.Until(() => Box(page).IsEnabled, "取消釘選做完");
+            Rebuilt(session);
+
+            Assert.False(Box(page).IsChecked);
+            Assert.Empty(_notices);
+        });
+    }
+
+    [Fact]
+    public void Closing_while_unpinning_shows_nothing()
+    {
+        _found = PinState.Pinned;
+        _taskbar.IsDirect = true;
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _taskbar.UnpinAnswer = answer.Task;
+        Run((session, page) =>
+        {
+            Box(page).IsChecked = false;
+            session.Close();
+            var changes = 0;
+            session.PinChanged += () => changes++;
+            answer.SetResult(false);
+            Ui.Settle();
+            Assert.Equal(0, changes);
+            Assert.Empty(_notices);
+        });
+    }
+
+    [Fact]
+    public void Pinning_directly_without_an_answer_offers_the_folder_too()
+    {
+        _taskbar.IsDirect = true;
+        Run((_, page) =>
+        {
+            Ask(page);
+            _clock.Advance(60 * Second);
+            Ui.Until(() => Box(page).IsEnabled, "不再等");
+            var notice = Assert.Single(_notices);
+            Assert.Equal((true, "「開發」沒有釘選。請按「打開資料夾」，在它的捷徑上按右鍵，選「釘選到工作列」。"), (notice.OffersFolder, notice.Text));
+            _taskbar.Answers[^1].SetResult(false);
+            Ui.Settle();
+        });
+    }
+
+    [Fact]
+    public void Notice_button_opens_the_folder_and_the_next_notice_is_an_ordinary_one() => Ui.Run(() =>
+    {
+        _taskbar.IsDirect = true;
+        using var screen = new SettingsScreen(_files, taskbar: _taskbar) { IsForeground = true };
+        var page = screen.Groups();
+        Ui.Until(() => Box(page).IsEnabled, "查釘選狀態");
+        Ask(page);
+        _taskbar.Answers[^1].SetResult(false);
+        Ui.Until(() => screen.Notice is not null, "提示");
+        Assert.StartsWith("「開發」沒有釘選。", screen.Notice);
+        Assert.Equal("打開資料夾", screen.NoticeButton.Content);
+
+        // 資料夾不在時打不開，測試就不會真的開視窗。
+        Ui.Settle();
+        Directory.Delete(_files.Shortcuts, recursive: true);
+        SettingsScreen.Click(screen.NoticeButton);
+
+        Assert.StartsWith("打不開「捷徑資料夾」：", screen.Notice);
+        Assert.Equal("知道了", screen.NoticeButton.Content);
+        SettingsScreen.Click(screen.NoticeButton);
+        Assert.Null(screen.Notice);
+    });
+
+    [Fact]
+    public void Failing_to_pin_directly_offers_the_shortcuts_folder()
+    {
+        _taskbar.IsDirect = true;
+        Run((session, page) =>
+        {
+            Ask(page);
+            // 不會有確認，所以不說在等。
+            Assert.False(ShowsWaiting(page));
+            _taskbar.Answers[^1].SetResult(false);
+            Ui.Until(() => Box(page).IsEnabled, "請求結束");
+            Rebuilt(session);
+
+            Assert.False(Box(page).IsChecked);
+            var notice = Assert.Single(_notices);
+            Assert.Equal("「開發」沒有釘選。請按「打開資料夾」，在它的捷徑上按右鍵，選「釘選到工作列」。", notice.Text);
+            Assert.True(notice.OffersFolder);
+            Assert.Empty(StartMenu());
+        });
+    }
+
     [Fact]
     public void Box_is_disabled_for_an_empty_group_and_when_the_state_is_unknown() => Run((session, page) =>
     {
