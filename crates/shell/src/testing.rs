@@ -40,3 +40,10 @@ pub fn with_home<T>(value: Option<&str>, run: impl FnOnce() -> T) -> T {
 pub fn without_home() -> MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|error| error.into_inner())
 }
+
+/// GitHub 跑測試的電腦是 Windows Server，少了一些 Windows 11 才有的東西。
+pub fn is_windows_server() -> bool {
+    let path = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let kind = crate::registry::read_text(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, path, "InstallationType");
+    kind.unwrap().is_some_and(|kind| kind.starts_with("Server"))
+}

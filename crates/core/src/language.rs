@@ -119,7 +119,18 @@ pub fn texts_for(choice: LanguageChoice) -> Texts {
 /// Windows 的顯示語言。改了要重新登入才生效，所以只查一次。
 pub fn system() -> Language {
     static SYSTEM: OnceLock<Language> = OnceLock::new();
-    *SYSTEM.get_or_init(|| for_system(&win::ui_language()))
+    *SYSTEM.get_or_init(|| for_system(&ui_language()))
+}
+
+#[cfg(not(any(test, feature = "testing")))]
+fn ui_language() -> String {
+    win::ui_language()
+}
+
+/// 測試用 .cargo/config.toml 指定的語言，在哪一種語言的 Windows 上結果都一樣。
+#[cfg(any(test, feature = "testing"))]
+fn ui_language() -> String {
+    std::env::var("TASKBARPOP_TEST_LANGUAGE").unwrap_or_else(|_| win::ui_language())
 }
 
 /// 中文分繁簡，其他語言不分地區；沒有的語言用英文。

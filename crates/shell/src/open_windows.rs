@@ -342,7 +342,8 @@ mod tests {
                 (Item::app("a", "TaskbarPop.Tests.NoSuchApp"), false),
                 // 設定是一般的商店 App；包成商店 App 的記事本沒有啟動目標，只能靠它的種類判斷。
                 (Item::app("a", "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel"), false),
-                (Item::app("a", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"), true),
+                // Windows Server 沒有這一個，查不到就不能用系統管理員身分執行。
+                (Item::app("a", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"), !crate::testing::is_windows_server()),
             ] {
                 assert_eq!(can_run_as_admin(&item), expected, "{item:?}");
             }

@@ -13,7 +13,7 @@ pwsh scripts\verify-update.ps1
 pwsh scripts\pack.ps1
 ```
 
-每個 PR 和每次上傳 `main`，GitHub 都會自動建置與測試（`.github/workflows/test.yml`）。GitHub 的主機是 Windows Server，所以發新版前也要在自己的電腦執行 `cargo test --workspace`。
+每個 PR 和每次上傳 `main`，GitHub 都會自動建置與測試（`.github/workflows/test.yml`）。GitHub 的主機是 Windows Server，所以發新版前也要在自己的電腦執行 `cargo test --workspace`。測試比對的是繁體中文，由 `.cargo/config.toml` 指定，所以 Windows 用哪一種語言都會通過。
 
 `main` 只能透過 PR 更改，`Build and test` 通過才能合併，專案擁有者也一樣。版本標籤（`v*`）不能移動或刪除。
 

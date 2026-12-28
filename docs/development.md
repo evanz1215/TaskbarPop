@@ -2,7 +2,7 @@
 
 **English** · [繁體中文](development.zh-Hant.md)
 
-You need the [Rust](https://rustup.rs) with the Visual Studio C++ build tools, a Windows 11 SDK, and 64-bit Windows 11. The app also runs on Windows 10 22H2, but some tests expect Windows 11. Pinning works differently there, so try it on a Windows 10 PC after changing `crates/shell/src/pin.rs`.
+You need [Rust](https://rustup.rs) with the Visual Studio C++ build tools, a Windows 11 SDK, and 64-bit Windows 11. The app also runs on Windows 10 22H2, but some tests expect Windows 11. Pinning works differently there, so try it on a Windows 10 PC after changing `crates/shell/src/pin.rs`.
 
 ```powershell
 cargo test --workspace
@@ -13,7 +13,7 @@ pwsh scripts\verify-update.ps1
 pwsh scripts\pack.ps1
 ```
 
-GitHub builds and tests every pull request and every push to `main` (`.github/workflows/test.yml`). Its computers run Windows Server, so run `cargo test --workspace` on your own PC too before a release.
+GitHub builds and tests every pull request and every push to `main` (`.github/workflows/test.yml`). Its computers run Windows Server, so run `cargo test --workspace` on your own PC too before a release. The tests expect Traditional Chinese, which `.cargo/config.toml` sets, so they pass whatever language Windows uses.
 
 `main` only changes through pull requests, and the “Build and test” check has to pass before you can merge. This applies to the repository owner too. Version tags (`v*`) can't be moved or deleted.
 

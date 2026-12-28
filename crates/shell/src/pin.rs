@@ -227,7 +227,8 @@ mod tests {
 
     #[test]
     fn real_taskbar_can_be_asked_from_a_desktop_program() {
-        if is_windows_10(windows_build()) {
+        // GitHub 的電腦是 Windows Server，沒有這個功能。
+        if is_windows_10(windows_build()) || crate::testing::is_windows_server() {
             return;
         }
         assert!(Windows11.is_supported());
