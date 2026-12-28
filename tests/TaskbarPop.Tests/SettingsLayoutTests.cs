@@ -58,7 +58,7 @@ public sealed partial class SettingsLayoutTests : IDisposable
     private static string LongestNotice(Texts texts) => new[]
     {
         texts.ChangedElsewhere, texts.PinAgainToRename, texts.CannotUnpin, texts.NoAnswerFromWindows, texts.PinnedGroupDeleted("Chat"),
-        texts.FilesNotAdded("Chat"), texts.NotPinned("Chat"), texts.NotAllAdded(12, 11), texts.NotSaved(texts.BackupFailed(texts.FileInUse)),
+        texts.FilesNotAdded("Chat"), texts.NotPinned("Chat"), texts.NotPinnedOpenFolder("Chat"), texts.NotUnpinned, texts.NotAllAdded(12, 11), texts.NotSaved(texts.BackupFailed(texts.FileInUse)),
         texts.ShortcutsNotUpdated(texts.FileInUse), texts.CannotOpenShortcutsFolder(texts.FileInUse),
     }.MaxBy(t => t.Length)!;
 
@@ -347,6 +347,8 @@ public sealed partial class SettingsLayoutTests : IDisposable
             check("welcome-2");
             page.ShowProblem(new[] { Texts.Current.NotPinned("Chat"), Texts.Current.NotAnsweredYet }.MaxBy(t => t.Length)!);
             check("welcome-2-problem");
+            page.ShowProblem(Texts.Current.NotPinnedOpenFolder("Chat"), offersFolder: true);
+            check("welcome-2-problem-folder");
 
             SettingsScreen.Click((Button)page.FindName("NextButton"));
             // 測試有設定 TASKBARPOP_HOME，所以開關不能按；存圖時看平常的樣子。

@@ -26,7 +26,15 @@ internal sealed record PopTheme(bool IsLight, Color Accent)
     /// <summary>強調色不管選哪個主題都跟系統。</summary>
     /// <param name="themeKey">跟隨系統時要讀的機碼，測試才不會動到真的設定。</param>
     public static PopTheme Current(ThemeChoice choice, string themeKey = PersonalizeKey) =>
-        new(IsLightFor(choice, () => TaskbarThemeValue(themeKey)), SystemColors.AccentColor);
+        new(IsLightFor(choice, () => ThemeValue(themeKey, "SystemUsesLightTheme")), SystemColors.AccentColor);
+
+    /// <summary>設定視窗這種一般視窗是不是深色。跟隨系統時看的是 App 的深淺色，和工作列的分開；沒有設定過時是淺色。</summary>
+    public static bool IsDarkWindow(ThemeChoice choice, string themeKey) => choice switch
+    {
+        ThemeChoice.Light => false,
+        ThemeChoice.Dark => true,
+        _ => ThemeValue(themeKey, "AppsUseLightTheme") is 0,
+    };
 
     /// <param name="systemValue">讀 Windows 目前的設定；只有跟隨系統時才會呼叫。</param>
     internal static bool IsLightFor(ThemeChoice choice, Func<object?> systemValue) => choice switch
@@ -36,10 +44,10 @@ internal sealed record PopTheme(bool IsLight, Color Accent)
         _ => IsLightValue(systemValue()),
     };
 
-    private static object? TaskbarThemeValue(string themeKey)
+    private static object? ThemeValue(string themeKey, string name)
     {
         using var key = Registry.CurrentUser.OpenSubKey(themeKey);
-        return key?.GetValue("SystemUsesLightTheme");
+        return key?.GetValue(name);
     }
 
     internal static bool IsLightValue(object? registryValue) => registryValue is 1;

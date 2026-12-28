@@ -2,7 +2,7 @@
 
 [English](development.md) · **繁體中文**
 
-需要 [.NET 10 SDK](https://dotnet.microsoft.com/download)。
+需要 [.NET 10 SDK](https://dotnet.microsoft.com/download) 與 64 位元的 Windows 11。程式也能在 Windows 10 22H2 執行，但是有些測試要在 Windows 11 才會通過。那裡的釘選方式不同，改了 `Windows10Pin.cs` 之後要在 Windows 10 的電腦上試。
 
 ```powershell
 dotnet test

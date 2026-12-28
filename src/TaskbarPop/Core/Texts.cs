@@ -174,6 +174,7 @@ internal sealed class Texts(Messages messages)
     public string MakeOwnGroups => Say();
     public string PutOnTaskbarTitle => Say();
     public string PutOnTaskbarHint => Say();
+    public string PutOnTaskbarDirectlyHint => Say();
     public string PinFromFolderHint => Say();
     public string PutOnTaskbar => Say();
     public string CheckingTaskbar => Say();
@@ -186,6 +187,7 @@ internal sealed class Texts(Messages messages)
     public string ChangedElsewhere => Say();
     public string PinAgainToRename => Say();
     public string CannotUnpin => Say();
+    public string NotUnpinned => Say();
     public string NoAnswerFromWindows => Say();
     public string FileInUse => Say();
     public string DiskFull => Say();
@@ -196,6 +198,7 @@ internal sealed class Texts(Messages messages)
     public string NotSaved(string reason) => Say([(nameof(reason), reason)]);
     public string StyleNotSaved(string reason) => Say([(nameof(reason), reason)]);
     public string NotPinned(string group) => Say([(nameof(group), group)]);
+    public string NotPinnedOpenFolder(string group) => Say([(nameof(group), group)]);
     public string ShortcutsNotUpdated(string reason) => Say([(nameof(reason), reason)]);
     public string CannotOpen(string name, string reason) => Say([(nameof(name), name), (nameof(reason), reason)]);
     public string CannotOpenShortcutsFolder(string reason) => Say([(nameof(reason), reason)]);

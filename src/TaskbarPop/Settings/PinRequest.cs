@@ -25,7 +25,7 @@ internal sealed class PinRequest(ITaskbarPin taskbar, Func<bool> isInForeground,
 
     public bool IsSupported => taskbar.IsSupported;
 
-    public bool CanUnpin => taskbar.CanUnpin;
+    public bool IsDirect => taskbar.IsDirect;
 
     /// <summary>不丟例外。沒有成功、出錯或太久沒有回應時是 false。</summary>
     public async Task<bool> UnpinAsync(string groupId)

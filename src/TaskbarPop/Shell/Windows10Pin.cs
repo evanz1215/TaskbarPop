@@ -33,7 +33,7 @@ internal sealed class Windows10Pin(string? startMenu, string pinnedFolder) : ITa
 
     public bool IsAllowed => true;
 
-    public bool CanUnpin => true;
+    public bool IsDirect => true;
 
     // 釘選的是捷徑，和程序的識別碼無關，只要記得是哪一組。
     public void UseAppId(string appId) => _appId = appId;

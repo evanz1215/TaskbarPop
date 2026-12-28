@@ -78,6 +78,20 @@ internal static class NativeMethods
     public static void PreventActivation(nint window) =>
         SetWindowLongPtr(window, ExtendedStyle, GetWindowLongPtr(window, ExtendedStyle) | NoActivate);
 
+    /// <summary>標題列用深色或淺色。這個屬性要 Windows 10 2004 以上。</summary>
+    public static void UseDarkTitleBar(nint window, bool dark)
+    {
+        const int immersiveDarkMode = 20;
+        const int nonClientActivate = 0x86;
+        var value = dark ? 1 : 0;
+        if (DwmSetWindowAttribute(window, immersiveDarkMode, ref value, sizeof(int)) != 0)
+            return;
+        // Windows 10 要等標題列的狀態改變才會重畫，所以換過去再換回來。
+        var active = GetForegroundWindow() == window;
+        SendMessage(window, nonClientActivate, active ? 0 : 1, 0);
+        SendMessage(window, nonClientActivate, active ? 1 : 0, 0);
+    }
+
     /// <summary>移到所有螢幕的左邊，大小不變。</summary>
     public static Int32Rect OffScreen(Int32Rect pixels) =>
         new(GetSystemMetrics(VirtualScreenLeft) - pixels.Width, pixels.Y, pixels.Width, pixels.Height);
@@ -194,6 +208,12 @@ internal static class NativeMethods
         [FieldOffset(68)] public short Size;
         [FieldOffset(184)] public int Frequency;
     }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, int message, nint first, nint second);
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);

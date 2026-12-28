@@ -191,9 +191,11 @@ internal sealed partial class WelcomePage : UserControl
     }
 
     /// <summary>在目前的步驟說明哪裡沒有成功，按下一個按鈕時才消失。</summary>
-    public void ShowProblem(string text)
+    /// <param name="offersFolder">旁邊加上打開捷徑資料夾的按鈕。</param>
+    public void ShowProblem(string text, bool offersFolder = false)
     {
         Problem.Text = text;
+        ProblemFolder.Visibility = Visible(offersFolder);
         if (text.Length > 0)
             Announce(Problem);
     }
@@ -286,7 +288,7 @@ internal sealed partial class WelcomePage : UserControl
         {
             1 => (texts.ChooseAppsTitle, texts.ChooseAppsHint,
                 _installed is null || _categories.Any(c => c.IsChecked) ? texts.Next : texts.MakeOwnGroups),
-            2 => (texts.PutOnTaskbarTitle, _session.CanPutOnTaskbar ? texts.PutOnTaskbarHint : texts.PinFromFolderHint, texts.Next),
+            2 => (texts.PutOnTaskbarTitle, TaskbarHint(texts), texts.Next),
             _ => (texts.AutoStart, texts.AutoStartHint, texts.Finish),
         };
         NextButton.IsEnabled = _installed is not null;
@@ -295,6 +297,11 @@ internal sealed partial class WelcomePage : UserControl
         // 第 1 步的說明在講下面的類別，沒有類別時就不顯示。
         Hint.Visibility = Visible(_step != 1 || _categories.Count > 0);
     }
+
+    private string TaskbarHint(Texts texts) =>
+        !_session.CanPutOnTaskbar ? texts.PinFromFolderHint
+        : _session.PinsDirectly ? texts.PutOnTaskbarDirectlyHint
+        : texts.PutOnTaskbarHint;
 
     private void OnNext(object sender, RoutedEventArgs e)
     {

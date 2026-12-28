@@ -128,7 +128,7 @@ internal sealed partial class GroupsPage : UserControl
         PinBox.IsChecked = _session.IsPinning || _session.Pin == PinState.Pinned;
         PinBox.IsEnabled = _session.CanChangePin;
         PinBox.ToolTip = _session.Selected is { Items.Count: 0 } ? Texts.Current.AddAnAppFirst : null;
-        PinWaiting.Visibility = Visible(_session.IsPinning);
+        PinWaiting.Visibility = Visible(_session.IsPinning && !_session.PinsDirectly);
         _showingPin = false;
     }
 

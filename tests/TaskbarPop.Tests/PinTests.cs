@@ -865,7 +865,7 @@ public sealed class PinTests : IDisposable
     public void Unticking_removes_the_icon_when_windows_lets_programs_do_it(bool succeeds)
     {
         _found = PinState.Pinned;
-        _taskbar.CanUnpin = true;
+        _taskbar.IsDirect = true;
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _taskbar.UnpinAnswer = answer.Task;
         PutInStartMenu("dev", "開發");
@@ -892,9 +892,30 @@ public sealed class PinTests : IDisposable
             Rebuilt(session);
 
             Assert.Equal(!succeeds, Box(page).IsChecked);
-            Assert.Equal(succeeds ? [] : ["Windows 不讓程式取消釘選。請在工作列的圖示上按右鍵，選「從工作列取消釘選」。"], Texts);
+            Assert.Equal(succeeds ? [] : ["沒有取消釘選。請在工作列的圖示上按右鍵，選「從工作列取消釘選」。"], Texts);
             Assert.Empty(_taskbar.Requested);
             Assert.Equal(["開發.lnk"], StartMenu());
+        });
+    }
+
+    [Fact]
+    public void Failing_to_pin_directly_offers_the_shortcuts_folder()
+    {
+        _taskbar.IsDirect = true;
+        Run((session, page) =>
+        {
+            Ask(page);
+            // 不會有確認，所以不說在等。
+            Assert.False(ShowsWaiting(page));
+            _taskbar.Answers[^1].SetResult(false);
+            Ui.Until(() => Box(page).IsEnabled, "請求結束");
+            Rebuilt(session);
+
+            Assert.False(Box(page).IsChecked);
+            var notice = Assert.Single(_notices);
+            Assert.Equal("「開發」沒有釘選。請按「打開資料夾」，在它的捷徑上按右鍵，選「釘選到工作列」。", notice.Text);
+            Assert.True(notice.OffersFolder);
+            Assert.Empty(StartMenu());
         });
     }
 

@@ -18,7 +18,7 @@ Group your taskbar apps. Click a group icon and its apps pop up above it in an a
 
 ## Install
 
-You need 64-bit Windows 11 with the taskbar at the bottom of the screen. You don't need administrator rights or a separate .NET install.
+You need 64-bit Windows 11 or Windows 10 (version 22H2), with the taskbar at the bottom of the screen. You don't need administrator rights or a separate .NET install. TaskbarPop is built on .NET 10, and Microsoft doesn't list Windows 10 Home or Pro 22H2 as supported for it.
 
 1. Download `TaskbarPop-Setup-x.y.z.exe` from the [latest release](../../releases/latest) and run it.
 2. The installer isn't signed, so Windows may show “Windows protected your PC”. If you trust where the file came from, choose “More info”, then “Run anyway”.
@@ -27,7 +27,7 @@ You need 64-bit Windows 11 with the taskbar at the bottom of the screen. You don
 The first time TaskbarPop opens, it takes you through three steps:
 
 1. **Choose apps for your groups.** Each category you select becomes a group. You can change everything later.
-2. **Put your groups on the taskbar.** Choose “Put on taskbar” for each group, then “Yes” when Windows asks.
+2. **Put your groups on the taskbar.** Choose “Put on taskbar” for each group, then “Yes” if Windows asks.
 3. **Start with Windows.** Turn this on to make the first click after startup fast.
 
 You can skip the last two and do them later in the settings window.
@@ -44,10 +44,10 @@ TaskbarPop connects to GitHub once a day to look for a new version. It downloads
 
 ## Put a group on the taskbar
 
-Open TaskbarPop from the Start menu, select a group and turn on “Show on taskbar”. Choose “Yes” when Windows asks. Do this once for each group.
+Open TaskbarPop from the Start menu, select a group and turn on “Show on taskbar”. Choose “Yes” if Windows asks. Do this once for each group.
 
 - **Windows doesn't ask:** check that Windows notifications are on. If you chose “No” before, you may need to restart your PC first.
-- **To take a group off the taskbar:** right-click its icon and choose “Unpin from taskbar”. Windows doesn't let programs unpin icons, so clearing the checkbox has no effect.
+- **To take a group off the taskbar:** right-click its icon and choose “Unpin from taskbar”. On Windows 10 you can also clear the checkbox. Windows 11 doesn't let programs unpin icons, so clearing it there has no effect.
 - **Start menu shortcuts:** pinned groups also appear in the `TaskbarPop` folder of the Start menu. Windows needs these shortcuts, so please keep them.
 - **There's no “Show on taskbar” checkbox:** your version of Windows doesn't support it. Open `%USERPROFILE%\.taskbarpop\shortcuts`, Shift + right-click the group's shortcut and choose “Pin to taskbar”.
 
@@ -128,7 +128,7 @@ Style, animation, theme, language, what clicking an open app does and automatic 
 ## Uninstall
 
 1. Right-click each group on the taskbar and choose “Unpin from taskbar”.
-2. In Windows, open Settings → Apps → Installed apps, find TaskbarPop and choose “Uninstall”.
+2. In Windows, open Settings → Apps → Installed apps (“Apps & features” on Windows 10), find TaskbarPop and choose “Uninstall”.
 
 Your groups and settings stay in `%USERPROFILE%\.taskbarpop` in case you install again. Delete that folder if you don't want them.
 

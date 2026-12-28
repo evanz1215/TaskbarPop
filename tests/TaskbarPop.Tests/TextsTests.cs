@@ -93,13 +93,15 @@ public class TextsTests
     [
         ("Pin to taskbar", nameof(Texts.GroupShortcutsHint)),
         ("Pin to taskbar", nameof(Texts.PinFromFolderHint)),
+        ("Pin to taskbar", nameof(Texts.NotPinnedOpenFolder)),
         ("Unpin from taskbar", nameof(Texts.CannotUnpin)),
+        ("Unpin from taskbar", nameof(Texts.NotUnpinned)),
         ("Yes（Windows 的確認）", nameof(Texts.NoAnswerFromWindows)),
         ("Yes（Windows 的確認）", nameof(Texts.PutOnTaskbarHint)),
         ("Yes（Windows 的確認）", nameof(Texts.NotAnsweredYet)),
     ];
 
-    /// <summary>用語表寫這個的語言，CannotUnpin 只描述動作，不用引號引用選單文字。</summary>
+    /// <summary>用語表寫這個的語言，CannotUnpin 與 NotUnpinned 只描述動作，不用引號引用選單文字。</summary>
     private const string NotQuoted = "（不引用）";
 
     /// <summary>任何語言的引號；’ 是撇號，不算。</summary>
@@ -162,7 +164,11 @@ public class TextsTests
                 }
             }
         }
-        Assert.Equal([(LanguageChoice.Ko, nameof(Texts.CannotUnpin)), (LanguageChoice.Fr, nameof(Texts.CannotUnpin))], notQuoted);
+        Assert.Equal(
+            [
+                (LanguageChoice.Ko, nameof(Texts.CannotUnpin)), (LanguageChoice.Ko, nameof(Texts.NotUnpinned)),
+                (LanguageChoice.Fr, nameof(Texts.CannotUnpin)), (LanguageChoice.Fr, nameof(Texts.NotUnpinned)),
+            ], notQuoted);
     }
 
     [Fact]
@@ -208,6 +214,9 @@ public class TextsTests
             Assert.Contains(open + texts.OpenFolder + close, texts.PinFromFolderHint);
             Assert.Contains(open + texts.Next + close, texts.PinFromFolderHint);
             Assert.Contains(open + texts.Next + close, texts.PutOnTaskbarHint);
+            Assert.Contains(open + texts.Next + close, texts.PutOnTaskbarDirectlyHint);
+            Assert.Contains(open + texts.PutOnTaskbar + close, texts.PutOnTaskbarDirectlyHint);
+            Assert.Contains(open + texts.OpenFolder + close, texts.NotPinnedOpenFolder("X"));
         }
     }
 

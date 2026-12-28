@@ -20,7 +20,7 @@ internal sealed class FakePin : ITaskbarPin
 
     public List<TaskCompletionSource<bool>> Answers { get; } = [];
 
-    public bool CanUnpin { get; set; }
+    public bool IsDirect { get; set; }
 
     /// <summary>依序取消釘選的 AppUserModelID。</summary>
     public List<string> Unpinned { get; } = [];

@@ -10,7 +10,8 @@ namespace TaskbarPop.Settings;
 
 /// <summary>畫面下方的提示。</summary>
 /// <param name="Undo">按「復原」要做的事；沒有可以復原的動作時是 null。</param>
-internal sealed record Notice(string Text, Action? Undo = null);
+/// <param name="OffersFolder">按鈕改成打開捷徑資料夾。</param>
+internal sealed record Notice(string Text, Action? Undo = null, bool OffersFolder = false);
 
 /// <summary>
 /// 群組頁的資料與操作：改動先留在記憶體，稍後存檔並重建捷徑；檔案在別處改過就重新載入。
@@ -94,6 +95,9 @@ internal sealed class GroupsSession
 
     /// <summary>Windows 能不能由程式請求釘選；不能時要請使用者自己從捷徑釘選。</summary>
     public bool CanRequestPin => _pinRequest is { IsSupported: true };
+
+    /// <summary>釘選時不會跳出確認，直接改工作列。</summary>
+    public bool PinsDirectly => _pinRequest is { IsDirect: true };
 
     /// <summary>可以由這裡請求釘選：除了 Windows 要支援，還要有開始功能表的位置。</summary>
     public bool CanPutOnTaskbar => CanRequestPin && _files.StartMenu is not null;
@@ -477,7 +481,7 @@ internal sealed class GroupsSession
     // async void：意料外的例外會交給 DispatcherUnhandledException 記錄並顯示。
     public async void Unpin()
     {
-        if (_pinRequest is not { CanUnpin: true })
+        if (_pinRequest is not { IsDirect: true })
         {
             Notify(Texts.Current.CannotUnpin);
             return;
@@ -500,7 +504,7 @@ internal sealed class GroupsSession
         }
         else
         {
-            Notify(Texts.Current.CannotUnpin);
+            Notify(Texts.Current.NotUnpinned);
         }
         PinChanged?.Invoke();
         CheckPin();
@@ -528,7 +532,9 @@ internal sealed class GroupsSession
             case PinAnswer.NotPinned:
                 await TakeBackShortcut(group.Id);
                 if (CurrentName() is { } name)
-                    Notify(Texts.Current.NotPinned(name));
+                    Noticed?.Invoke(PinsDirectly
+                        ? new Notice(Texts.Current.NotPinnedOpenFolder(name), OffersFolder: true)
+                        : new Notice(Texts.Current.NotPinned(name)));
                 break;
             case PinAnswer.NoAnswer:
                 WaitForLateAnswer(group.Id, late!, pinnedLate);

@@ -596,7 +596,7 @@ public sealed class WelcomeTests : IDisposable
         var page = new WelcomePage(
             session, files, new AutoStart(@"Software\TaskbarPop-test-none", @"Software\TaskbarPop-test-none", "x"),
             new AppIcons(new StaThread("測試")), new LiveTexts(), () => _started++, () => false);
-        session.Noticed += notice => page.ShowProblem(notice.Text);
+        session.Noticed += notice => page.ShowProblem(notice.Text, notice.OffersFolder);
         page.Show(Installed);
         Categories(page)[1].IsChecked = true;
         SettingsScreen.Click(Next(page));
@@ -649,6 +649,29 @@ public sealed class WelcomeTests : IDisposable
     {
         _taskbar.Answers[^1].SetResult(pinned);
         Ui.Until(() => Find<ItemsControl>(page, "GroupList").Items.Cast<WelcomeGroup>().All(g => g.Stage != PinStage.Waiting), "請求結束");
+    }
+
+    [Fact]
+    public void Pinning_directly_does_not_mention_a_confirmation_and_failing_offers_the_folder()
+    {
+        _taskbar.IsDirect = true;
+        OnTaskbarStep((page, _) =>
+        {
+            Assert.Equal(
+                "想放的群組按「放到工作列」。現在不想放的話直接按「下一步」，之後可以在 TaskbarPop 的設定視窗裡放。", Find<TextBlock>(page, "Hint").Text);
+            var folder = Find<Button>(page, "ProblemFolder");
+            Assert.Equal(Visibility.Collapsed, folder.Visibility);
+
+            Ask(page, "通訊");
+            Answer(page, false);
+            Assert.Equal("「通訊」沒有釘選。請按「打開資料夾」，在它的捷徑上按右鍵，選「釘選到工作列」。", Problem(page));
+            Assert.Equal((Visibility.Visible, (object)"打開資料夾"), (folder.Visibility, folder.Content));
+
+            Ask(page, "通訊");
+            Assert.Equal(("", Visibility.Collapsed), (Problem(page), folder.Visibility));
+            Answer(page, true);
+            Assert.Equal(Visibility.Collapsed, folder.Visibility);
+        });
     }
 
     [Fact]

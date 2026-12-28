@@ -42,7 +42,9 @@ internal sealed partial class SettingsWindow : Window
     private AppPicker? _picker;
     private WelcomePage? _welcome;
     private Action? _undo;
+    private bool _offersFolder;
     private bool _exiting;
+    private ThemeChoice _theme;
 
     /// <param name="startBackground">有給時，還沒有 groups.json 就先顯示歡迎畫面；已經有的話直接呼叫。</param>
     public SettingsWindow(Action? startBackground = null)
@@ -84,7 +86,7 @@ internal sealed partial class SettingsWindow : Window
         {
             // 下方的提示會蓋住歡迎畫面的按鈕，所以由它自己顯示。
             if (_welcome is not null)
-                _welcome.ShowProblem(notice.Text);
+                _welcome.ShowProblem(notice.Text, notice.OffersFolder);
             else
                 ShowNotice(notice);
         };
@@ -134,6 +136,7 @@ internal sealed partial class SettingsWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        ApplyTitleBar();
         // 先開始看再讀，中間的變動才不會漏掉。
         WatchRegistry();
         // 沒開過外觀頁或一般頁時，主題與語言也要跟著檔案換。
@@ -160,7 +163,13 @@ internal sealed partial class SettingsWindow : Window
         foreach (var key in _autoStart.Keys)
             _registry.Add(new RegistryWatch(key, () => _generalPage?.Refresh()));
         _registry.Add(new RegistryWatch(_taskbandKey, _session.TaskbarChanged));
-        _registry.Add(new RegistryWatch(_themeKey, () => _lookPage?.Refresh()));
+        _registry.Add(new RegistryWatch(_themeKey, OnWindowsThemeChanged));
+    }
+
+    private void OnWindowsThemeChanged()
+    {
+        ApplyTitleBar();
+        _lookPage?.Refresh();
     }
 
     protected override void OnActivated(EventArgs e)
@@ -256,8 +265,18 @@ internal sealed partial class SettingsWindow : Window
         // 設成一樣的值，WPF 也會重做整個視窗的範本。
         if (ThemeMode != mode)
             ThemeMode = mode;
+        _theme = choice;
+        ApplyTitleBar();
     }
 #pragma warning restore WPF0001
+
+    /// <summary>WPF 在 Windows 10 不會換標題列的顏色，要自己設定；Windows 11 由 WPF 處理。</summary>
+    private void ApplyTitleBar()
+    {
+        var window = new WindowInteropHelper(this).Handle;
+        if (window != 0 && Windows10Pin.IsNeeded)
+            NativeMethods.UseDarkTitleBar(window, PopTheme.IsDarkWindow(_theme, _themeKey) && !SystemParameters.HighContrast);
+    }
 
     private void OnPageSelected(object sender, SelectionChangedEventArgs e)
     {
@@ -380,7 +399,7 @@ internal sealed partial class SettingsWindow : Window
 
     private void ShowNotice(Notice notice)
     {
-        _undo = notice.Undo;
+        (_undo, _offersFolder) = (notice.Undo, notice.OffersFolder);
         NoticeText.Text = notice.Text;
         ShowNoticeButton();
         NoticeBar.Visibility = Visibility.Visible;
@@ -389,7 +408,8 @@ internal sealed partial class SettingsWindow : Window
         UIElementAutomationPeer.CreatePeerForElement(NoticeText).RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
-    private void ShowNoticeButton() => NoticeButton.Content = _undo is null ? Texts.Current.Ok : Texts.Current.Undo;
+    private void ShowNoticeButton() => NoticeButton.Content =
+        _offersFolder ? Texts.Current.OpenFolder : _undo is null ? Texts.Current.Ok : Texts.Current.Undo;
 
     private void HideNotice()
     {
@@ -400,8 +420,10 @@ internal sealed partial class SettingsWindow : Window
 
     private void OnNoticeButton(object sender, RoutedEventArgs e)
     {
-        var undo = _undo;
+        var (undo, offersFolder) = (_undo, _offersFolder);
         HideNotice();
         undo?.Invoke();
+        if (offersFolder && OpenTarget.ShortcutsFolder(_files) is { } problem)
+            ShowNotice(new Notice(problem));
     }
 }
