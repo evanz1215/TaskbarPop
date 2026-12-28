@@ -24,6 +24,7 @@ use taskbarpop_shell::{appearance, error_log, instance, screens, shell_icon, swi
 use taskbarpop_update::service::Service;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::w;
@@ -206,6 +207,8 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, wparam: W
 }
 
 fn main_loop() {
+    // 電腦忙碌時也要趕上每一格畫面。平常都在等待，不會占用別的程式的時間。
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
     loop {
         let mut message = MSG::default();
         while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
