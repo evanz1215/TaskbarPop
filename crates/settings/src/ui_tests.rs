@@ -652,35 +652,35 @@ fn automatic_updates_are_on_by_default_and_switching_changes_nothing_else(cx: &m
 }
 
 #[gpui_kit::test]
-fn update_progress_moves_and_stays_while_the_file_cannot_be_read(cx: &mut TestAppContext) {
+fn update_state_is_followed_and_stays_while_the_file_cannot_be_read(cx: &mut TestAppContext) {
     use taskbarpop_update::{manifest::Manifest, state::{State, Status}};
     let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
     ui.go_to(Page::General);
     let path = ui.bench.files.update_state.clone().unwrap();
-    let manifest = Manifest { version: "9.0.0".into(), size: 2_000_000, sha256: "a".repeat(64), signature: "AAAA".into() };
-    let write = |percent| {
-        let state = State { status: Status::Downloading, percent, manifest: Some(manifest.clone()), process_id: std::process::id(), ..Default::default() };
+    let write = |minor: i32| {
+        let manifest = Manifest { version: format!("9.{minor}.0"), size: 2_000_000, sha256: "a".repeat(64), signature: "AAAA".into() };
+        let state = State { status: Status::Available, last_checked: Some(0), manifest: Some(manifest), ..Default::default() };
         state.write(&path, true).unwrap();
     };
     let shown = |ui: &mut Ui| ui.find("update-status").value().unwrap_or_default().to_string();
-    let wait = |ui: &mut Ui, percent: i32| {
+    let wait = |ui: &mut Ui, minor: i32| {
         let started = std::time::Instant::now();
-        while shown(ui) != Texts::current().downloading_update("9.0.0", percent) {
-            assert!(started.elapsed().as_secs() < 20, "{percent}：{}", shown(ui));
+        while shown(ui) != Texts::current().update_available(&format!("9.{minor}.0")) {
+            assert!(started.elapsed().as_secs() < 20, "{minor}：{}", shown(ui));
             std::thread::sleep(std::time::Duration::from_millis(5));
             ui.bench.advance(5);
         }
     };
-    for percent in 1..=10 {
-        write(percent);
+    for minor in 1..=10 {
+        write(minor);
     }
     wait(&mut ui, 10);
     let held = hold(&path);
     ui.bench.advance(300);
-    assert_eq!(shown(&mut ui), Texts::current().downloading_update("9.0.0", 10));
+    assert_eq!(shown(&mut ui), Texts::current().update_available("9.10.0"));
     drop(held);
-    write(80);
-    wait(&mut ui, 80);
+    write(20);
+    wait(&mut ui, 20);
 }
 
 #[gpui_kit::test]
