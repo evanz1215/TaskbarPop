@@ -51,7 +51,7 @@ Installed copies only accept an update that is signed with the private key match
   - `-Screenshots <folder>` saves a screenshot of each page.
   - `-BackgroundOnly` checks only that the notification area icon appears and disappears. It takes about 10 seconds, opens no windows and doesn't take focus, so you can keep using the PC.
   - `-LanguageOnly` checks only changing the language. It opens windows and takes focus, so it also waits for the PC to be idle.
-- `verify-update.ps1`: updates a test build from 9.0.0 to 9.0.1, and checks canceling, a changed installer, installs that fail, power loss and uninstalling. Takes about four minutes, including packing the two test installers. It runs on a hidden desktop and only connects to 127.0.0.1, so you can keep using the PC. It needs PowerShell 7.3. On a metered connection, the checks for automatic updates fail.
+- `verify-update.ps1`: updates a test build from 9.0.0 to 9.0.1, and checks canceling, a changed installer, installs that fail, power loss, old files that are still in use and uninstalling. Takes about four minutes, including packing the two test installers. It runs on a hidden desktop and only connects to 127.0.0.1, so you can keep using the PC. It needs PowerShell 7.3. On a metered connection, the checks for automatic updates fail.
   - `-Packages <folder>` keeps the two test installers in that folder and uses them again next time. Use a new folder after you change the app.
 
 ## Environment variables and logs
