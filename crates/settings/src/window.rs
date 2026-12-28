@@ -1,0 +1,408 @@
+//! 設定視窗：左側導覽、目前的頁面、加入 App 的面板與下方的提示。
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::component::button::Button;
+use gpui_kit::component::live_region::LiveRegion;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use taskbarpop_core::texts::Texts;
+use taskbarpop_shell::auto_start::AutoStart;
+use taskbarpop_shell::error_log;
+
+use crate::files::Files;
+use crate::groups_page::{GroupsPage, PageEvent};
+use crate::icons::Icons;
+use crate::look_settings::{LookChanged, LookSettings};
+use crate::outside::{Open, Outside};
+use crate::picker::{Picked, Picker};
+use crate::session::{Event, Notice, Session};
+use crate::style::{self, Colors, glyph, small};
+use crate::taskbar::Taskbar;
+use crate::watch::Watch;
+use crate::window_handle;
+use crate::worker::Worker;
+
+const NOTICE_TIME: Duration = Duration::from_secs(7);
+/// 要照著說明到別的視窗操作。
+const FOLDER_NOTICE_TIME: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Groups,
+    Look,
+    General,
+}
+
+const PAGES: [Page; 3] = [Page::Groups, Page::Look, Page::General];
+
+/// 會看的登錄機碼，都在 HKEY_CURRENT_USER；測試時換成暫時的。
+#[derive(Clone)]
+pub struct Keys {
+    /// 釘選與取消釘選時 Windows 會改它。只當成該重查的訊號，不讀內容。
+    pub taskband: String,
+    /// Windows 記錄深淺色的機碼。
+    pub theme: String,
+}
+
+impl Default for Keys {
+    fn default() -> Self {
+        Self {
+            taskband: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband".into(),
+            theme: taskbarpop_shell::appearance::PERSONALIZE_KEY.into(),
+        }
+    }
+}
+
+pub struct Setup {
+    pub files: Files,
+    pub taskbar: Rc<dyn Taskbar>,
+    pub auto_start: AutoStart,
+    pub keys: Keys,
+    pub outside: Outside,
+    pub shell: Worker,
+    /// 沒有指定時問 Windows。
+    pub is_foreground: Option<Rc<dyn Fn(&App) -> bool>>,
+}
+
+pub struct SettingsWindow {
+    session: Entity<Session>,
+    look: Entity<LookSettings>,
+    icons: Entity<Icons>,
+    outside: Outside,
+    page: Page,
+    nav_focus: [FocusHandle; 3],
+    groups_page: Entity<GroupsPage>,
+    picker: Option<Entity<Picker>>,
+    notice: Option<Notice>,
+    notice_timer: Option<Task<()>>,
+    watches: Vec<Watch>,
+    texts: Texts,
+}
+
+impl SettingsWindow {
+    pub fn new(setup: Setup, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let handle = window_handle::of(window).map(|window| window.0 as isize);
+        let is_foreground = setup.is_foreground.unwrap_or_else(|| {
+            Rc::new(move |_| handle.is_some_and(|window| window_handle::is_foreground(windows::Win32::Foundation::HWND(window as _))))
+        });
+        let look = cx.new(|cx| LookSettings::new(setup.files.settings.clone(), cx));
+        let settings = look.read(cx).current();
+        Texts::use_language(settings.language);
+        style::apply(settings.theme, cx);
+        let session = cx.new(|_| Session::new(setup.files.clone(), setup.taskbar, is_foreground));
+        let icons = cx.new(|_| Icons::new(setup.shell));
+        cx.subscribe_in(&session, window, Self::on_session).detach();
+        cx.subscribe_in(&look, window, Self::on_look_changed).detach();
+        cx.observe_window_activation(window, Self::on_activation).detach();
+        let watches = Self::watch_registry(&setup.keys, &session, &look, cx);
+        session.update(cx, |session, cx| session.open(cx));
+        let groups_page = cx.new(|cx| GroupsPage::new(session.clone(), icons.clone(), setup.outside.clone(), window, cx));
+        cx.subscribe_in(&groups_page, window, |this, _, event, window, cx| match event {
+            PageEvent::PickRequested => this.open_picker(window, cx),
+            PageEvent::Noticed(notice) => this.show_notice(notice.clone(), cx),
+        })
+        .detach();
+        window.set_window_title(&Texts::current().settings_title());
+        Self {
+            session,
+            look,
+            icons,
+            outside: setup.outside,
+            page: Page::Groups,
+            nav_focus: std::array::from_fn(|_| cx.focus_handle()),
+            groups_page,
+            picker: None,
+            notice: None,
+            notice_timer: None,
+            watches,
+            texts: Texts::current(),
+        }
+    }
+
+    /// 視窗開在旁邊時，在工作列或 Windows 設定裡改的也要馬上出現。
+    fn watch_registry(keys: &Keys, session: &Entity<Session>, look: &Entity<LookSettings>, cx: &App) -> Vec<Watch> {
+        let (session, look) = (session.downgrade(), look.downgrade());
+        let taskband = Watch::registry(&keys.taskband, cx, move |cx| {
+            let _ = session.update(cx, |session, cx| session.taskbar_changed(cx));
+        });
+        let theme = Watch::registry(&keys.theme, cx, move |cx| {
+            if let Some(look) = look.upgrade() {
+                style::apply(look.read(cx).current().theme, cx);
+            }
+        });
+        [taskband, theme].into_iter().filter_map(|watch| watch.inspect_err(|error| error_log::write(error)).ok()).collect()
+    }
+
+    /// 正在選檔案；這個對話框關掉之前，程式不會自己結束。
+    pub fn is_browsing(&self, cx: &App) -> bool {
+        self.groups_page.read(cx).is_browsing()
+    }
+
+    /// 把視窗帶到最前面；有指定群組就選到那一組，沒有就維持原本的選擇。
+    pub fn reveal(&mut self, group: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_group(group, window, cx);
+        // 在畫面更新途中換前景，Windows 會馬上送來通知，所以等這次更新結束。
+        let handle = window_handle::of(window).map(|window| window.0 as isize);
+        window.defer(cx, move |window, _| {
+            window.activate_window();
+            if let Some(handle) = handle {
+                window_handle::bring_to_front(windows::Win32::Foundation::HWND(handle as _));
+            }
+        });
+    }
+
+    fn show_group(&mut self, group: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(group) = group else { return };
+        // 可能是剛在別處加的群組，先看檔案有沒有變。
+        self.session.update(cx, |session, cx| session.check_file(cx));
+        if self.picker.as_ref().is_some_and(|picker| picker.read(cx).group_id() != group) {
+            self.close_picker(cx);
+        }
+        self.go_to(Page::Groups, window, cx);
+        self.session.update(cx, |session, cx| session.select(group, cx));
+    }
+
+    fn on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| {
+            if window.is_window_active() {
+                session.check_file(cx);
+                // 平常登錄變動時就會更新，這裡再查一次，以防沒有收到通知。
+                session.check_pin(cx);
+            } else {
+                session.save_now(cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// 要關閉了：把還沒寫入的都存好，回傳能不能關。沒有存成時先留著，使用者才看得到提示；再按一次就會關閉。
+    /// exiting 是收到結束要求，沒有存成也照樣關閉。
+    pub fn close(&mut self, exiting: bool, cx: &mut Context<Self>) -> bool {
+        self.session.update(cx, |session, cx| session.finish_icon_changes(cx));
+        if !self.session.update(cx, |session, cx| session.save_now(cx)) {
+            if !exiting {
+                return false;
+            }
+            error_log::write("結束前沒有存成");
+        }
+        self.session.read(cx).wait_for_shortcuts();
+        self.watches.clear();
+        self.session.update(cx, |session, _| session.close());
+        self.look.update(cx, |look, _| look.close());
+        true
+    }
+
+    fn on_look_changed(&mut self, look: &Entity<LookSettings>, _: &LookChanged, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = look.read(cx).current();
+        // 順序不能換：畫面與錯誤都從 Texts::current() 取文字，捷徑最後才處理。
+        Texts::use_language(settings.language);
+        style::apply(settings.theme, cx);
+        // 不能只看設定有沒有變：顯示錯誤訊息前也會重讀設定，語言可能已經先換了。
+        if self.texts != Texts::current() {
+            self.texts = Texts::current();
+            window.set_window_title(&self.texts.settings_title());
+            self.session.update(cx, |session, cx| session.language_changed(cx));
+        }
+    }
+
+    fn on_session(&mut self, session: &Entity<Session>, event: &Event, _: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::Noticed(notice) => self.show_notice(notice.clone(), cx),
+            // 檔案在別處改過後，面板的群組可能不在了；設定檔有錯時也不能復原。
+            Event::Changed => {
+                let session = session.read(cx);
+                let (selected, broken) = (session.selected().map(|g| g.id.clone()), !session.errors().is_empty());
+                if self.picker.as_ref().is_some_and(|picker| selected.as_deref() != Some(picker.read(cx).group_id())) {
+                    self.close_picker(cx);
+                }
+                if broken && self.notice.as_ref().is_some_and(|notice| notice.undo.is_some()) {
+                    self.hide_notice(cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn go_to(&mut self, page: Page, _: &mut Window, cx: &mut Context<Self>) {
+        if self.page == page {
+            return;
+        }
+        self.session.update(cx, |session, cx| session.save_now(cx));
+        self.page = page;
+        cx.notify();
+    }
+
+    /* ---------- 加入 App 的面板 ---------- */
+
+    fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (None, Some(group)) = (&self.picker, self.session.read(cx).selected().cloned()) else { return };
+        let picker = cx.new(|cx| Picker::new(group, self.icons.clone(), window, cx));
+        cx.subscribe_in(&picker, window, |this, _, Picked(apps), window, cx| {
+            this.close_picker(cx);
+            if !apps.is_empty() {
+                this.session.update(cx, |session, cx| session.add_apps(apps, cx));
+            }
+            this.groups_page.update(cx, |page, cx| page.focus_after_picking(window, cx));
+        })
+        .detach();
+        self.picker = Some(picker.clone());
+        cx.notify();
+        let apps = (self.outside.list_apps)(cx);
+        cx.spawn(async move |this, cx| {
+            let apps = apps.await;
+            let _ = this.update(cx, |this, cx| {
+                // 等待時檔案可能在別處改過，用現在的內容決定哪些已經加入。
+                if this.picker.as_ref() == Some(&picker)
+                    && let Some(group) = this.session.read(cx).selected().cloned()
+                {
+                    picker.update(cx, |picker, cx| picker.show(apps, &group, cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn close_picker(&mut self, cx: &mut Context<Self>) {
+        self.picker = None;
+        cx.notify();
+    }
+
+    /* ---------- 下方的提示 ---------- */
+
+    pub fn show_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        self.notice = Some(notice);
+        self.restart_notice_timer(cx);
+        cx.notify();
+    }
+
+    fn restart_notice_timer(&mut self, cx: &mut Context<Self>) {
+        let folder = self.notice.as_ref().is_some_and(|notice| notice.offers_folder);
+        let time = if folder { FOLDER_NOTICE_TIME } else { NOTICE_TIME };
+        self.notice_timer = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(time).await;
+            let _ = this.update(cx, |this, cx| this.hide_notice(cx));
+        }));
+    }
+
+    fn hide_notice(&mut self, cx: &mut Context<Self>) {
+        (self.notice, self.notice_timer) = (None, None);
+        cx.notify();
+    }
+
+    fn on_notice_button(&mut self, cx: &mut Context<Self>) {
+        let Some(notice) = self.notice.clone() else { return };
+        if notice.offers_folder {
+            // 說明裡寫了打開之後要做的事，所以留著，重新計時。
+            self.restart_notice_timer(cx);
+            let opened = (self.outside.open)(Open::ShortcutsFolder, cx);
+            cx.spawn(async move |this, cx| {
+                if let Some(problem) = opened.await {
+                    let _ = this.update(cx, |this, cx| this.show_notice(Notice::new(problem), cx));
+                }
+            })
+            .detach();
+            return;
+        }
+        self.hide_notice(cx);
+        if let Some(undo) = &notice.undo {
+            self.session.update(cx, |session, cx| session.undo(undo, cx));
+        }
+    }
+
+    fn notice_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let texts = Texts::current();
+        // 一直都在，內容改變時輔助工具才會唸。
+        let live = LiveRegion::new("notice", self.notice.as_ref().map(|n| n.text.clone()).unwrap_or_default());
+        let bar = self.notice.as_ref().map(|notice| {
+            let button = if notice.offers_folder {
+                texts.open_folder()
+            } else if notice.undo.is_some() {
+                texts.undo()
+            } else {
+                texts.ok()
+            };
+            style::floating(cx)
+                .rounded(px(7.))
+                .occlude()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .pl(px(16.))
+                .pr(px(8.))
+                .py(px(8.))
+                .child(div().min_w_0().child(notice.text.clone()))
+                .child(Button::new("notice-button").outline().label(button).on_click(cx.listener(|this, _, _, cx| this.on_notice_button(cx))))
+        });
+        div().absolute().bottom_0().left_0().right_0().p(px(16.)).flex().justify_center().child(live).children(bar)
+    }
+
+    fn nav(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let texts = Texts::current();
+        let items = PAGES.into_iter().enumerate().map(|(at, page)| {
+            let (name, symbol) = match page {
+                Page::Groups => (texts.groups_page(), '\u{E8A9}'),
+                Page::Look => (texts.appearance_page(), '\u{E790}'),
+                Page::General => (texts.general_page(), '\u{E713}'),
+            };
+            let selected = self.page == page;
+            style::option(("page", at), name.clone(), at, PAGES.len(), selected, &self.nav_focus[at], cx)
+                .relative()
+                .h(px(38.))
+                .mb(px(2.))
+                .px(px(12.))
+                .rounded(px(5.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .on_click(cx.listener(move |this, _, window, cx| this.go_to(page, window, cx)))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if let Some(to) = style::moved(&event.keystroke.key, at, PAGES.len()) {
+                        cx.stop_propagation();
+                        this.go_to(PAGES[to], window, cx);
+                        this.nav_focus[to].focus(window, cx);
+                    }
+                }))
+                .when(selected, |this| {
+                    this.child(div().absolute().left_0().top(px(10.)).w(px(3.)).h(px(16.)).rounded(px(1.5)).bg(Colors::of(cx).accent))
+                })
+                .child(glyph(symbol))
+                .child(name)
+        });
+        let list = div().id("pages").role(Role::ListBox).aria_label(texts.pages()).children(items.collect::<Vec<_>>());
+        div()
+            .w(px(168.))
+            .flex_none()
+            .pt(px(4.))
+            .px(px(8.))
+            .pb(px(12.))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(list)
+            .child(div().px(px(12.)).child(small(texts.changes_apply_right_away(), cx)))
+    }
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = Colors::of(cx);
+        let page = match self.page {
+            Page::Groups => self.groups_page.clone().into_any_element(),
+            Page::Look | Page::General => div().into_any_element(),
+        };
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .bg(colors.background)
+            .text_color(colors.text)
+            .text_size(px(14.))
+            .line_height(px(21.))
+            .child(self.nav(cx))
+            .child(div().flex_1().min_w_0().h_full().pt(px(4.)).px(px(20.)).pb(px(20.)).child(page))
+            .children(self.picker.clone())
+            .child(self.notice_bar(cx))
+    }
+}

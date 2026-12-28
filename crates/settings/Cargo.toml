@@ -17,6 +17,7 @@ update-test = ["taskbarpop-update/update-test"]
 futures = "0.3"
 gpui-kit = "=1.2.0"
 image = { version = "0.25", default-features = false }
+raw-window-handle = "0.6"
 taskbarpop-core.workspace = true
 taskbarpop-pop.workspace = true
 taskbarpop-shell.workspace = true

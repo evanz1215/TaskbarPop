@@ -1,0 +1,744 @@
+//! 群組頁：左邊選群組，右邊改名稱與 App。資料與存檔都在 Session。
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{ActiveTheme, Disableable};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use taskbarpop_core::config::{Group, Item};
+use taskbarpop_core::document::MAX_GROUP_NAME_LENGTH;
+use taskbarpop_core::layout::MAX_ITEMS;
+use taskbarpop_core::texts::Texts;
+use taskbarpop_shell::taskbar::PinState;
+
+use crate::icons::{Icons, app_picture, group_tile};
+use crate::name_box::{NameBox, NameEvent};
+use crate::outside::{Choose, Open, Outside};
+use crate::row_drag;
+use crate::session::{Event, Notice, Session};
+use crate::style::{self, Colors, glyph, glyph_text, icon_button, small};
+
+const ROW_HEIGHT: f32 = 42.;
+const SCROLL_EDGE: f32 = 24.;
+const SCROLL_STEP: f32 = 16.;
+
+pub enum PageEvent {
+    /// 按了「加入 App」。
+    PickRequested,
+    Noticed(Notice),
+}
+
+/// 右欄的一個 App；重畫時照目標沿用，焦點與正在輸入的名稱才會留著。
+struct Row {
+    item: Item,
+    name: Entity<NameBox>,
+    grip: FocusHandle,
+    remove: FocusHandle,
+}
+
+/// 拖曳中的那一列。
+#[derive(Clone)]
+struct DraggedRow(usize);
+
+impl Render for DraggedRow {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        // 位置由插入線表示，滑鼠旁邊不用再畫東西。
+        Empty
+    }
+}
+
+pub struct GroupsPage {
+    session: Entity<Session>,
+    icons: Entity<Icons>,
+    outside: Outside,
+    group_name: Entity<NameBox>,
+    group_focus: HashMap<String, FocusHandle>,
+    shown_group: Option<String>,
+    rows: Vec<Row>,
+    add_app: FocusHandle,
+    item_scroll: ScrollHandle,
+    /// 拖曳中：從第幾列、要放到哪個空隙。
+    drag: Option<(usize, usize)>,
+    pointer: Point<Pixels>,
+    drag_scroll: Option<Task<()>>,
+    /// 有檔案拖到右欄上方。
+    drop_hint: bool,
+    browsing: Rc<Cell<bool>>,
+}
+
+impl EventEmitter<PageEvent> for GroupsPage {}
+
+impl GroupsPage {
+    pub fn new(session: Entity<Session>, icons: Entity<Icons>, outside: Outside, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let group_name = cx.new(|cx| NameBox::new("", false, window, cx));
+        cx.subscribe_in(&group_name, window, Self::on_group_name).detach();
+        cx.subscribe_in(&session, window, |page, _, event, window, cx| match event {
+            Event::Changed => page.redraw(window, cx),
+            Event::IconsChanged => page.sync_items(cx),
+            _ => cx.notify(),
+        })
+        .detach();
+        cx.observe(&icons, |_, _, cx| cx.notify()).detach();
+        let mut page = Self {
+            session,
+            icons,
+            outside,
+            group_name,
+            group_focus: HashMap::new(),
+            shown_group: None,
+            rows: Vec::new(),
+            add_app: cx.focus_handle(),
+            item_scroll: ScrollHandle::new(),
+            drag: None,
+            pointer: Point::default(),
+            drag_scroll: None,
+            drop_hint: false,
+            browsing: Rc::default(),
+        };
+        page.redraw(window, cx);
+        page
+    }
+
+    /// 正在選檔案，這時視窗不能操作。
+    pub fn is_browsing(&self) -> bool {
+        self.browsing.get()
+    }
+
+    /// 加入 App 的面板關閉後，焦點回到打開它的按鈕；按鈕已經停用時回到清單。
+    pub fn focus_after_picking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.redraw(window, cx);
+        if self.rows.len() < MAX_ITEMS {
+            self.add_app.focus(window, cx);
+        } else {
+            self.focus_selected_group(window, cx);
+        }
+    }
+
+    fn focus_selected_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.session.read(cx).selected_id().map(str::to_string);
+        if let Some(focus) = selected.and_then(|id| self.group_focus.get(&id)) {
+            focus.focus(window, cx);
+        }
+    }
+
+    fn selected(&self, cx: &App) -> Option<Group> {
+        self.session.read(cx).selected().cloned()
+    }
+
+    fn redraw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_drag(cx);
+        let groups = self.session.read(cx).groups().clone();
+        self.group_focus.retain(|id, _| groups.iter().any(|g| g.id == *id));
+        for group in groups.iter() {
+            self.group_focus.entry(group.id.clone()).or_insert_with(|| cx.focus_handle());
+        }
+        let group = self.selected(cx);
+        let id = group.as_ref().map(|g| g.id.clone());
+        let mut old = std::mem::take(&mut self.rows);
+        if id != self.shown_group {
+            old.clear();
+            self.item_scroll.set_offset(Point::default());
+        }
+        let items = group.as_ref().map(|g| g.items.clone()).unwrap_or_default();
+        self.rows = items.into_iter().map(|item| self.row_for(item, &mut old, window, cx)).collect();
+        if let Some(group) = group {
+            // 名稱沒變就不碰，正在輸入時游標才不會跳走。
+            let changed = self.shown_group != id || self.group_name.read(cx).edited_name(cx) != group.name;
+            if changed {
+                self.group_name.update(cx, |name, cx| name.show(&group.name, window, cx));
+            }
+        }
+        self.shown_group = id;
+        cx.notify();
+    }
+
+    fn row_for(&self, item: Item, old: &mut Vec<Row>, window: &mut Window, cx: &mut Context<Self>) -> Row {
+        if let Some(at) = old.iter().position(|row| row.item.target == item.target) {
+            let mut row = old.remove(at);
+            if row.name.read(cx).edited_name(cx) != item.name {
+                row.name.update(cx, |name, cx| name.show(&item.name, window, cx));
+            }
+            row.item = item;
+            return row;
+        }
+        let name = cx.new(|cx| NameBox::new(&item.name, true, window, cx));
+        cx.subscribe(&name, |page: &mut Self, name, event, cx| {
+            // 被換掉的名稱欄可能還有通知沒處理，那時它已經不在清單裡。
+            let Some(at) = page.rows.iter().position(|row| row.name == name) else { return };
+            let (NameEvent::Typing(text) | NameEvent::Left { name: text, .. }) = event;
+            page.session.update(cx, |session, cx| session.rename_item(at, text, cx));
+            page.sync_items(cx);
+        })
+        .detach();
+        Row { item, name, grip: cx.focus_handle(), remove: cx.focus_handle() }
+    }
+
+    /// 只更新各列的內容，列本身不變。
+    fn sync_items(&mut self, cx: &mut Context<Self>) {
+        let items = self.selected(cx).map(|g| g.items).unwrap_or_default();
+        for (row, item) in self.rows.iter_mut().zip(items) {
+            row.item = item;
+        }
+        cx.notify();
+    }
+
+    fn on_group_name(&mut self, name_box: &Entity<NameBox>, event: &NameEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (NameEvent::Typing(name) | NameEvent::Left { name, .. }) = event;
+        // 換群組時，欄位可能還留著上一組的通知。
+        if self.session.read(cx).selected_id() != self.shown_group.as_deref() {
+            return;
+        }
+        self.session.update(cx, |session, cx| session.rename_group(name, cx));
+        cx.notify();
+        let NameEvent::Left { changed, .. } = event else { return };
+        let Some(saved) = self.selected(cx).map(|g| g.name) else { return };
+        if saved != *name {
+            // 太長的名稱沒有存，還原成目前存的名稱。
+            name_box.update(cx, |name, cx| name.show(&saved, window, cx));
+            self.report(Some(Texts::current().name_too_long(MAX_GROUP_NAME_LENGTH as i32)), cx);
+        } else if *changed {
+            self.session.update(cx, |session, cx| session.group_renamed(cx));
+        }
+    }
+
+    fn report(&self, problem: Option<String>, cx: &mut Context<Self>) {
+        if let Some(problem) = problem {
+            cx.emit(PageEvent::Noticed(Notice::new(problem)));
+        }
+    }
+
+    fn open(&self, what: Open, cx: &mut Context<Self>) {
+        let opened = (self.outside.open)(what, cx);
+        cx.spawn(async move |this, cx| {
+            let problem = opened.await;
+            let _ = this.update(cx, |page, cx| page.report(problem, cx));
+        })
+        .detach();
+    }
+
+    fn select_group(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| session.select(id, cx));
+        self.redraw(window, cx);
+        self.focus_selected_group(window, cx);
+    }
+
+    fn add_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| session.add_group(cx));
+        self.redraw(window, cx);
+        self.group_name.update(cx, |name, cx| name.focus_and_select_all(window, cx));
+    }
+
+    fn remove_item(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.session.update(cx, |session, cx| session.remove_item(at, cx));
+        self.redraw(window, cx);
+        match self.rows.get(at.min(self.rows.len().saturating_sub(1))) {
+            Some(row) => row.remove.focus(window, cx),
+            None => self.add_app.focus(window, cx),
+        }
+    }
+
+    fn choose(&mut self, what: Choose, window: &mut Window, cx: &mut Context<Self>, done: impl FnOnce(&mut Session, Vec<std::path::PathBuf>, &mut Context<Session>) + 'static) {
+        if self.browsing.replace(true) {
+            return;
+        }
+        let chosen = (self.outside.choose)(what, window, cx);
+        cx.spawn(async move |this, cx| {
+            let files = chosen.await;
+            let _ = this.update(cx, |page, cx| {
+                page.browsing.set(false);
+                if !files.is_empty() {
+                    page.session.update(cx, |session, cx| done(session, files, cx));
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // 對話框開著時，選到的群組可能因為別處改了檔案或再開一次設定視窗而改變。
+        let Some(group) = self.selected(cx) else { return };
+        self.choose(Choose::Files, window, cx, move |session, files, cx| {
+            let files: Vec<_> = files.iter().map(|file| file.to_string_lossy().into_owned()).collect();
+            session.add_files(&group, &files, cx);
+        });
+    }
+
+    fn change_icon(&mut self, group: String, item: Option<Item>, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose(Choose::Image, window, cx, move |session, files, cx| session.change_icon(&group, item, at, &files[0], cx));
+    }
+
+    /* ---------- 調整順序 ---------- */
+
+    fn move_item(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.update(cx, |session, cx| session.move_item(from, to, cx)) {
+            self.redraw(window, cx);
+            self.item_scroll.scroll_to_item(to);
+            self.rows[to].grip.focus(window, cx);
+        }
+    }
+
+    fn on_grip_key(&mut self, at: usize, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let to = match event.keystroke.key.as_str() {
+            "up" => at.checked_sub(1),
+            "down" => Some(at + 1),
+            "escape" if self.drag.is_some() => {
+                cx.stop_active_drag(window);
+                self.cancel_drag(cx);
+                cx.stop_propagation();
+                return;
+            }
+            _ => return,
+        };
+        // 到了頭尾也要攔下來，焦點才不會跑到別的控制項。
+        cx.stop_propagation();
+        if let (None, Some(to)) = (self.drag, to) {
+            self.move_item(at, to, window, cx);
+        }
+    }
+
+    fn on_dragging(&mut self, from: usize, pointer: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.pointer = pointer;
+        self.show_drop_mark(from, cx);
+        if self.drag_scroll.is_some() {
+            return;
+        }
+        self.drag_scroll = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(40)).await;
+                let going = this.update(cx, |page, cx| page.scroll_while_dragging(cx));
+                if !going.unwrap_or(false) {
+                    return;
+                }
+            }
+        }));
+    }
+
+    fn show_drop_mark(&mut self, from: usize, cx: &mut Context<Self>) {
+        let y = self.pointer.y - self.item_scroll.bounds().top() - self.item_scroll.offset().y - px(6.);
+        self.drag = Some((from, row_drag::gap_at(y.as_f32(), ROW_HEIGHT, self.rows.len())));
+        cx.notify();
+    }
+
+    fn scroll_while_dragging(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((from, _)) = self.drag else { return false };
+        // 拖到別的視窗才放開，或按了 Esc。
+        if !cx.has_active_drag() {
+            self.cancel_drag(cx);
+            return false;
+        }
+        let (bounds, offset) = (self.item_scroll.bounds(), self.item_scroll.offset());
+        let step = if self.pointer.y < bounds.top() + px(SCROLL_EDGE) {
+            SCROLL_STEP
+        } else if self.pointer.y > bounds.bottom() - px(SCROLL_EDGE) {
+            -SCROLL_STEP
+        } else {
+            return true;
+        };
+        let y = (offset.y + px(step)).clamp(-self.item_scroll.max_offset().y.abs(), px(0.));
+        self.item_scroll.set_offset(point(offset.x, y));
+        self.show_drop_mark(from, cx);
+        true
+    }
+
+    fn cancel_drag(&mut self, cx: &mut Context<Self>) {
+        self.drag_scroll = None;
+        if self.drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /* ---------- 畫面 ---------- */
+
+    fn icon_menu(&self, button: Button, group: &Group, item: Option<Item>, at: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let page = cx.weak_entity();
+        let group_id = group.id.clone();
+        let has_own = item.as_ref().map_or(&group.icon, |item| &item.icon).is_some();
+        button.dropdown_menu(move |menu, _, _| {
+            let texts = Texts::current();
+            let (choose, restore) = ((page.clone(), group_id.clone(), item.clone()), (page.clone(), group_id.clone(), item.clone()));
+            menu.item(PopupMenuItem::new(texts.choose_image()).on_click(move |_, window, cx| {
+                let (page, group, item) = choose.clone();
+                let _ = page.update(cx, |page, cx| page.change_icon(group, item, at, window, cx));
+            }))
+            .item(PopupMenuItem::new(texts.restore_icon()).disabled(!has_own).on_click(move |_, _, cx| {
+                let (page, group, item) = restore.clone();
+                let _ = page.update(cx, |page, cx| {
+                    page.session.update(cx, |session, cx| session.restore_icon(&group, item.as_ref(), at, cx));
+                });
+            }))
+        })
+    }
+
+    fn group_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let texts = Texts::current();
+        let session = self.session.read(cx);
+        let (groups, selected) = (session.groups().clone(), session.selected_id().map(str::to_string));
+        let count = groups.len();
+        let rows: Vec<_> = groups
+            .iter()
+            .enumerate()
+            .map(|(at, group)| {
+                let is_selected = selected.as_deref() == Some(&group.id);
+                let apps = if group.items.is_empty() { texts.no_apps() } else { texts.app_count(group.items.len() as i32) };
+                let (id, groups) = (group.id.clone(), groups.clone());
+                let colors = Colors::of(cx);
+                style::option(("group", at), group.name.clone(), at, count, is_selected, &self.group_focus[&group.id], cx)
+                    .aria_description(apps.clone())
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .mb(px(2.))
+                    .rounded(px(6.))
+                    .on_click(cx.listener(move |page, _, window, cx| page.select_group(&id, window, cx)))
+                    .on_key_down(cx.listener(move |page, event: &KeyDownEvent, window, cx| {
+                        if let Some(to) = style::moved(&event.keystroke.key, at, groups.len()) {
+                            cx.stop_propagation();
+                            page.select_group(&groups[to].id, window, cx);
+                        }
+                    }))
+                    .when(is_selected, |this| {
+                        this.child(div().absolute().left_0().top(px(16.)).w(px(3.)).h(px(16.)).rounded(px(1.5)).bg(colors.accent))
+                    })
+                    .child(group_tile(&self.icons, group, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).line_height(px(21.)).truncate().child(group.name.clone()))
+                            .child(small(apps, cx)),
+                    )
+            })
+            .collect();
+        let list = div().id("groups").role(Role::ListBox).aria_label(texts.groups_page()).children(rows);
+        let add = Button::new("new-group")
+            .outline()
+            .w_full()
+            .justify_start()
+            .mt(px(6.))
+            .accessibility_label(texts.new_group())
+            .child(glyph_text('\u{E710}', texts.new_group()))
+            .on_click(cx.listener(|page, _, window, cx| page.add_group(window, cx)));
+        div().w(px(200.)).h_full().flex_none().child(div().id("group-scroll").size_full().child(list).child(add).overflow_y_scrollbar())
+    }
+
+    fn header(&self, group: &Group, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let texts = Texts::current();
+        let tile = group_tile(&self.icons, group, cx);
+        let icon = icon_button("group-icon", texts.change_group_icon(), texts.change_icon(), tile).w(px(38.)).h(px(38.));
+        let icon = self.icon_menu(icon, group, None, 0, cx);
+        self.group_name.update(cx, |name, _| name.set_label(texts.group_name()));
+        let session = self.session.read(cx);
+        let (pinned, can_change) = (session.is_pinning() || session.pin() == PinState::Pinned, session.can_change_pin());
+        let waits = session.is_pinning() && !session.pins_directly();
+        let pin = session.can_request_pin().then(|| {
+            let checkbox = Checkbox::new("pin").label(texts.show_on_taskbar()).checked(pinned).disabled(!can_change);
+            let checkbox = if group.items.is_empty() { checkbox.tooltip(texts.add_an_app_first()) } else { checkbox };
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(12.))
+                .mt(px(8.))
+                .child(checkbox.on_change(cx.listener(|page, on, _, cx| {
+                    // 勾選只反映工作列的實際情況，沒有改成時會回到原本的樣子。
+                    page.session.update(cx, |session, cx| if *on { session.request_pin(cx) } else { session.unpin(cx) });
+                    cx.notify();
+                })))
+                .when(waits, |this| this.child(small(texts.waiting_for_windows(), cx)))
+        });
+        let delete = icon_button("delete-group", texts.delete_group(), texts.delete_group(), glyph('\u{E74D}'))
+            .on_click(cx.listener(|page, _, _, cx| page.session.update(cx, |session, cx| session.remove_group(cx))));
+        div()
+            .border_b_1()
+            .border_color(Colors::of(cx).divider)
+            .pt(px(12.))
+            .pb(px(12.))
+            .pl(px(16.))
+            .pr(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(icon)
+                    .child(div().flex_none().text_color(cx.theme().muted_foreground).child(texts.group_name()))
+                    .child(div().flex_1().min_w_0().child(self.group_name.clone()))
+                    .child(delete),
+            )
+            .children(pin)
+    }
+
+    fn item_row(&self, at: usize, group: &Group, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let texts = Texts::current();
+        let row = &self.rows[at];
+        let (item, colors) = (&row.item, Colors::of(cx));
+        row.name.update(cx, |name, _| name.set_label(texts.display_name()));
+        let grip = div()
+            .id(("grip", at))
+            .role(Role::Button)
+            .aria_label(texts.reorder(&item.name))
+            .track_focus(&row.grip)
+            .tab_index(0)
+            .tab_stop(true)
+            .flex_none()
+            .size(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(5.))
+            .border_1()
+            .border_color(transparent_black())
+            .focus_visible(move |style| style.border_color(colors.text))
+            .cursor(CursorStyle::ResizeUpDown)
+            .text_color(colors.secondary)
+            .hover(move |style| style.bg(colors.hover).text_color(colors.text))
+            .tooltip({
+                let text = texts.drag_to_reorder();
+                move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+            })
+            .on_key_down(cx.listener(move |page, event, window, cx| page.on_grip_key(at, event, window, cx)))
+            .on_drag(DraggedRow(at), |row, _, _, cx| cx.new(|_| row.clone()))
+            .child(glyph('\u{E76F}'));
+        let picture = app_picture(&self.icons, item, cx);
+        let icon = icon_button(("icon", at), texts.change_icon_of(&item.name), texts.change_icon(), picture);
+        let icon = self.icon_menu(icon, group, Some(item.clone()), at, cx);
+        let shows_admin = item.admin || self.icons.update(cx, |icons, cx| icons.can_run_as_admin(item, cx));
+        // 不支援的 App 也留空位，按鈕才會對齊。
+        let admin = div().flex_none().size(px(32.)).ml(px(8.)).when(shows_admin, |this| {
+            let on = item.admin;
+            let button = icon_button(("admin", at), texts.always_run_app_as_admin(&item.name), texts.always_run_as_admin(), glyph('\u{EA18}'))
+                .toggled(on)
+                .on_click(cx.listener(move |page, _, _, cx| {
+                    page.session.update(cx, |session, cx| session.set_admin(at, !on, cx));
+                    page.sync_items(cx);
+                }));
+            this.child(if on { button.primary() } else { button })
+        });
+        let remove = icon_button(("remove", at), texts.remove(&item.name), texts.remove_from_group(), glyph('\u{E711}'))
+            .track_focus(&row.remove)
+            .on_click(cx.listener(move |page, _, window, cx| page.remove_item(at, window, cx)));
+        div()
+            .id(("item", at))
+            .role(Role::ListItem)
+            .aria_label(item.name.clone())
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .px(px(4.))
+            .rounded(px(5.))
+            .hover(move |style| style.bg(colors.hover))
+            .when(self.drag.is_some_and(|(from, _)| from == at), |this| this.opacity(0.4))
+            .child(grip)
+            .child(div().mx(px(4.)).child(icon))
+            .child(div().flex_1().min_w_0().child(row.name.clone()))
+            .child(admin)
+            .child(remove)
+    }
+
+    fn items(&self, group: &Group, cx: &mut Context<Self>) -> AnyElement {
+        let texts = Texts::current();
+        if self.rows.is_empty() {
+            return div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .p(px(20.))
+                .text_center()
+                .text_color(cx.theme().muted_foreground)
+                .child(texts.empty_group_hint())
+                .child(texts.empty_group_note())
+                .into_any_element();
+        }
+        let rows: Vec<_> = (0..self.rows.len()).map(|at| self.item_row(at, group, cx)).collect();
+        let mark = self.drag.map(|(_, gap)| {
+            let y = (gap as f32 * ROW_HEIGHT - 1.).max(0.) + 6.;
+            div().absolute().left(px(6.)).right(px(6.)).top(px(y)).h(px(2.)).bg(Colors::of(cx).accent)
+        });
+        let list = div().relative().p(px(6.)).child(div().id("items").role(Role::List).children(rows)).children(mark);
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(div().id("item-scroll").size_full().overflow_y_scroll().track_scroll(&self.item_scroll).child(list))
+            .vertical_scrollbar(&self.item_scroll)
+            .into_any_element()
+    }
+
+    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let texts = Texts::current();
+        let (count, max) = (self.rows.len(), MAX_ITEMS as i32);
+        let full = count >= MAX_ITEMS;
+        let note = if full { texts.group_is_full(max) } else { texts.count_of_max(count as i32, max) };
+        div()
+            .border_t_1()
+            .border_color(Colors::of(cx).divider)
+            .px(px(12.))
+            .py(px(12.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                Button::new("add-apps")
+                    .primary()
+                    .track_focus(&self.add_app)
+                    .accessibility_label(texts.add_apps())
+                    .child(glyph_text('\u{E710}', texts.add_apps()))
+                    .disabled(full)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::PickRequested))),
+            )
+            .child(
+                Button::new("browse")
+                    .outline()
+                    .label(texts.browse_files())
+                    .disabled(full)
+                    .on_click(cx.listener(|page, _, window, cx| page.browse(window, cx))),
+            )
+            .child(div().ml_auto().child(small(note, cx)))
+    }
+
+    fn detail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let texts = Texts::current();
+        let Some(group) = self.selected(cx) else {
+            return style::card(cx)
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(20.))
+                .text_center()
+                .text_color(cx.theme().muted_foreground)
+                .child(texts.no_groups())
+                .into_any_element();
+        };
+        // 拖著檔案離開視窗後不會再有通知。
+        self.drop_hint &= cx.has_active_drag();
+        let colors = Colors::of(cx);
+        let hint = self.drop_hint.then(|| {
+            div()
+                .absolute()
+                .inset(px(6.))
+                .rounded(px(6.))
+                .border_2()
+                .border_dashed()
+                .border_color(colors.accent)
+                .bg(colors.panel.opacity(0.94))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(16.))
+                .child(texts.drop_to_add())
+        });
+        style::card(cx)
+            .id("detail")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .on_drag_move(cx.listener(|page, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                let inside = event.bounds.contains(&event.event.position);
+                if page.drop_hint != inside {
+                    page.drop_hint = inside;
+                    cx.notify();
+                }
+            }))
+            .on_drop(cx.listener(|page, files: &ExternalPaths, _, cx| {
+                page.drop_hint = false;
+                let Some(group) = page.selected(cx) else { return };
+                let files: Vec<_> = files.paths().iter().map(|file| file.to_string_lossy().into_owned()).collect();
+                page.session.update(cx, |session, cx| session.add_files(&group, &files, cx));
+            }))
+            .child(self.header(&group, cx))
+            .child(self.items(&group, cx))
+            .child(self.footer(cx))
+            .children(hint)
+            .into_any_element()
+    }
+
+    fn problem(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let texts = Texts::current();
+        let errors = self.session.read(cx).errors().to_vec();
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .min_h_0()
+            .child(texts.groups_file_has_errors())
+            .child(
+                div().id("errors").role(Role::List).w_full().max_h(px(320.)).my(px(12.)).overflow_y_scroll().children(
+                    errors.into_iter().enumerate().map(|(at, error)| {
+                        div().id(("error", at)).role(Role::ListItem).aria_label(error.clone()).mb(px(4.)).child(error)
+                    }),
+                ),
+            )
+            .child(
+                Button::new("open-groups-file")
+                    .outline()
+                    .label(texts.open_groups_file())
+                    .on_click(cx.listener(|page, _, _, cx| page.open(Open::GroupsFile, cx))),
+            )
+    }
+
+    /// Windows 不支援由程式釘選時，請使用者自己從資料夾釘選。
+    fn pin_info(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let session = self.session.read(cx);
+        if session.can_request_pin() || !session.can_pin() {
+            return None;
+        }
+        let (texts, name) = (Texts::current(), session.selected()?.name.clone());
+        let card = style::card(cx).rounded(px(6.)).mb(px(12.)).flex().items_center();
+        Some(
+            card.child(div().flex_none().w(px(3.)).h(px(32.)).rounded(px(1.5)).bg(Colors::of(cx).accent))
+                .child(div().flex_1().min_w_0().ml(px(11.)).mr(px(10.)).my(px(8.)).child(texts.shortcut_ready(&name)))
+                .child(
+                    Button::new("open-shortcuts")
+                        .outline()
+                        .m(px(8.))
+                        .label(texts.open_shortcuts_folder())
+                        .on_click(cx.listener(|page, _, _, cx| page.open(Open::ShortcutsFolder, cx))),
+                ),
+        )
+    }
+}
+
+impl Render for GroupsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_errors = !self.session.read(cx).errors().is_empty();
+        let body = if has_errors {
+            self.problem(cx).into_any_element()
+        } else {
+            let list = self.group_list(cx).into_any_element();
+            div().flex_1().min_h_0().flex().gap(px(16.)).child(list).child(self.detail(cx)).into_any_element()
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            // 滑鼠可能已經離開清單，整頁都算。
+            .on_drag_move(cx.listener(|page, event: &DragMoveEvent<DraggedRow>, window, cx| {
+                let DraggedRow(from) = *event.drag(cx);
+                page.on_dragging(from, event.event.position, window, cx);
+            }))
+            .on_drop(cx.listener(|page, &DraggedRow(from), window, cx| {
+                let gap = page.drag.map_or(from, |(_, gap)| gap);
+                page.cancel_drag(cx);
+                page.move_item(from, row_drag::target(from, gap), window, cx);
+            }))
+            .child(style::page_title(Texts::current().groups_page()))
+            .children(self.pin_info(cx))
+            .child(body)
+    }
+}

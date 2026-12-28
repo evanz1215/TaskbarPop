@@ -1,0 +1,184 @@
+//! 設定視窗的顏色與共用的小元件，照 Windows 11 的樣式。
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use taskbarpop_core::settings::Theme as Choice;
+use taskbarpop_core::texts::Texts;
+use taskbarpop_shell::appearance;
+
+/// 工作列上的群組圖示固定用這個底色，深淺色都一樣。
+pub const TILE: u32 = 0x2C2C2C;
+
+#[derive(Clone, Copy)]
+pub struct Colors {
+    pub background: Hsla,
+    pub text: Hsla,
+    pub secondary: Hsla,
+    pub accent: Hsla,
+    pub on_accent: Hsla,
+    pub card: Hsla,
+    pub card_border: Hsla,
+    pub divider: Hsla,
+    /// 滑鼠移上去時的底色。
+    pub hover: Hsla,
+    /// 蓋在其他內容上的面板，不能透明。
+    pub panel: Hsla,
+    pub panel_border: Hsla,
+}
+
+fn color(value: u32) -> Hsla {
+    rgba(value).into()
+}
+
+/// 強調色配上底色要看得清楚，所以深色時調亮、淺色時調暗。
+fn accent(argb: u32, dark: bool) -> Hsla {
+    let mut color: Hsla = rgb(argb & 0xFF_FFFF).into();
+    color.l = if dark { color.l.max(0.62) } else { color.l.min(0.40) };
+    color
+}
+
+impl Colors {
+    pub fn of(cx: &App) -> Self {
+        let theme = cx.theme();
+        let pick = |light, dark| color(if theme.is_dark() { dark } else { light });
+        Self {
+            background: theme.background,
+            text: theme.foreground,
+            secondary: theme.muted_foreground,
+            accent: theme.primary,
+            on_accent: theme.primary_foreground,
+            card: pick(0xFFFFFFB3, 0xFFFFFF0D),
+            card_border: theme.border,
+            divider: pick(0x0000000F, 0xFFFFFF15),
+            hover: pick(0x0000000A, 0xFFFFFF0F),
+            panel: theme.popover,
+            panel_border: pick(0x75757566, 0x75757566),
+        }
+    }
+}
+
+/// 照使用者選的主題與 Windows 的強調色設定所有元件的顏色。
+pub fn apply(choice: Choice, cx: &mut App) {
+    let dark = appearance::is_dark_window(choice);
+    let accent = accent(appearance::theme(choice).accent, dark);
+    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    Theme::update(cx, |theme| {
+        let pick = |light, dark_value| color(if dark { dark_value } else { light });
+        let c = &mut theme.colors;
+        c.background = pick(0xF3F3F3FF, 0x202020FF);
+        c.foreground = pick(0x000000E4, 0xFFFFFFFF);
+        c.muted_foreground = pick(0x0000009E, 0xFFFFFFC5);
+        c.border = pick(0x00000019, 0xFFFFFF19);
+        c.input = pick(0x00000040, 0xFFFFFF40);
+        c.popover = pick(0xFFFFFFFF, 0x2C2C2CFF);
+        c.popover_foreground = c.foreground;
+        c.primary = accent;
+        c.primary_hover = accent.opacity(0.9);
+        c.primary_active = accent.opacity(0.8);
+        c.primary_foreground = pick(0xFFFFFFFF, 0x000000FF);
+        c.button_primary = c.primary;
+        c.button_primary_hover = c.primary_hover;
+        c.button_primary_active = c.primary_active;
+        c.button_primary_foreground = c.primary_foreground;
+        c.button = pick(0xFFFFFFB3, 0xFFFFFF0F);
+        c.button_foreground = c.foreground;
+        c.button_hover = pick(0xF9F9F980, 0xFFFFFF15);
+        c.button_active = pick(0xF9F9F94D, 0xFFFFFF08);
+        c.accent = pick(0x0000000A, 0xFFFFFF0F);
+        c.accent_foreground = c.foreground;
+        c.ring = pick(0x000000E4, 0xFFFFFFFF);
+        c.link = accent;
+        c.link_hover = accent;
+        c.link_active = accent;
+        c.switch = pick(0x00000072, 0xFFFFFF60);
+        c.switch_thumb = pick(0xFFFFFFFF, 0xFFFFFFFF);
+        c.selection = accent.opacity(0.35);
+        c.caret = c.foreground;
+        theme.radius = px(4.);
+        theme.radius_lg = px(8.);
+        theme.font_family = Texts::current().0.font().unwrap_or(".SystemUIFont").into();
+    });
+    cx.refresh_windows();
+}
+
+/// Windows 的圖示字型；Windows 10 沒有新的那一種。
+pub fn glyph(symbol: char) -> Div {
+    div().flex_none().text_size(px(16.)).line_height(px(16.)).font(glyph_font()).child(symbol.to_string())
+}
+
+fn glyph_font() -> Font {
+    let mut font = font("Segoe Fluent Icons");
+    font.fallbacks = Some(FontFallbacks::from_fonts(vec!["Segoe MDL2 Assets".into()]));
+    font
+}
+
+pub fn small(text: impl Into<SharedString>, cx: &App) -> Div {
+    div().text_size(px(12.)).line_height(px(18.)).text_color(cx.theme().muted_foreground).child(text.into())
+}
+
+pub fn page_title(text: String) -> impl IntoElement {
+    div()
+        .id("page-title")
+        .role(Role::Heading)
+        .aria_level(1)
+        .aria_label(text.clone())
+        .text_size(px(24.))
+        .line_height(px(32.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .mb(px(12.))
+        .child(text)
+}
+
+pub fn card(cx: &App) -> Div {
+    let colors = Colors::of(cx);
+    div().bg(colors.card).border_1().border_color(colors.card_border).rounded(px(8.))
+}
+
+pub fn floating(cx: &App) -> Div {
+    let colors = Colors::of(cx);
+    div().bg(colors.panel).border_1().border_color(colors.panel_border).rounded(px(8.)).shadow_lg()
+}
+
+/// 只有圖示、沒有底色的按鈕；label 是給輔助工具的名稱。
+pub fn icon_button(id: impl Into<ElementId>, label: String, tooltip: String, content: impl IntoElement) -> Button {
+    Button::new(id).ghost().w(px(32.)).h(px(32.)).p_0().accessibility_label(label).tooltip(tooltip).child(content)
+}
+
+/// 帶有圖示的文字按鈕。
+pub fn glyph_text(symbol: char, text: String) -> impl IntoElement {
+    div().flex().items_center().gap(px(8.)).child(glyph(symbol)).child(text)
+}
+
+/// 清單裡可以用上下鍵選的一項。焦點框和選取的樣子分開。
+pub fn option(id: impl Into<ElementId>, label: String, at: usize, count: usize, selected: bool, focus: &FocusHandle, cx: &App) -> Stateful<Div> {
+    let colors = Colors::of(cx);
+    div()
+        .id(id)
+        .role(Role::ListBoxOption)
+        .aria_label(label)
+        .aria_selected(selected)
+        .aria_position_in_set(at + 1)
+        .aria_size_of_set(count)
+        .track_focus(focus)
+        .tab_index(0)
+        .tab_stop(selected)
+        .border_1()
+        .border_color(transparent_black())
+        .focus_visible(move |style| style.border_color(colors.text))
+        .when(selected, |this| this.bg(colors.hover))
+        .hover(move |style| style.bg(colors.hover))
+}
+
+/// 上下鍵、Home 與 End 要移到哪一項。
+pub fn moved(key: &str, at: usize, count: usize) -> Option<usize> {
+    let to = match key {
+        "up" => at.saturating_sub(1),
+        "down" => (at + 1).min(count.saturating_sub(1)),
+        "home" => 0,
+        "end" => count.saturating_sub(1),
+        _ => return None,
+    };
+    Some(to)
+}
