@@ -100,6 +100,7 @@ dependencies = [
  "taskbarpop-core",
  "taskbarpop-pop",
  "taskbarpop-shell",
+ "taskbarpop-update",
  "windows",
  "windows-core",
  "winresource",
@@ -123,6 +124,16 @@ version = "2.0.0"
 dependencies = [
  "taskbarpop-core",
  "taskbarpop-pop",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "taskbarpop-update"
+version = "2.0.0"
+dependencies = [
+ "taskbarpop-core",
+ "taskbarpop-shell",
  "windows",
  "windows-core",
 ]

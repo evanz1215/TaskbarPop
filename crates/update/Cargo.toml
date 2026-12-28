@@ -1,0 +1,20 @@
+[package]
+name = "taskbarpop-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+official = ["taskbarpop-core/official", "taskbarpop-shell/official"]
+# 只給檢查腳本用的測試版：網址、公鑰與等待時間由環境變數決定。
+update-test = []
+
+[dependencies]
+taskbarpop-core.workspace = true
+taskbarpop-shell.workspace = true
+windows-core.workspace = true
+windows.workspace = true
+
+[dev-dependencies]
+taskbarpop-core = { workspace = true, features = ["testing"] }

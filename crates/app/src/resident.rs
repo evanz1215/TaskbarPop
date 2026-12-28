@@ -21,6 +21,7 @@ use taskbarpop_shell::com::{Sta, to_io};
 use taskbarpop_shell::launcher::{self, Outcome as Launch};
 use taskbarpop_shell::pipe::{self, Listener};
 use taskbarpop_shell::{appearance, error_log, instance, screens, shell_icon, switcher, taskbar};
+use taskbarpop_update::service::Service;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
@@ -80,6 +81,10 @@ struct Resident {
     listener: Option<Listener>,
     /// 正在打開的設定視窗的程序，0 代表沒有。
     settings: Arc<AtomicU32>,
+    /// 沒有更新功能時是 None。
+    updates: Option<Service>,
+    /// 給更新的執行緒看的：有群組展開時不安裝。
+    group_open: Arc<AtomicBool>,
     menu: Option<Menu>,
     next_poll: Instant,
     started: Instant,
@@ -96,6 +101,16 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
     let poster = Poster::new(sender, window);
     let requests = poster.clone();
     let listener = Listener::start(&names.pipe, move |request| requests.post(Event::Request(request)))?;
+    let group_open = Arc::new(AtomicBool::new(false));
+    let (opened, results) = (group_open.clone(), poster.clone());
+    let updates = Service::for_current_user(
+        move || opened.load(Ordering::Relaxed),
+        || instance::settings().is_ok_and(|names| instance::exists(&names.mutex)),
+        move || results.post(Event::OpenSettings),
+    );
+    if let Some(updates) = &updates {
+        updates.run();
+    }
     let now = Instant::now();
     let mut resident = Resident {
         window,
@@ -115,6 +130,8 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
         tray_due: paths::shows_tray_icon().then(|| now + if first.is_some() { START_DELAY } else { Duration::ZERO }),
         listener: Some(listener),
         settings: Arc::default(),
+        updates,
+        group_open,
         menu: None,
         next_poll: now,
         started: now,
@@ -291,6 +308,7 @@ impl Resident {
         self.fans.retain(|fan| !fan.is_closed());
 
         let busy = self.busy > 0 || !self.fans.is_empty();
+        self.group_open.store(!self.fans.is_empty(), Ordering::Relaxed);
         if std::mem::replace(&mut self.was_busy, busy) && !busy && !self.exiting {
             self.when_idle();
         }
@@ -375,6 +393,7 @@ impl Resident {
                     self.open_settings(group);
                 }
             }
+            Event::OpenSettings => self.open_settings(None),
             Event::SettingsFailed(reason) => {
                 self.show(Texts::reload().cannot_open_settings(&reason), Then::Nothing);
             }
@@ -410,8 +429,9 @@ impl Resident {
             Request::Exit => return self.exit(false),
             Request::Group { id, started } => (id, started),
             Request::Settings(group) => return self.open_settings(group),
-            // 自動更新在階段四加入。
-            Request::CheckUpdate | Request::UpdateNow | Request::CancelUpdate => return,
+            Request::CheckUpdate => return self.updates.iter().for_each(Service::check),
+            Request::UpdateNow => return self.updates.iter().for_each(Service::update_now),
+            Request::CancelUpdate => return self.updates.iter().for_each(Service::cancel),
         };
         let launched = now() - (instance::now() - started) as f64 / 1e7;
         self.refresh();
@@ -657,6 +677,9 @@ impl Resident {
         }
         // 不再接收要求：這時點群組的人會等這裡結束，自己成為新的常駐程式。
         self.listener = None;
+        if let Some(updates) = &self.updates {
+            updates.stop();
+        }
         self.tray_due = None;
         if let Some(tray) = self.tray.take() {
             tray.remove();

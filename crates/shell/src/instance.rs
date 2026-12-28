@@ -102,6 +102,23 @@ pub fn wait_for_exit(process: u32, timeout: std::time::Duration) -> bool {
     }
 }
 
+/// 這個編號的程序還在，而且是這個程式：編號可能已經給了別的程式。name 是執行檔的名稱，不含副檔名。
+pub fn is_program(process: u32, name: &str) -> bool {
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, process) else { return false };
+        let process = Handle(process);
+        // 別的程式還拿著它的代碼時，結束了的程序也打得開。
+        if WaitForSingleObject(process.0, 0) != WAIT_TIMEOUT {
+            return false;
+        }
+        let (mut path, mut length) = ([0; 1024], 1024);
+        QueryFullProcessImageNameW(process.0, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut length).is_ok()
+            && std::path::Path::new(&String::from_utf16_lossy(&path[..length as usize]))
+                .file_stem()
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(name))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,5 +147,10 @@ mod tests {
         // 2026 到 2100 年之間。
         assert!((639_000_000_000_000_000..662_000_000_000_000_000).contains(&now));
         assert!(!wait_for_exit(std::process::id(), std::time::Duration::ZERO));
+        let own = std::env::current_exe().unwrap();
+        assert!(is_program(std::process::id(), own.file_stem().unwrap().to_str().unwrap()));
+        assert!(!is_program(std::process::id(), "TaskbarPop"));
+        // 4 是 Windows 的 System，一定在執行，但是不是同一個程式。
+        assert!(!is_program(4, "TaskbarPop"));
     }
 }

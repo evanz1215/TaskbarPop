@@ -44,6 +44,8 @@ pub enum Event {
     Prepared { icons: Icons, plan: Plan, search: Option<Search> },
     Launched(Option<String>),
     MessageClosed { text: String, then: Then },
+    /// 更新有結果了。
+    OpenSettings,
     SettingsFailed(String),
     TrayPlaced(bool),
     TrayMenu { x: i32, y: i32 },
