@@ -20,7 +20,7 @@ use crate::look_settings::{LookChanged, LookSettings};
 use crate::outside::{Open, Outside};
 use crate::picker::{Picked, Picker};
 use crate::session::{Event, Notice, Session};
-use crate::style::{self, Colors, glyph, small};
+use crate::style::{self, Colors, glyph};
 use crate::taskbar::Taskbar;
 use crate::watch::Watch;
 use crate::welcome::{Finished, Welcome};
@@ -466,7 +466,7 @@ impl SettingsWindow {
             .flex_col()
             .justify_between()
             .child(list)
-            .child(div().px(px(12.)).child(small(texts.changes_apply_right_away(), cx)))
+            .child(div().px(px(12.)).child(style::small_readable("right-away", texts.changes_apply_right_away(), cx)))
     }
 }
 

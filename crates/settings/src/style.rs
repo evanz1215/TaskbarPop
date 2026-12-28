@@ -128,6 +128,17 @@ fn glyph_font() -> Font {
     font
 }
 
+/// 輔助工具也讀得到的文字；只寫 `child(文字)` 的它們看不見。這種元件的名稱取自 value，不是 label。
+pub fn readable(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Observed {
+    let text = text.into();
+    div().id(id).test_support().role(Role::Label).aria_value(text.clone()).child(text)
+}
+
+pub fn small_readable(id: impl Into<ElementId>, text: impl Into<SharedString>, cx: &App) -> Observed {
+    let text = text.into();
+    div().id(id).test_support().role(Role::Label).aria_value(text.clone()).child(small(text, cx))
+}
+
 pub fn small(text: impl Into<SharedString>, cx: &App) -> Div {
     div().text_size(px(12.)).line_height(px(18.)).text_color(cx.theme().muted_foreground).child(text.into())
 }

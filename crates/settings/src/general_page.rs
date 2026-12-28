@@ -22,7 +22,7 @@ use crate::files::Files;
 use crate::look_settings::{LookChanged, LookSettings};
 use crate::outside::{Open, Outside};
 use crate::session::{Event, Notice, Session};
-use crate::style::{self, small};
+use crate::style;
 use crate::update_look::UpdateLook;
 use crate::watch::Watch;
 
@@ -231,7 +231,9 @@ impl GeneralPage {
     }
 
     fn row(&self, title: String, hint: Option<String>, control: impl IntoElement, cx: &App) -> Div {
-        let text = div().flex_1().min_w_0().child(title).children(hint.map(|hint| small(hint, cx)));
+        // 標題是右邊控制項的名稱，已經讀得到。
+        let hint = hint.map(|hint| style::small_readable(SharedString::from(format!("hint-{title}")), hint, cx));
+        let text = div().flex_1().min_w_0().child(title).children(hint);
         style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.)).child(text).child(div().flex_none().child(control))
     }
 
@@ -254,10 +256,10 @@ impl GeneralPage {
             .flex_wrap()
             .items_center()
             .gap_x(px(8.))
-            .child(div().id("update-status").role(Role::Label).aria_label(look.status.clone()).child(small(look.status, cx)))
+            .child(style::small_readable("update-status", look.status, cx))
             .children(link);
         let live = LiveRegion::new("update-live", self.announced.clone()).absolute().size(px(1.)).overflow_hidden().opacity(0.);
-        let text = div().relative().flex_1().min_w_0().child(texts.version_label(version::CURRENT)).child(status).child(live);
+        let text = div().relative().flex_1().min_w_0().child(style::readable("version", texts.version_label(version::CURRENT))).child(status).child(live);
         style::card(cx).rounded(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.)).child(text).child(button)
     }
 }

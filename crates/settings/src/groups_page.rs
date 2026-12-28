@@ -464,7 +464,7 @@ impl GroupsPage {
                     page.session.update(cx, |session, cx| if *on { session.request_pin(cx) } else { session.unpin(cx) });
                     cx.notify();
                 })))
-                .when(waits, |this| this.child(small(texts.waiting_for_windows(), cx)))
+                .when(waits, |this| this.child(style::small_readable("waiting", texts.waiting_for_windows(), cx)))
         });
         let delete = icon_button("delete-group", texts.delete_group(), texts.delete_group(), glyph('\u{E74D}'))
             .on_click(cx.listener(|page, _, _, cx| page.session.update(cx, |session, cx| session.remove_group(cx))));
@@ -566,8 +566,8 @@ impl GroupsPage {
                 .p(px(20.))
                 .text_center()
                 .text_color(cx.theme().muted_foreground)
-                .child(texts.empty_group_hint())
-                .child(texts.empty_group_note())
+                .child(style::readable("empty-hint", texts.empty_group_hint()))
+                .child(style::readable("empty-note", texts.empty_group_note()))
                 .into_any_element();
         }
         let rows: Vec<_> = (0..self.rows.len()).map(|at| self.item_row(at, group, cx)).collect();
@@ -615,7 +615,7 @@ impl GroupsPage {
                     .disabled(full)
                     .on_click(cx.listener(|page, _, window, cx| page.browse(window, cx))),
             )
-            .child(div().ml_auto().child(small(note, cx)))
+            .child(div().ml_auto().child(style::small_readable("app-count", note, cx)))
     }
 
     fn detail(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -629,7 +629,7 @@ impl GroupsPage {
                 .p(px(20.))
                 .text_center()
                 .text_color(cx.theme().muted_foreground)
-                .child(texts.no_groups())
+                .child(style::readable("no-groups", texts.no_groups()))
                 .into_any_element();
         };
         // 拖著檔案離開視窗後不會再有通知。
@@ -686,7 +686,7 @@ impl GroupsPage {
             .flex_col()
             .items_start()
             .min_h_0()
-            .child(texts.groups_file_has_errors())
+            .child(style::readable("has-errors", texts.groups_file_has_errors()))
             .child(
                 div().id("errors").role(Role::List).w_full().max_h(px(320.)).my(px(12.)).children(
                     errors.into_iter().enumerate().map(|(at, error)| {
@@ -713,7 +713,7 @@ impl GroupsPage {
         let card = style::card(cx).rounded(px(6.)).mb(px(12.)).flex().items_center();
         Some(
             card.child(div().flex_none().w(px(3.)).h(px(32.)).rounded(px(1.5)).bg(Colors::of(cx).accent))
-                .child(div().flex_1().min_w_0().ml(px(11.)).mr(px(10.)).my(px(8.)).child(texts.shortcut_ready(&name)))
+                .child(div().flex_1().min_w_0().ml(px(11.)).mr(px(10.)).my(px(8.)).child(style::readable("shortcut-ready", texts.shortcut_ready(&name))))
                 .child(
                     Button::new("open-shortcuts")
                         .outline()

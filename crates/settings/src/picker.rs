@@ -146,7 +146,7 @@ impl Render for Picker {
         self.search.update(cx, |search, cx| search.set_placeholder(texts.search_apps(), window, cx));
         let heading = texts.add_apps_to(&self.group.name);
         let apps = if self.rows.is_empty() && !self.loading {
-            let text = div().text_center().text_color(cx.theme().muted_foreground).child(texts.app_not_found());
+            let text = div().text_center().text_color(cx.theme().muted_foreground).child(style::readable("not-found", texts.app_not_found()));
             div().p(px(20.)).h(px(340.)).flex_shrink_1().flex().items_center().justify_center().child(text).into_any_element()
         } else {
             // 有上百個 App，只做看得見的列；圖示也因此只載入看得見的。
@@ -175,7 +175,7 @@ impl Render for Picker {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().child(small(self.list.note(), cx)))
+            .child(div().flex_1().child(style::small_readable("note", self.list.note(), cx)))
             .child(Button::new("cancel").outline().label(texts.cancel()).on_click(cx.listener(|picker, _, _, cx| picker.close(Vec::new(), cx))))
             .child(
                 Button::new("add")
@@ -207,7 +207,7 @@ impl Render for Picker {
                     .px(px(16.))
                     .pt(px(16.))
                     .pb(px(10.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).mb(px(8.)).truncate().child(heading))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).mb(px(8.)).child(style::readable("picker-title", heading).truncate()))
                     .child(Input::new(&self.search).aria_label(texts.search_apps())),
             )
             .child(apps)

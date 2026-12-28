@@ -690,6 +690,16 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
     assert_eq!(tab_order(&mut ui), ["Google Chrome", "下一步", "瀏覽器"]);
 }
 
+#[gpui_kit::test]
+fn plain_texts_can_be_read_by_assistive_technology(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(r#"{ "groups": [] }"#));
+    let texts = Texts::current();
+    assert_eq!(ui.find("no-groups").value().map(str::to_string), Some(texts.no_groups()));
+    ui.go_to(Page::General);
+    let hint = gpui_kit::SharedString::from(format!("hint-{}", texts.auto_start()));
+    assert_eq!(ui.find(hint).value().map(str::to_string), Some(texts.auto_start_hint()));
+}
+
 /* ---------- 視窗 ---------- */
 
 #[gpui_kit::test]

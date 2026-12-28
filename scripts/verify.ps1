@@ -17,101 +17,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class PopVerify {
-    [StructLayout(LayoutKind.Sequential)] struct Mouse { public int X, Y; public uint Data, Flags, Time; public IntPtr Extra; }
-    [StructLayout(LayoutKind.Sequential)] struct Input { public int Type; public Mouse Mouse; }
-    [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
-    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long point);
-    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
-    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
-    [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
-    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
-    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
-    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr handle, int index, System.Text.StringBuilder text, int size, IntPtr needed);
-    static string NameOf(IntPtr desktop) { var name = new System.Text.StringBuilder(256); GetUserObjectInformation(desktop, 2, name, 512, IntPtr.Zero); return name.ToString(); }
-    // 只有在使用者看得到的桌面上才送按鍵與滑鼠，否則會送到使用者正在用的程式。
-    public static bool OnScreen() {
-        IntPtr input = OpenInputDesktop(0, false, 1);
-        if (input == IntPtr.Zero) return false;
-        try { return NameOf(input) == NameOf(GetThreadDesktop(GetCurrentThreadId())); } finally { CloseDesktop(input); }
-    }
-    public static void Key(byte key, byte scan, uint flags) { if (OnScreen()) keybd_event(key, scan, flags, UIntPtr.Zero); }
-    public static void SetCursor(int x, int y) { if (OnScreen()) SetCursorPos(x, y); }
-    // Windows 的選單：打勾的狀態向它的視窗問，選項目用送給它的訊息，不受滑鼠影響。
-    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
-    [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr menu, uint item, System.Text.StringBuilder text, int size, uint flags);
-    static int Position(IntPtr menu, string name) {
-        for (int i = GetMenuItemCount(menu) - 1; i >= 0; i--) {
-            var text = new System.Text.StringBuilder(256); GetMenuString(menu, (uint)i, text, text.Capacity, 0x400);
-            if (text.ToString().Split('\t')[0] == name) return i;
-        }
-        return -1;
-    }
-    public static bool MenuChecked(IntPtr window, string name) {
-        IntPtr menu = SendMessage(window, 0x1E1, IntPtr.Zero, IntPtr.Zero);
-        int at = Position(menu, name);
-        return at >= 0 && (GetMenuState(menu, (uint)at, 0x400) & 8) != 0;
-    }
-    public static bool MenuChoose(IntPtr window, string name) {
-        int at = Position(SendMessage(window, 0x1E1, IntPtr.Zero, IntPtr.Zero), name);
-        if (at < 0) return false;
-        SendMessage(window, 0x1E5, new IntPtr(at), IntPtr.Zero);
-        PostMessage(window, 0x100, new IntPtr(13), IntPtr.Zero);
-        return true;
-    }
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
-    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
-    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
-    // 7 是最小化，而且不讓別的視窗變成前景。
-    public static bool Minimize(IntPtr window) { return ShowWindowAsync(window, 7); }
-    // 以隱藏方式啟動的程序，第一次 ShowWindow 會被啟動設定換成隱藏；SetWindowPos 不受影響。
-    public static bool Reveal(IntPtr window) { return SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x40); }
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
-    public static string Describe(IntPtr window) {
-        uint process; GetWindowThreadProcessId(window, out process);
-        var name = new System.Text.StringBuilder(256); GetClassName(window, name, name.Capacity);
-        return "程序 " + process + "，類別 " + name;
-    }
-    public static IntPtr WindowAt(int x, int y) { return WindowFromPoint(((long)y << 32) | (uint)x); }
-    public static int ProcessAt(int x, int y) { uint process; GetWindowThreadProcessId(WindowAt(x, y), out process); return (int)process; }
-    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
-    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
-    public static double IdleSeconds() {
-        var info = new LastInput { Size = 8 }; GetLastInputInfo(ref info);
-        return unchecked((uint)Environment.TickCount - info.Time) / 1000.0;
-    }
-    // 2 全螢幕程式、3 全螢幕遊戲、4 簡報模式；用手把玩遊戲或看影片時沒有鍵盤滑鼠輸入，只看閒置會誤判。
-    [DllImport("shell32.dll", PreserveSig = false)] static extern void SHQueryUserNotificationState(out int state);
-    public static bool FullScreen() { int state; SHQueryUserNotificationState(out state); return state >= 2 && state <= 4; }
-    // 移動和點擊一次送出，中間不會插進使用者的滑鼠動作，才不會點到別的地方。
-    public static void Click(int x, int y) { Send(x, y, 0x2, 0x4); }
-    public static void RightClick(int x, int y) { Send(x, y, 0x8, 0x10); }
-    public static void MiddleClick(int x, int y) { Send(x, y, 0x20, 0x40); }
-    public static void MoveTo(int x, int y) { Send(x, y); }
-    static void Send(int x, int y, params uint[] buttons) {
-        if (!OnScreen()) return;
-        const uint Absolute = 0x1 | 0x4000 | 0x8000;
-        int left = GetSystemMetrics(76), top = GetSystemMetrics(77), width = GetSystemMetrics(78), height = GetSystemMetrics(79);
-        int px = (int)(((x - left) * 65535L + width / 2) / (width - 1)), py = (int)(((y - top) * 65535L + height / 2) / (height - 1));
-        var inputs = new Input[buttons.Length + 1];
-        for (int i = 0; i < inputs.Length; i++) inputs[i].Mouse = new Mouse { X = px, Y = py, Flags = Absolute | (i == 0 ? 0 : buttons[i - 1]) };
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
-    }
-}
-'@
-$null = [PopVerify]::SetThreadDpiAwarenessContext([IntPtr]-4)
+. (Join-Path $PSScriptRoot 'verify-common.ps1')
 
 if ($ClickTarget) {
     $form = New-Object Windows.Forms.Form -Property @{ Text = 'TaskbarPop 檢查'; TopMost = $true; StartPosition = 'Manual'; Left = 60; Top = 60; Width = 260; Height = 160 }
@@ -134,25 +40,6 @@ $temp = Join-Path ([IO.Path]::GetTempPath()) "taskbarpop-verify-$([guid]::NewGui
 $trace = Join-Path $temp 'trace.log'
 $script:failed = 0
 
-function Check([string]$name, [bool]$ok, [string]$detail = '') {
-    if (-not $ok) { $script:failed++ }
-    Write-Host ("{0} {1} {2}" -f $(if ($ok) { '[通過]' } else { '[失敗]' }), $name, $detail)
-}
-function Wait-Until([scriptblock]$condition, [int]$ms = 5000) {
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    while ($watch.ElapsedMilliseconds -lt $ms) {
-        if (& $condition) { return $true }
-        Start-Sleep -Milliseconds 15
-    }
-    $false
-}
-# 真的開始功能表裡的檔名與雜湊；用暫存資料夾執行時完全不能碰它。
-function Get-StartMenu {
-    $folder = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\TaskbarPop'
-    if (-not (Test-Path $folder)) { return '沒有這個資料夾' }
-    @(Get-ChildItem $folder -Recurse -Force -File | Sort-Object FullName | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n"
-}
-function Start-Pop([string[]]$arguments) { Start-Process $Exe -ArgumentList $arguments -PassThru }
 function Find-Pop([string]$name) {
     $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty), "TaskbarPop - $name"
     [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $condition)
@@ -179,20 +66,7 @@ function Close-Pop([string]$name) {
 function Wait-Closed([string]$name) { Wait-Until { -not (Find-Pop $name) } }
 function Get-Trace([string]$pattern) { if (Test-Path $trace) { @(Get-Content $trace -Encoding UTF8 | Where-Object { $_ -match $pattern }) } }
 function Get-Number([string]$line, [string]$name) { [double]([regex]::Match($line, "(?:^| )$name=([\d.]+)").Groups[1].Value) }
-function Get-Resident { @(Get-Process TaskbarPop -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe }) }
-function Get-SettingsProcess { @(Get-Process TaskbarPopSettings -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path (Split-Path $Exe) 'TaskbarPopSettings.exe') }) }
 function Write-Settings([string]$json) { [IO.File]::WriteAllText((Join-Path $temp 'settings.json'), $json) }
-function Get-Menu {
-    $process = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty), (Get-Resident)[0].Id
-    $class = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ClassNameProperty), '#32768'
-    [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', (New-Object Windows.Automation.AndCondition $process, $class))
-}
-# 選單可能剛好關閉，查不到時當成沒有。
-function Get-MenuItems {
-    $menuItem = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::MenuItem)
-    try { $menu = Get-Menu; if ($menu) { $menu.FindAll('Descendants', $menuItem) } } catch [Windows.Automation.ElementNotAvailableException] { }
-}
-function Select-MenuItem([string]$name) { $menu = Get-Menu; $menu -and [PopVerify]::MenuChoose([IntPtr]$menu.Current.NativeWindowHandle, $name) }
 # 在第一個 App 上按選單鍵；按鍵會送到前景視窗，確定是自己的才送。
 function Open-Menu([string]$name) {
     $window = Find-Pop $name
@@ -202,7 +76,7 @@ function Open-Menu([string]$name) {
     [PopVerify]::Key(93, 0, 3)
     Wait-Until { @(Get-MenuItems).Count -gt 0 }
 }
-function Get-Checked { $menu = Get-Menu; @('圓形底', '扇形底板', '只有圖示' | Where-Object { $menu -and [PopVerify]::MenuChecked([IntPtr]$menu.Current.NativeWindowHandle, $_) }) -join ',' }
+function Get-Checked { $menu = Get-Menu; @('圓形底', '扇形底板', '只有圖示' | Where-Object { $menu -ne [IntPtr]::Zero -and [PopVerify]::MenuChecked($menu, $_) }) -join ',' }
 function Write-Groups([string[]]$names, [object[]]$more = @()) {
     $items = $names | ForEach-Object {
         $cmd = Join-Path $temp "$_.cmd"
@@ -309,11 +183,7 @@ function Invoke-Probe([switch]$Enter, [switch]$Shift, [scriptblock]$Mouse = { pa
 }
 
 # 還沒建立暫存資料夾、改環境變數或啟動程式，等不到就直接離開。
-Write-Host '等電腦閒置 10 秒、前景也不是全螢幕程式（最多等 5 分鐘）'
-if ([PopVerify]::OnScreen() -and -not (Wait-Until { [PopVerify]::IdleSeconds() -ge 10 -and -not [PopVerify]::FullScreen() } 300000)) {
-    Write-Host '有人在用電腦，這次沒有執行檢查。'
-    exit 2
-}
+Wait-Idle
 $null = New-Item -ItemType Directory $temp
 # 語言固定用繁體中文，比對的文字才不會跟著電腦的語言變。
 Write-Settings '{ "language": "zh-Hant" }'
@@ -495,8 +365,7 @@ try {
         if (-not (Wait-Until { @(Get-MenuItems).Count -gt 0 })) { return $false }
         # 選單剛出現就選，收合會掉格；人的手沒這麼快，所以停一下再選。
         Start-Sleep -Milliseconds 300
-        $menu = @(Get-MenuItems)
-        $script:menuNames = @($menu | ForEach-Object { $_.Current.Name }) -join ','
+        $script:menuNames = @(Get-MenuItems) -join ','
         if ($script:menuNames -cne '開新視窗,以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…') { return $false }
         $null = Select-MenuItem '開新視窗'
         Wait-Closed '開發'
@@ -528,7 +397,7 @@ try {
     Write-Settings $settings
     $null = Open-Pop '開發' { $null = Start-Pop '--group', 'dev' }
     if (Open-Menu '開發') {
-        $names = @(Get-MenuItems | ForEach-Object { $_.Current.Name }) -join ','
+        $names = @(Get-MenuItems) -join ','
         Check '選單有系統管理員身分的兩項、三種風格與設定' ($names -ceq '以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…') $names
         $null = Select-MenuItem '圓形底'
         $menuClosed = Wait-Until { @(Get-MenuItems).Count -eq 0 }

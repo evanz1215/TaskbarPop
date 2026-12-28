@@ -22,7 +22,7 @@ use crate::icons::{Icons, app_picture, group_tile};
 use crate::outside::{Open, Outside};
 use crate::picker::overlay;
 use crate::session::{Created, Event, Notice, Session};
-use crate::style::{self, Colors, small};
+use crate::style::{self, Colors};
 
 const STEPS: i32 = 3;
 
@@ -404,7 +404,7 @@ impl Welcome {
         if self.categories.is_empty() {
             let texts = Texts::current();
             let text = if self.installed.is_none() { texts.looking_for_apps() } else { texts.nothing_to_suggest() };
-            let text = div().text_center().text_color(cx.theme().muted_foreground).child(text);
+            let text = div().text_center().text_color(cx.theme().muted_foreground).child(style::readable("no-apps", text));
             return div().size_full().flex().items_center().justify_center().p(px(20.)).child(text).into_any_element();
         }
         let list: Vec<_> = (0..self.categories.len()).map(|at| self.category(at, cx)).collect();
@@ -433,8 +433,8 @@ impl Welcome {
             .items_center()
             .gap(px(12.))
             .child(group_tile(&self.icons, &entry.group, cx))
-            .child(div().flex_1().min_w_0().min_h(px(34.)).flex().items_center().font_weight(FontWeight::SEMIBOLD).child(entry.group.name.clone()))
-            .child(div().id(("status", at)).role(Role::Label).aria_label(status.clone()).child(small(status, cx)))
+            .child(div().flex_1().min_w_0().min_h(px(34.)).flex().items_center().font_weight(FontWeight::SEMIBOLD).child(style::readable(("name", at), entry.group.name.clone())))
+            .child(style::small_readable(("status", at), status, cx))
             .children(button)
     }
 
@@ -485,9 +485,9 @@ impl Render for Welcome {
             .px(px(20.))
             .pt(px(16.))
             .pb(px(12.))
-            .child(small(texts.step_of(self.step, STEPS), cx))
+            .child(style::small_readable("step", texts.step_of(self.step, STEPS), cx))
             .child(heading)
-            .children(self.hint(texts, cx).map(|hint| div().mt(px(6.)).child(hint)))
+            .children(self.hint(texts, cx).map(|hint| style::readable("welcome-hint", hint).mt(px(6.))))
             .child(live);
         let step = match self.step {
             1 => self.choose_step(cx),
