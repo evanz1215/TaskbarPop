@@ -1,6 +1,7 @@
 //! 常駐程式與設定視窗共用的 Windows 功能。
 
 pub mod app_catalog;
+pub mod appearance;
 pub mod auto_start;
 pub mod com;
 pub mod custom_icons;
