@@ -18,11 +18,14 @@ internal static class UpdateInstaller
     /// </summary>
     public static bool IsReplacingFiles() => IsReplacingFiles(SetupMutex, AppPaths.OldAppFolder);
 
-    internal static bool IsReplacingFiles(string setupMutex, string oldApp)
+    // 先看資料夾：平常沒有它，不用再查互斥鎖。
+    internal static bool IsReplacingFiles(string setupMutex, string oldApp) => Directory.Exists(oldApp) && IsRunning(setupMutex);
+
+    /// <summary>安裝檔正在執行，不管它換檔案了沒有。</summary>
+    public static bool IsRunning() => IsRunning(SetupMutex);
+
+    internal static bool IsRunning(string setupMutex)
     {
-        // 先看資料夾：平常沒有它，不用再查互斥鎖。
-        if (!Directory.Exists(oldApp))
-            return false;
         try
         {
             if (!Mutex.TryOpenExisting(setupMutex, out var mutex))

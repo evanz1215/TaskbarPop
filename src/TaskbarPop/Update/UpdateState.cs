@@ -78,10 +78,43 @@ internal sealed record UpdateState
         }
     }
 
-    /// <summary>給設定視窗用：寫的程序已經不在時，檢查中與下載中當成沒有在做。</summary>
-    /// <param name="isRunning">測試用。</param>
-    public UpdateState IfWriterIsGone(Func<int, bool>? isRunning = null) =>
-        Status is UpdateStatus.Checking or UpdateStatus.Downloading && !(isRunning ?? IsRunning)(ProcessId) ? WithoutWork() : this;
+    /// <summary>
+    /// 給設定視窗用：寫的程序已經不在時，檢查中與下載中當成沒有在做；安裝中要等安裝檔也結束了，才看有沒有裝好。
+    /// 參數都是測試用的，預設是這台電腦實際的情況。
+    /// </summary>
+    /// <param name="isRunning">這個編號的程序還在，而且是同一個程式。</param>
+    /// <param name="isSetupRunning">安裝檔正在執行。</param>
+    /// <param name="isInstallIncomplete">有安裝檔留下的舊程式。</param>
+    /// <param name="currentVersion">執行中的程式的版本。</param>
+    public UpdateState IfWriterIsGone(
+        Func<int, bool>? isRunning = null, Func<bool>? isSetupRunning = null, Func<bool>? isInstallIncomplete = null, string? currentVersion = null)
+    {
+        if (Status is not (UpdateStatus.Checking or UpdateStatus.Downloading or UpdateStatus.Installing) || (isRunning ?? IsRunning)(ProcessId))
+            return this;
+        if (Status != UpdateStatus.Installing)
+            return WithoutWork();
+        // 安裝檔結束前還會刪舊程式，所以要先確定它不在了，再看舊程式。
+        if ((isSetupRunning ?? UpdateInstaller.IsRunning)())
+            return this;
+        return AfterInstall(currentVersion ?? UpdateVersion.Current, (isInstallIncomplete ?? (() => UpdateFiles.ForCurrentUser().IsInstallIncomplete))());
+    }
+
+    /// <summary>照執行中的版本與有沒有留下舊程式，判斷上次的安裝有沒有裝好。</summary>
+    /// <param name="isIncomplete">安裝檔留下的舊程式還在。</param>
+    public UpdateState AfterInstall(string currentVersion, bool isIncomplete)
+    {
+        if (Manifest is null)
+            return this;
+        var reached = !UpdateVersion.IsNewer(Manifest.Version, currentVersion);
+        // 不是由背景程式開始的安裝也可能已經換到這一版，例如使用者自己執行了安裝檔。
+        if (reached && !(isIncomplete && Status is UpdateStatus.Installing or UpdateStatus.InstallFailed))
+            return UpToDate(LastChecked);
+        return Status == UpdateStatus.Installing ? WithFailedInstall() : this;
+    }
+
+    public static UpdateState UpToDate(DateTimeOffset? lastChecked) => new() { Status = UpdateStatus.UpToDate, LastChecked = lastChecked };
+
+    public UpdateState WithFailedInstall() => this with { Status = UpdateStatus.InstallFailed, WaitsForNextCheck = true, OpenSettings = false };
 
     /// <summary>檢查中與下載中換成還沒開始做的狀態。</summary>
     public UpdateState WithoutWork() => Status is not (UpdateStatus.Checking or UpdateStatus.Downloading) ? this : this with

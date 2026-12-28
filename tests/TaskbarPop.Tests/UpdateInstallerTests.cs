@@ -54,6 +54,7 @@ public partial class UpdateInstallerTests
             Directory.CreateDirectory(temp.File("app-old"));
 
         Assert.Equal(expected, UpdateInstaller.IsReplacingFiles(name, temp.File("app-old")));
+        Assert.Equal(setupRuns, UpdateInstaller.IsRunning(name));
     }
 
     [Fact]

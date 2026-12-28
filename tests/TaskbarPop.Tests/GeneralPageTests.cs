@@ -24,6 +24,8 @@ public sealed class GeneralPageTests : IDisposable
     private readonly List<(string Name, string Page)> _opened = [];
     private Task<bool> _answer = Task.FromResult(true);
     private string? _openProblem;
+    // null 時照這台電腦實際的情況。
+    private Func<UpdateState, UpdateState>? _checkWriter;
     private SettingsFiles _files;
     private readonly string _root = $@"Software\TaskbarPop-test-{Guid.NewGuid():N}";
     private readonly string? _before = Environment.GetEnvironmentVariable(AppPaths.HomeVariable);
@@ -61,7 +63,7 @@ public sealed class GeneralPageTests : IDisposable
                 {
                     _opened.Add((name, address.AbsoluteUri));
                     return _openProblem;
-                }));
+                }), _checkWriter);
         try { test(page, (ToggleButton)page.FindName("AutoStartSwitch")); }
         finally
         {
@@ -248,6 +250,64 @@ public sealed class GeneralPageTests : IDisposable
             SettingsScreen.Click(more);
             Assert.Equal([(link, address!)], _opened);
         });
+    }
+
+    /// <summary>停在安裝中的狀態檔，寫的程序已經不在；回傳檔案的內容。</summary>
+    private string WriteUnfinishedInstall()
+    {
+        new UpdateState
+        {
+            Status = UpdateStatus.Installing, LastChecked = CheckedAt, InstallAttempts = 1,
+            Manifest = new UpdateManifest("9.9.9", 2_000_000, new string('a', 64), "AAAA"),
+        }.Write(_files.UpdateState!);
+        var own = $"\"processId\":{Environment.ProcessId}";
+        var content = File.ReadAllText(_files.UpdateState!);
+        Assert.Contains(own, content);
+        content = content.Replace(own, "\"processId\":-1");
+        File.WriteAllText(_files.UpdateState!, content);
+        return content;
+    }
+
+    private static (string Text, object Button, bool Works, object? Link, Visibility) Shown(GeneralPage page)
+    {
+        var (button, link) = (Find<Button>(page, "UpdateButton"), Find<Button>(page, "UpdateLink"));
+        return (Find<TextBlock>(page, "StatusText").Text, button.Content, button.IsEnabled, link.Content, link.Visibility);
+    }
+
+    [Fact]
+    public void Install_that_nobody_is_doing_any_more_is_shown_as_failed_without_writing()
+    {
+        var content = WriteUnfinishedInstall();
+        Run((page, _) =>
+        {
+            Assert.Equal(("9.9.9 沒有裝好。", "再試一次", true, "手動下載", Visibility.Visible), Shown(page));
+            SettingsScreen.Click(Find<Button>(page, "UpdateButton"));
+            Assert.Equal([PopRequest.UpdateNow], _sent);
+        });
+        Assert.Equal(content, File.ReadAllText(_files.UpdateState!));
+    }
+
+    [Fact]
+    public void Install_is_looked_at_again_until_setup_is_gone()
+    {
+        var content = WriteUnfinishedInstall();
+        var (setupRuns, looks) = (true, 0);
+        _checkWriter = state =>
+        {
+            looks++;
+            return state.IfWriterIsGone(_ => false, () => setupRuns, () => false, "1.0.0");
+        };
+        Run((page, _) =>
+        {
+            Ui.Until(() => looks >= 3, "一直再看");
+            Assert.Equal(("正在安裝 9.9.9…", "立即更新", false, null, Visibility.Collapsed), Shown(page));
+
+            // 狀態檔沒有變，要自己發現安裝檔結束了。
+            setupRuns = false;
+            Ui.Until(() => Find<Button>(page, "UpdateButton").IsEnabled, "安裝檔結束後可以再試一次");
+            Assert.Equal(("9.9.9 沒有裝好。", "再試一次", true, "手動下載", Visibility.Visible), Shown(page));
+        });
+        Assert.Equal(content, File.ReadAllText(_files.UpdateState!));
     }
 
     [Fact]

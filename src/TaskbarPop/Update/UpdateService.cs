@@ -233,17 +233,9 @@ internal sealed class UpdateService
         _loaded = true;
         var saved = ReadState();
         // 檔案可能被改過，簽章不對就整份不相信。
-        var state = saved.Manifest is { } signed && !signed.IsSigned(_publicKey) ? new UpdateState() : saved.WithoutWork();
-        var incomplete = _files.IsInstallIncomplete;
-        if (state.Manifest is { } manifest)
-        {
-            var reached = !UpdateVersion.IsNewer(manifest.Version, _currentVersion);
-            // 不是由這裡開始的安裝也可能已經換到這一版，例如使用者自己執行了安裝檔。
-            if (reached && !(incomplete && state.Status is UpdateStatus.Installing or UpdateStatus.InstallFailed))
-                state = UpToDate(state.LastChecked);
-            else if (state.Status == UpdateStatus.Installing)
-                state = InstallFailed(state);
-        }
+        var state = saved.Manifest is { } signed && !signed.IsSigned(_publicKey)
+            ? new UpdateState()
+            : saved.WithoutWork().AfterInstall(_currentVersion, _files.IsInstallIncomplete);
         var openSettings = saved.OpenSettings && saved.Status == UpdateStatus.Installing;
         if (state != saved)
             Save(state);
@@ -347,7 +339,7 @@ internal sealed class UpdateService
         // 已經是這一版，但是上次沒有裝完，要再裝一次才會好。
         var unfinished = sameVersion && before.Status == UpdateStatus.InstallFailed && _files.IsInstallIncomplete;
         if (!UpdateVersion.IsNewer(found.Version, _currentVersion) && !unfinished)
-            return UpToDate(null);
+            return UpdateState.UpToDate(null);
         var next = found == before.Manifest
             ? before
             : (sameVersion ? before : new UpdateState()) with { Status = UpdateStatus.Available, Manifest = found };
@@ -466,15 +458,10 @@ internal sealed class UpdateService
 
     private void FinishFailedInstall(bool byUser)
     {
-        Save(InstallFailed(_state));
+        Save(_state.WithFailedInstall());
         if (byUser)
             _openSettings();
     }
-
-    private static UpdateState UpToDate(DateTimeOffset? lastChecked) => new() { Status = UpdateStatus.UpToDate, LastChecked = lastChecked };
-
-    private static UpdateState InstallFailed(UpdateState state) =>
-        state with { Status = UpdateStatus.InstallFailed, WaitsForNextCheck = true, OpenSettings = false };
 
     private UpdateState DownloadFailed(UpdateState state) => state with
     {

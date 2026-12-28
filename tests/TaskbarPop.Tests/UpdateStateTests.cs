@@ -67,7 +67,6 @@ public class UpdateStateTests
     [InlineData("Checking", false, false, "None")]
     [InlineData("Checking", false, true, "UpToDate")]
     [InlineData("Downloading", true, true, "Available")]
-    [InlineData("Installing", true, true, "Installing")]
     [InlineData("Ready", true, true, "Ready")]
     [InlineData("CheckFailed", false, true, "CheckFailed")]
     public void Work_stops_when_the_program_that_wrote_it_is_gone(string status, bool hasManifest, bool hasChecked, string expected)
@@ -79,6 +78,36 @@ public class UpdateStateTests
 
         Assert.Equal(expected, state.IfWriterIsGone(id => id != 1234).Status.ToString());
         Assert.Equal(state, state.IfWriterIsGone(id => id == 1234));
+    }
+
+    [Theory]
+    [InlineData(true, false, "1.0.0", true, "Installing")]
+    [InlineData(true, false, "1.1.0", false, "Installing")]
+    [InlineData(false, true, "1.0.0", false, "Installing")]
+    [InlineData(false, true, "1.0.0", true, "Installing")]
+    [InlineData(false, true, "1.1.0", false, "Installing")]
+    [InlineData(false, true, "1.1.0", true, "Installing")]
+    [InlineData(false, false, "1.0.0", false, "InstallFailed")]
+    [InlineData(false, false, "1.0.0", true, "InstallFailed")]
+    [InlineData(false, false, "1.1.0", true, "InstallFailed")]
+    [InlineData(false, false, "1.1.0", false, "UpToDate")]
+    [InlineData(false, false, "1.2.0", false, "UpToDate")]
+    public void Install_has_a_result_only_when_the_writer_and_setup_are_gone(
+        bool writerRuns, bool setupRuns, string currentVersion, bool oldAppExists, string expected)
+    {
+        var state = new UpdateState
+        {
+            Status = UpdateStatus.Installing, Manifest = Manifest, LastChecked = Noon, InstallAttempts = 1, OpenSettings = true, ProcessId = 1234,
+        };
+
+        var shown = state.IfWriterIsGone(id => writerRuns && id == 1234, () => setupRuns, () => oldAppExists, currentVersion);
+
+        Assert.Equal(expected switch
+        {
+            "Installing" => state,
+            "InstallFailed" => state with { Status = UpdateStatus.InstallFailed, WaitsForNextCheck = true, OpenSettings = false },
+            _ => new UpdateState { Status = UpdateStatus.UpToDate, LastChecked = Noon },
+        }, shown);
     }
 
     [Fact]

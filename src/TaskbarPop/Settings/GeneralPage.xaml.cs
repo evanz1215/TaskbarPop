@@ -110,6 +110,7 @@ internal sealed partial class GeneralPage : UserControl, IDisposable
     private readonly AutoStart _autoStart;
     private readonly LookSettings _look;
     private readonly UpdateActions _updateActions;
+    private readonly Func<UpdateState, UpdateState> _checkWriter;
     // 沒有更新功能時是 null。
     private readonly FileWatch? _updateWatch;
     private readonly List<LanguageOption> _languages =
@@ -126,12 +127,15 @@ internal sealed partial class GeneralPage : UserControl, IDisposable
     private bool _focusDue;
     private bool _disposed;
 
+    /// <param name="checkWriter">測試用；預設照寫狀態的程序與安裝檔實際的情況。</param>
     public GeneralPage(
-        GroupsSession session, SettingsFiles files, AutoStart autoStart, LookSettings look, LiveTexts texts, UpdateActions updateActions)
+        GroupsSession session, SettingsFiles files, AutoStart autoStart, LookSettings look, LiveTexts texts, UpdateActions updateActions,
+        Func<UpdateState, UpdateState>? checkWriter = null)
     {
         DataContext = texts;
         InitializeComponent();
         (_files, _autoStart, _look, _updateActions) = (files, autoStart, look, updateActions);
+        _checkWriter = checkWriter ?? (state => state.IfWriterIsGone());
         if (files.UpdateState is { } state)
             _updateWatch = new FileWatch(state, RefreshUpdate);
         else
@@ -261,9 +265,11 @@ internal sealed partial class GeneralPage : UserControl, IDisposable
         if (_updateWatch is null || _disposed)
             return;
         var before = _updateLook is null ? (UpdateStatus?)null : _update.Status;
-        if (UpdateState.TryRead(_files.UpdateState!) is { } now)
-            _update = now.IfWriterIsGone();
-        else
+        var now = UpdateState.TryRead(_files.UpdateState!);
+        if (now is not null)
+            _update = _checkWriter(now);
+        // 安裝檔與寫狀態的程序結束時，狀態檔不一定會變。
+        if (now is null || _update.Status == UpdateStatus.Installing)
             _updateWatch.TryAgainLater();
 
         _updateLook = UpdateLook.For(_update, _look.Current.AutoUpdate == AutoUpdateChoice.On, Texts.Current);
