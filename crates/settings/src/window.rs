@@ -72,22 +72,24 @@ pub struct Setup {
 }
 
 pub struct SettingsWindow {
-    session: Entity<Session>,
-    look: Entity<LookSettings>,
+    pub session: Entity<Session>,
+    pub look: Entity<LookSettings>,
     icons: Entity<Icons>,
     outside: Outside,
     page: Page,
     nav_focus: [FocusHandle; 3],
-    groups_page: Entity<GroupsPage>,
-    look_page: Entity<LookPage>,
+    pub groups_page: Entity<GroupsPage>,
+    pub look_page: Entity<LookPage>,
     general_page: Entity<GeneralPage>,
     pub welcome: Option<Entity<Welcome>>,
     is_foreground: Rc<dyn Fn(&App) -> bool>,
     picker: Option<Entity<Picker>>,
-    notice: Option<Notice>,
+    pub notice: Option<Notice>,
     notice_timer: Option<Task<()>>,
     watches: Vec<Watch>,
     texts: Texts,
+    /// 視窗在 Windows 裡的代號，測試時沒有。
+    handle: Option<isize>,
 }
 
 impl SettingsWindow {
@@ -99,14 +101,16 @@ impl SettingsWindow {
         let look = cx.new(|cx| LookSettings::new(setup.files.settings.clone(), cx));
         let settings = look.read(cx).current();
         Texts::use_language(settings.language);
-        style::apply(settings.theme, cx);
+        style::apply(settings.theme, handle, cx);
         let session = cx.new(|_| Session::new(setup.files.clone(), setup.taskbar, is_foreground.clone()));
         let icons = cx.new(|_| Icons::new(setup.shell.clone()));
         cx.subscribe_in(&session, window, Self::on_session).detach();
         cx.subscribe_in(&look, window, Self::on_look_changed).detach();
         cx.observe_window_activation(window, Self::on_activation).detach();
+        // Windows 的深淺色改變時，畫面元件會自己改標題列，要換回使用者選的。
+        cx.observe_window_appearance(window, |this, _, cx| style::apply(this.look.read(cx).current().theme, this.handle, cx)).detach();
         let look_page = cx.new(|cx| LookPage::new(session.clone(), look.clone(), setup.shell.clone(), cx));
-        let watches = Self::watch_registry(&setup.keys, &session, &look, &look_page, cx);
+        let watches = Self::watch_registry(&setup.keys, &session, &look, &look_page, handle, cx);
         session.update(cx, |session, cx| session.open(cx));
         let groups_page = cx.new(|cx| GroupsPage::new(session.clone(), icons.clone(), setup.outside.clone(), window, cx));
         cx.subscribe_in(&groups_page, window, |this, _, event, window, cx| match event {
@@ -137,6 +141,7 @@ impl SettingsWindow {
             notice_timer: None,
             watches,
             texts: Texts::current(),
+            handle,
         };
         if setup.first_run {
             // 決定要不要歡迎畫面之後，別處可能剛好建立了檔案。
@@ -172,14 +177,14 @@ impl SettingsWindow {
     }
 
     /// 視窗開在旁邊時，在工作列或 Windows 設定裡改的也要馬上出現。
-    fn watch_registry(keys: &Keys, session: &Entity<Session>, look: &Entity<LookSettings>, look_page: &Entity<LookPage>, cx: &App) -> Vec<Watch> {
+    fn watch_registry(keys: &Keys, session: &Entity<Session>, look: &Entity<LookSettings>, look_page: &Entity<LookPage>, handle: Option<isize>, cx: &App) -> Vec<Watch> {
         let (session, look, look_page) = (session.downgrade(), look.downgrade(), look_page.downgrade());
         let taskband = Watch::registry(&keys.taskband, cx, move |cx| {
             let _ = session.update(cx, |session, cx| session.taskbar_changed(cx));
         });
         let theme = Watch::registry(&keys.theme, cx, move |cx| {
             if let Some(look) = look.upgrade() {
-                style::apply(look.read(cx).current().theme, cx);
+                style::apply(look.read(cx).current().theme, handle, cx);
             }
             let _ = look_page.update(cx, |page, cx| page.refresh(cx));
         });
@@ -195,7 +200,7 @@ impl SettingsWindow {
     pub fn reveal(&mut self, group: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         self.show_group(group, window, cx);
         // 在畫面更新途中換前景，Windows 會馬上送來通知，所以等這次更新結束。
-        let handle = window_handle::of(window).map(|window| window.0 as isize);
+        let handle = self.handle;
         let this = cx.weak_entity();
         window.defer(cx, move |window, cx| {
             window.activate_window();
@@ -265,7 +270,7 @@ impl SettingsWindow {
         let settings = look.read(cx).current();
         // 順序不能換：畫面與錯誤都從 Texts::current() 取文字，捷徑最後才處理。
         Texts::use_language(settings.language);
-        style::apply(settings.theme, cx);
+        style::apply(settings.theme, self.handle, cx);
         // 不能只看設定有沒有變：顯示錯誤訊息前也會重讀設定，語言可能已經先換了。
         if self.texts != Texts::current() {
             self.texts = Texts::current();
@@ -427,7 +432,8 @@ impl SettingsWindow {
                 Page::General => (texts.general_page(), '\u{E713}'),
             };
             let selected = self.page == page;
-            style::option(("page", at), name.clone(), at, PAGES.len(), selected, &self.nav_focus[at], cx)
+            let item = style::option(("page", at), name.clone(), at, PAGES.len(), selected, &self.nav_focus[at], cx);
+            style::on_press(item, cx.listener(move |this, _, window, cx| this.go_to(page, window, cx)))
                 .relative()
                 .h(px(38.))
                 .mb(px(2.))
@@ -436,7 +442,6 @@ impl SettingsWindow {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .on_click(cx.listener(move |this, _, window, cx| this.go_to(page, window, cx)))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     if let Some(to) = style::moved(&event.keystroke.key, at, PAGES.len()) {
                         cx.stop_propagation();

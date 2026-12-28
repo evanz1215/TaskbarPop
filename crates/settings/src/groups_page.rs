@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
@@ -58,18 +59,18 @@ pub struct GroupsPage {
     session: Entity<Session>,
     icons: Entity<Icons>,
     outside: Outside,
-    group_name: Entity<NameBox>,
+    pub group_name: Entity<NameBox>,
     group_focus: HashMap<String, FocusHandle>,
     shown_group: Option<String>,
     rows: Vec<Row>,
     add_app: FocusHandle,
     item_scroll: ScrollHandle,
     /// 拖曳中：從第幾列、要放到哪個空隙。
-    drag: Option<(usize, usize)>,
+    pub drag: Option<(usize, usize)>,
     pointer: Point<Pixels>,
     drag_scroll: Option<Task<()>>,
     /// 有檔案拖到右欄上方。
-    drop_hint: bool,
+    pub drop_hint: bool,
     browsing: Rc<Cell<bool>>,
 }
 
@@ -224,8 +225,10 @@ impl GroupsPage {
     }
 
     fn select_group(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.session.update(cx, |session, cx| session.select(id, cx));
-        self.redraw(window, cx);
+        if self.session.read(cx).selected_id() != Some(id) {
+            self.session.update(cx, |session, cx| session.select(id, cx));
+            self.redraw(window, cx);
+        }
         self.focus_selected_group(window, cx);
     }
 
@@ -376,11 +379,16 @@ impl GroupsPage {
         })
     }
 
-    fn group_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn group_list(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let texts = Texts::current();
         let session = self.session.read(cx);
         let (groups, selected) = (session.groups().clone(), session.selected_id().map(str::to_string));
         let count = groups.len();
+        // 資料變了到收到通知之間也可能重畫。
+        let focus: Vec<_> = groups
+            .iter()
+            .map(|group| self.group_focus.entry(group.id.clone()).or_insert_with(|| cx.focus_handle()).clone())
+            .collect();
         let rows: Vec<_> = groups
             .iter()
             .enumerate()
@@ -389,7 +397,8 @@ impl GroupsPage {
                 let apps = if group.items.is_empty() { texts.no_apps() } else { texts.app_count(group.items.len() as i32) };
                 let (id, groups) = (group.id.clone(), groups.clone());
                 let colors = Colors::of(cx);
-                style::option(("group", at), group.name.clone(), at, count, is_selected, &self.group_focus[&group.id], cx)
+                let row = style::option(("group", at), group.name.clone(), at, count, is_selected, &focus[at], cx);
+                style::on_press(row, cx.listener(move |page, _, window, cx| page.select_group(&id, window, cx)))
                     .aria_description(apps.clone())
                     .relative()
                     .flex()
@@ -399,7 +408,6 @@ impl GroupsPage {
                     .py(px(7.))
                     .mb(px(2.))
                     .rounded(px(6.))
-                    .on_click(cx.listener(move |page, _, window, cx| page.select_group(&id, window, cx)))
                     .on_key_down(cx.listener(move |page, event: &KeyDownEvent, window, cx| {
                         if let Some(to) = style::moved(&event.keystroke.key, at, groups.len()) {
                             cx.stop_propagation();
@@ -423,7 +431,6 @@ impl GroupsPage {
         let add = Button::new("new-group")
             .outline()
             .w_full()
-            .justify_start()
             .mt(px(6.))
             .accessibility_label(texts.new_group())
             .child(glyph_text('\u{E710}', texts.new_group()))
@@ -485,6 +492,7 @@ impl GroupsPage {
         row.name.update(cx, |name, _| name.set_label(texts.display_name()));
         let grip = div()
             .id(("grip", at))
+            .test_support()
             .role(Role::Button)
             .aria_label(texts.reorder(&item.name))
             .track_focus(&row.grip)
@@ -643,6 +651,7 @@ impl GroupsPage {
         });
         style::card(cx)
             .id("detail")
+            .test_support()
             .relative()
             .flex_1()
             .min_w_0()

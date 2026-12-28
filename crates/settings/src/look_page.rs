@@ -1,5 +1,6 @@
 //! 外觀頁：選風格、動畫手感與主題，選了就存，並在旁邊播給使用者看。
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::prelude::*;
@@ -163,8 +164,7 @@ impl LookPage {
             .when(checked, |this| {
                 this.bg(colors.accent).flex().items_center().justify_center().child(div().size(px(8.)).rounded_full().bg(colors.on_accent))
             });
-        div()
-            .id((id, at))
+        style::on_press(div().id((id, at)).test_support(), cx.listener(move |page, _, window, cx| page.choose(field, at, window, cx)))
             .role(Role::RadioButton)
             .aria_label(title.clone())
             .aria_description(hint.clone())
@@ -185,7 +185,6 @@ impl LookPage {
             .border_color(if checked { colors.accent } else { colors.card_border })
             .hover(move |style| style.bg(colors.hover))
             .focus_visible(move |style| style.border_color(colors.text))
-            .on_click(cx.listener(move |page, _, window, cx| page.choose(field, at, window, cx)))
             .on_key_down(cx.listener(move |page, event: &KeyDownEvent, window, cx| {
                 // 單選的習慣是方向鍵到底後繞回另一端。
                 let to = match event.keystroke.key.as_str() {

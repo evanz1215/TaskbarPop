@@ -232,7 +232,7 @@ impl GeneralPage {
 
     fn row(&self, title: String, hint: Option<String>, control: impl IntoElement, cx: &App) -> Div {
         let text = div().flex_1().min_w_0().child(title).children(hint.map(|hint| small(hint, cx)));
-        style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.)).child(text).child(control)
+        style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.)).child(text).child(div().flex_none().child(control))
     }
 
     fn update_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -299,6 +299,7 @@ impl Render for GeneralPage {
             div().child(auto).child(self.update_row(window, cx))
         });
         let rows = div()
+            .w_full()
             .child(self.row(texts.language_label(), Some(texts.language_hint()), language, cx))
             .child(self.row(texts.auto_start(), Some(texts.auto_start_hint()), auto_box.child(auto_switch), cx))
             .child(self.row(

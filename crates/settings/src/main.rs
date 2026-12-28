@@ -24,6 +24,8 @@ mod style;
 mod taskbar;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod ui_tests;
 mod update_look;
 mod watch;
 mod welcome;

@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::scroll::ScrollableElement;
@@ -93,7 +94,7 @@ pub struct Welcome {
     /// 有一組在等 Windows 確認，同時只能有一個請求。
     waiting: bool,
     auto_start_on: bool,
-    problem: String,
+    pub problem: String,
     problem_offers_folder: bool,
     /// 輔助工具要唸的步驟與標題，以及狀態。
     announced: String,
@@ -362,13 +363,14 @@ impl Welcome {
     fn category(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let category = &self.categories[index];
         let name = category.group.name.clone();
-        let whole = style::check_box(("category", index), name.clone(), category.is_checked(), &category.focus, cx)
-            .on_click(cx.listener(move |page, _, _, cx| {
-                let category = &mut page.categories[index];
-                let on = !category.is_checked();
-                category.checked.fill(on);
-                cx.notify();
-            }))
+        let whole = style::check_box(("category", index), name.clone(), category.is_checked(), &category.focus, cx);
+        let toggle = cx.listener(move |page: &mut Self, _: &(), _, cx| {
+            let category = &mut page.categories[index];
+            let on = !category.is_checked();
+            category.checked.fill(on);
+            cx.notify();
+        });
+        let whole = style::on_press(whole, toggle)
             .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()));
         let apps: Vec<_> = (0..category.group.items.len())
             .map(|at| {
@@ -376,16 +378,18 @@ impl Welcome {
                 let picture = app_picture(&self.icons, item, cx);
                 let name = div().flex_1().min_w_0().truncate().child(item.name.clone());
                 let full_name = item.name.clone();
-                style::check_box(("app", index * 100 + at), item.name.clone(), category.checked[at], &category.apps_focus[at], cx)
+                let toggle = cx.listener(move |page: &mut Self, _: &(), _, cx| {
+                    let category = &mut page.categories[index];
+                    category.checked[at] = !category.checked[at];
+                    category.current = at;
+                    cx.notify();
+                });
+                let focus = &category.apps_focus[at];
+                let checkbox = style::check_box(("app", index * 100 + at), item.name.clone(), category.checked[at], focus, cx);
+                style::on_press(checkbox, toggle)
                     // App 很多，所以按 Tab 只停一次，裡面用方向鍵移動。
                     .tab_stop(at == category.current)
                     .tooltip(move |window, cx| Tooltip::new(full_name.clone()).build(window, cx))
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        let category = &mut page.categories[index];
-                        category.checked[at] = !category.checked[at];
-                        category.current = at;
-                        cx.notify();
-                    }))
                     .w(relative(0.5))
                     .h(px(38.))
                     .on_key_down(cx.listener(move |page, event, window, cx| page.on_app_key(index, at, event, window, cx)))
@@ -466,6 +470,7 @@ impl Render for Welcome {
         let title = self.title(texts);
         let heading = div()
             .id("welcome-title")
+            .test_support()
             .role(Role::Heading)
             .aria_level(1)
             .aria_label(title.clone())

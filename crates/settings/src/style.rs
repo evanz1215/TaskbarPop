@@ -1,5 +1,8 @@
 //! 設定視窗的顏色與共用的小元件，照 Windows 11 的樣式。
 
+use std::rc::Rc;
+
+use gpui_kit::base::{ObservedElement, TestSupportExt};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
 use gpui_kit::prelude::*;
@@ -7,9 +10,17 @@ use gpui_kit::*;
 use taskbarpop_core::settings::Theme as Choice;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::appearance;
+use windows::Win32::Foundation::HWND;
+
+use crate::window_handle;
 
 /// 工作列上的群組圖示固定用這個底色，深淺色都一樣。
 pub const TILE: u32 = 0x2C2C2C;
+const LIGHT_BACKGROUND: u32 = 0xF3F3F3;
+const DARK_BACKGROUND: u32 = 0x202020;
+
+/// 測試時可以用識別碼找到的元件；平常就是原本的元件。
+pub type Observed = ObservedElement<Stateful<Div>>;
 
 #[derive(Clone, Copy)]
 pub struct Colors {
@@ -59,15 +70,18 @@ impl Colors {
     }
 }
 
-/// 照使用者選的主題與 Windows 的強調色設定所有元件的顏色。
-pub fn apply(choice: Choice, cx: &mut App) {
+/// 照使用者選的主題與 Windows 的強調色設定所有元件的顏色。window 是設定視窗的代號，測試時沒有。
+pub fn apply(choice: Choice, window: Option<isize>, cx: &mut App) {
     let dark = appearance::is_dark_window(choice);
+    if let Some(window) = window {
+        window_handle::color_title_bar(HWND(window as _), dark, if dark { DARK_BACKGROUND } else { LIGHT_BACKGROUND });
+    }
     let accent = accent(appearance::theme(choice).accent, dark);
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     Theme::update(cx, |theme| {
         let pick = |light, dark_value| color(if dark { dark_value } else { light });
         let c = &mut theme.colors;
-        c.background = pick(0xF3F3F3FF, 0x202020FF);
+        c.background = pick(LIGHT_BACKGROUND << 8 | 0xFF, DARK_BACKGROUND << 8 | 0xFF);
         c.foreground = pick(0x000000E4, 0xFFFFFFFF);
         c.muted_foreground = pick(0x0000009E, 0xFFFFFFC5);
         c.border = pick(0x00000019, 0xFFFFFF19);
@@ -88,7 +102,7 @@ pub fn apply(choice: Choice, cx: &mut App) {
         c.button_active = pick(0xF9F9F94D, 0xFFFFFF08);
         c.accent = pick(0x0000000A, 0xFFFFFF0F);
         c.accent_foreground = c.foreground;
-        c.ring = pick(0x000000E4, 0xFFFFFFFF);
+        c.ring = accent;
         c.link = accent;
         c.link_hover = accent;
         c.link_active = accent;
@@ -152,10 +166,11 @@ pub fn glyph_text(symbol: char, text: String) -> impl IntoElement {
 }
 
 /// 清單裡可以用上下鍵選的一項。焦點框和選取的樣子分開。
-pub fn option(id: impl Into<ElementId>, label: String, at: usize, count: usize, selected: bool, focus: &FocusHandle, cx: &App) -> Stateful<Div> {
+pub fn option(id: impl Into<ElementId>, label: String, at: usize, count: usize, selected: bool, focus: &FocusHandle, cx: &App) -> Observed {
     let colors = Colors::of(cx);
     div()
         .id(id)
+        .test_support()
         .role(Role::ListBoxOption)
         .aria_label(label)
         .aria_selected(selected)
@@ -184,7 +199,7 @@ pub fn moved(key: &str, at: usize, count: usize) -> Option<usize> {
 }
 
 /// 焦點由呼叫的人管理的勾選方塊，後面接著內容；內建的勾選方塊不能指定焦點。
-pub fn check_box(id: impl Into<ElementId>, label: String, checked: bool, focus: &FocusHandle, cx: &App) -> Stateful<Div> {
+pub fn check_box(id: impl Into<ElementId>, label: String, checked: bool, focus: &FocusHandle, cx: &App) -> Observed {
     let colors = Colors::of(cx);
     let mark = div()
         .flex_none()
@@ -198,6 +213,7 @@ pub fn check_box(id: impl Into<ElementId>, label: String, checked: bool, focus: 
         .when(checked, |this| this.bg(colors.accent).text_color(colors.on_accent).child(glyph('\u{E73E}').text_size(px(12.)).line_height(px(12.))));
     div()
         .id(id)
+        .test_support()
         .role(Role::CheckBox)
         .aria_label(label)
         .aria_toggled(if checked { Toggled::True } else { Toggled::False })
@@ -212,4 +228,13 @@ pub fn check_box(id: impl Into<ElementId>, label: String, checked: bool, focus: 
         .border_color(transparent_black())
         .focus_visible(move |style| style.border_color(colors.text))
         .child(mark)
+}
+
+/// 按下時要做的事。畫面元件處理輔助工具的「按下」時是模擬滑鼠點，捲到看不見的地方就點不到，所以另外直接處理。
+pub fn on_press(element: Observed, press: impl Fn(&(), &mut Window, &mut App) + 'static) -> Observed {
+    let press = Rc::new(press);
+    let by_tool = press.clone();
+    element
+        .on_click(move |_, window, cx| press(&(), window, cx))
+        .on_a11y_action(accesskit::Action::Click, move |_, window, cx| by_tool(&(), window, cx))
 }
