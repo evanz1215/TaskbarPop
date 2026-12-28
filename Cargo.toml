@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core"]
+members = ["crates/core", "crates/pop"]
 
 [workspace.package]
 version = "2.0.0"
@@ -8,9 +8,21 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[workspace.dependencies]
+taskbarpop-core = { path = "crates/core" }
+taskbarpop-pop = { path = "crates/pop" }
+windows = "=0.101.0"
+windows-core = "=0.101.0"
+
 [profile.release]
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
-panic = "unwind"
 strip = "symbols"
+
+# 每一格畫面都由它算，要快。
+[profile.release.package.taskbarpop-pop]
+opt-level = 3
+
+[profile.dev.package.taskbarpop-pop]
+opt-level = 2

@@ -1,0 +1,751 @@
+//! 視窗裡的內容：底板、項目、名稱，以及把動畫姿勢套上去。三種風格只差在底板與圖示大小。
+//! 時間都是秒，由呼叫的人提供。
+
+use std::sync::Arc;
+
+use taskbarpop_core::config::Item;
+use taskbarpop_core::layout::Point;
+use taskbarpop_core::settings::{Settings, Style, WhenRunning};
+use taskbarpop_core::spring::{self, Pose};
+use taskbarpop_core::texts::Texts;
+
+use crate::frame::{Frame, snap};
+use crate::parts::{self, DISC_SIDE, RADIUS};
+use crate::raster::{Bitmap, Canvas};
+use crate::text::Font;
+use crate::theme::{Color, PLATE_WIDTH, Palette, Theme};
+
+const HOVER_ZOOM: f64 = 1.12;
+const ZOOM_SECONDS: f64 = 0.12;
+const HINT_DELAY: f64 = 0.5;
+const DOT_RADIUS: f64 = 2.0;
+const RING_WIDTH: f64 = 2.0;
+/// 名稱和項目之間的距離。
+const TAG_GAP: f64 = 4.0;
+/// 完全透明的像素收不到滑鼠，所以墊一層看不出來的底。
+const HIT_AREA: u32 = 0x01000000;
+
+/// App 的圖示；pale 是幾乎全白，淺色底板上會看不清楚。
+#[derive(Debug)]
+pub struct Icon {
+    pub image: Bitmap,
+    pub pale: bool,
+}
+
+/// 項目平常與滑過時的底，None 代表沒有底；dot 是開著時的小點在項目中心下方多遠。
+struct Back {
+    normal: Option<Bitmap>,
+    hover: Option<Bitmap>,
+    ring: f64,
+    dot: f64,
+}
+
+struct Sprite {
+    name: String,
+    palette: Palette,
+    icon: Bitmap,
+    back: Arc<Back>,
+    running: bool,
+    hovered: bool,
+    zoom: f64,
+    zoom_from: f64,
+    zoom_started: f64,
+    /// 底、圖示、小點與外框疊好的樣子；有變動時才重畫。
+    drawn: Option<(bool, Bitmap)>,
+}
+
+/// 不擋滑鼠的一行文字；image 是 None 時沒有顯示。座標是像素。
+#[derive(Default)]
+struct Tag {
+    image: Option<Bitmap>,
+    left: f64,
+    top: f64,
+}
+
+pub struct View {
+    style: Style,
+    feel: taskbarpop_core::settings::Feel,
+    click_switches: bool,
+    theme: Theme,
+    frame: Frame,
+    animate: bool,
+    origins: Vec<Point>,
+    poses: Vec<Pose>,
+    closing_from: Vec<Pose>,
+    plate: Option<Arc<Bitmap>>,
+    plate_pose: Pose,
+    plate_closing_from: Pose,
+    sprites: Vec<Sprite>,
+    name: Tag,
+    hint: Tag,
+    hovered: Option<usize>,
+    hovered_since: f64,
+    focused: Option<usize>,
+    keyboard: bool,
+    closing: bool,
+}
+
+impl View {
+    pub fn new(items: &[Item], icons: &[Arc<Icon>], settings: &Settings, theme: Theme, frame: &Frame, animate: bool) -> Self {
+        let (style, scale) = (settings.style, frame.scale);
+        let backs = [false, true].map(|pale| {
+            icons.iter().any(|i| i.pale == pale).then(|| Arc::new(back_for(style, &theme, pale, scale)))
+        });
+        let sprites = items.iter().zip(icons).map(|(item, icon)| Sprite {
+            name: item.name.clone(),
+            palette: theme.palette_for(icon.pale),
+            icon: parts::icon(&icon.image, style, scale),
+            back: backs[icon.pale as usize].clone().expect("made for every tone in use"),
+            running: false,
+            hovered: false,
+            zoom: 1.0,
+            zoom_from: 1.0,
+            zoom_started: f64::NEG_INFINITY,
+            drawn: None,
+        });
+        let mut view = Self {
+            style,
+            feel: settings.feel,
+            click_switches: settings.when_running == WhenRunning::Switch,
+            theme,
+            animate,
+            origins: frame.centers.iter().map(|&c| frame.icon - c).collect(),
+            poses: vec![Pose::REST; frame.centers.len()],
+            closing_from: Vec::new(),
+            plate: (style == Style::Fan).then(|| Arc::new(parts::plate(frame, &theme.palette()))),
+            plate_pose: Pose::REST,
+            plate_closing_from: Pose::REST,
+            sprites: sprites.collect(),
+            name: Tag::default(),
+            hint: Tag::default(),
+            hovered: None,
+            hovered_since: 0.0,
+            focused: None,
+            keyboard: false,
+            closing: false,
+            frame: frame.clone(),
+        };
+        view.settle();
+        view
+    }
+
+    pub fn len(&self) -> usize {
+        self.sprites.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sprites.is_empty()
+    }
+
+    pub fn is_running(&self, index: usize) -> bool {
+        self.sprites[index].running
+    }
+
+    /// 用鍵盤操作時才顯示焦點框。
+    pub fn keyboard(&self) -> bool {
+        self.keyboard
+    }
+
+    pub fn set_keyboard(&mut self, on: bool) {
+        self.keyboard = on;
+        self.update_name();
+    }
+
+    pub fn focused(&self) -> Option<usize> {
+        self.focused
+    }
+
+    pub fn focus(&mut self, index: Option<usize>) {
+        self.focused = index;
+        self.update_name();
+    }
+
+    pub fn move_focus(&mut self, step: isize) {
+        let count = self.len() as isize;
+        let next = match self.focused {
+            None => if step > 0 { 0 } else { count - 1 },
+            Some(from) => (from as isize + step).rem_euclid(count),
+        };
+        self.keyboard = true;
+        self.focus(Some(next as usize));
+    }
+
+    pub fn pose_opening(&mut self, elapsed: f64) {
+        let count = self.poses.len();
+        for (i, pose) in self.poses.iter_mut().enumerate() {
+            *pose = spring::open_item(self.style, i, count, self.origins[i], elapsed, self.feel);
+        }
+        self.plate_pose = spring::open_plate(elapsed, self.feel);
+        self.place_name();
+    }
+
+    pub fn settle(&mut self) {
+        self.pose_opening(spring::open_seconds(self.feel));
+    }
+
+    /// 從現在的位置開始收，展開到一半也不會跳動。
+    pub fn begin_closing(&mut self) {
+        self.closing_from = self.poses.clone();
+        self.plate_closing_from = self.plate_pose;
+        self.hover(None, 0.0);
+        self.closing = true;
+        self.name.image = None;
+    }
+
+    pub fn pose_closing(&mut self, elapsed: f64) {
+        let end = spring::close_end_scale(self.style);
+        for (i, pose) in self.poses.iter_mut().enumerate() {
+            *pose = spring::close(self.closing_from[i], self.origins[i], end, elapsed);
+        }
+        self.plate_pose = spring::close(self.plate_closing_from, Point::default(), end, elapsed);
+    }
+
+    /// 這個位置（像素）上的項目；項目是圓的，也跟著動畫移動。
+    pub fn item_at(&self, x: f64, y: f64) -> Option<usize> {
+        let point = Point::new(x / self.frame.scale, y / self.frame.scale);
+        // 後面的項目畫在上面。
+        (0..self.len()).rev().find(|&i| point.distance(self.center(i)) <= RADIUS * self.poses[i].scale)
+    }
+
+    /// 項目現在的範圍，像素：左、上、邊長。
+    pub fn area(&self, index: usize) -> (f64, f64, f64) {
+        let (center, reach) = (self.center(index), RADIUS * self.poses[index].scale);
+        let scale = self.frame.scale;
+        ((center.x - reach) * scale, (center.y - reach) * scale, 2.0 * reach * scale)
+    }
+
+    fn center(&self, index: usize) -> Point {
+        let (center, pose) = (self.frame.centers[index], self.poses[index]);
+        Point::new(center.x + pose.x, center.y + pose.y)
+    }
+
+    /// 滑鼠移到哪個項目上。
+    pub fn hover(&mut self, index: Option<usize>, now: f64) {
+        if self.closing || index == self.hovered {
+            return;
+        }
+        for (i, sprite) in self.sprites.iter_mut().enumerate() {
+            let hovered = Some(i) == index;
+            if hovered != sprite.hovered {
+                sprite.hovered = hovered;
+                (sprite.zoom_from, sprite.zoom_started) = (sprite.zoom, now);
+                sprite.drawn = None;
+                if !self.animate {
+                    sprite.zoom = if hovered { HOVER_ZOOM } else { 1.0 };
+                    sprite.zoom_from = sprite.zoom;
+                }
+            }
+        }
+        (self.hovered, self.hovered_since) = (index, now);
+        self.hint.image = None;
+        self.update_name();
+    }
+
+    /// 開著的 App 下方畫小點，輔助工具也讀得到。展開後才知道結果，所以隨時可以改。
+    pub fn set_running(&mut self, running: &[bool], now: f64) {
+        for (sprite, &running) in self.sprites.iter_mut().zip(running) {
+            if sprite.running != running {
+                sprite.running = running;
+                sprite.drawn = None;
+            }
+        }
+        self.update_hint(now);
+    }
+
+    /// 停留夠久而且直接點會切換視窗時，在整組正上方提示怎麼開新視窗；放不下就不顯示。回傳有沒有改變。
+    pub fn update_hint(&mut self, now: f64) -> bool {
+        let shown = self.hint.image.is_some();
+        let wanted = self.click_switches
+            && now - self.hovered_since >= HINT_DELAY
+            && self.hovered.is_some_and(|i| self.sprites[i].running);
+        if wanted == shown {
+            return false;
+        }
+        self.hint.image = None;
+        if wanted {
+            // 展開群組時不會重讀語言，所以顯示前才讀。
+            let texts = Texts::reload();
+            let scale = self.frame.scale;
+            let palette = self.theme.palette();
+            let image = tag(&texts.open_new_window_hint(), texts.0.font(), 11.0, 15.0, 1.0, &palette, f64::INFINITY, scale);
+            let right = self.frame.pixels.width as f64 - image.width as f64;
+            let name_height = 24.0 * scale;
+            let highest = self.frame.centers.iter().map(|c| c.y).fold(f64::INFINITY, f64::min);
+            if right >= 0.0 && (highest - RADIUS - TAG_GAP) * scale - name_height >= image.height as f64 {
+                let middle = self.frame.arcs[0].center.x * scale;
+                self.hint.left = (middle - image.width as f64 / 2.0).clamp(0.0, right).round();
+                self.hint.image = Some(image);
+            }
+        }
+        shown != self.hint.image.is_some()
+    }
+
+    /// 顯示中的名稱與提示的範圍，像素：左、上、寬、高。
+    pub fn tags(&self) -> [Option<(f64, f64, f64, f64)>; 2] {
+        [&self.name, &self.hint].map(|tag| {
+            tag.image.as_ref().map(|i| (tag.left, tag.top, i.width as f64, i.height as f64))
+        })
+    }
+
+    /// 還有沒有滑過時的放大要繼續動；順便更新到現在的大小。
+    pub fn zooming(&mut self, now: f64) -> bool {
+        let mut moving = false;
+        for sprite in &mut self.sprites {
+            let target = if sprite.hovered { HOVER_ZOOM } else { 1.0 };
+            if sprite.zoom == target {
+                continue;
+            }
+            let part = ((now - sprite.zoom_started) / ZOOM_SECONDS).clamp(0.0, 1.0);
+            sprite.zoom = if part >= 1.0 { target } else { sprite.zoom_from + (target - sprite.zoom_from) * part };
+            sprite.drawn = None;
+            moving = true;
+        }
+        moving
+    }
+
+    pub fn render(&mut self, canvas: &mut Canvas) {
+        canvas.clear();
+        let scale = self.frame.scale;
+        if let Some(plate) = &self.plate {
+            let (k, icon) = (self.plate_pose.scale, self.frame.icon);
+            let (x, y) = (icon.x * (1.0 - k) * scale, icon.y * (1.0 - k) * scale);
+            canvas.draw(plate, x, y, k, self.plate_pose.opacity);
+        }
+        for i in 0..self.sprites.len() {
+            let (center, pose) = (self.center(i), self.poses[i]);
+            let ring = self.keyboard && self.focused == Some(i);
+            let image = self.sprites[i].drawing(ring, self.theme.accent, scale);
+            let half = image.width as f64 * pose.scale / 2.0;
+            canvas.draw(image, center.x * scale - half, center.y * scale - half, pose.scale, pose.opacity);
+        }
+        for tag in [&self.name, &self.hint] {
+            if let Some(image) = &tag.image {
+                canvas.copy(image, tag.left as i32, tag.top as i32, 256);
+            }
+        }
+    }
+
+    /// 名稱要顯示在哪個項目上：滑鼠下的，沒有就是用鍵盤選到的。
+    fn owner(&self) -> Option<usize> {
+        self.hovered.or(self.focused.filter(|_| self.keyboard)).filter(|_| !self.closing)
+    }
+
+    fn update_name(&mut self) {
+        self.name.image = self.owner().map(|i| {
+            let sprite = &self.sprites[i];
+            tag(&sprite.name, None, 12.0, 18.0, 2.0, &sprite.palette, self.frame.width(), self.frame.scale)
+        });
+        self.place_name();
+    }
+
+    fn place_name(&mut self) {
+        let (Some(owner), Some(image)) = (self.owner(), &self.name.image) else { return };
+        let (center, pose, scale) = (self.frame.centers[owner], self.poses[owner], self.frame.scale);
+        let (width, height) = (image.width as f64 / scale, image.height as f64 / scale);
+        let left = (center.x - width / 2.0).clamp(0.0, (self.frame.width() - width).max(0.0));
+        let top = (center.y - RADIUS - TAG_GAP - height).max(0.0);
+        self.name.left = snap(left + pose.x, scale) * scale;
+        self.name.top = snap(top + pose.y, scale) * scale;
+    }
+}
+
+impl Sprite {
+    fn drawing(&mut self, ring: bool, accent: Color, scale: f64) -> &Bitmap {
+        if self.drawn.as_ref().is_none_or(|(with_ring, _)| *with_ring != ring) {
+            let side = parts::even_pixels(DISC_SIDE, scale);
+            let mut image = Bitmap::new(side, side);
+            let (middle, mut canvas) = (side as f64 / 2.0, image.canvas());
+            canvas.disc(middle, middle, RADIUS * scale - 0.5, HIT_AREA);
+            if let Some(back) = if self.hovered { &self.back.hover } else { &self.back.normal } {
+                canvas.copy(back, 0, 0, 256);
+            }
+            let corner = middle - self.icon.width as f64 * self.zoom / 2.0;
+            canvas.draw(&self.icon, corner, corner, self.zoom, 1.0);
+            if self.running {
+                canvas.disc(middle, middle + (self.back.dot * scale).round(), DOT_RADIUS * scale, accent);
+            }
+            if ring {
+                canvas.ring(middle, middle, self.back.ring * scale, RING_WIDTH * scale, accent);
+            }
+            self.drawn = Some((ring, image));
+        }
+        &self.drawn.as_ref().expect("just drawn").1
+    }
+}
+
+fn back_for(style: Style, theme: &Theme, pale: bool, scale: f64) -> Back {
+    // 小點放在滑過時放大的圖示與鍵盤外框之間，兩邊都不碰到；有底板的也不超出底板。
+    const ON_PLATE: f64 = 21.0;
+    const BELOW_BARE_ICON: f64 = 26.0;
+    let palette = theme.palette_for(pale);
+    match style {
+        Style::Circle => Back {
+            normal: Some(parts::disc(palette.plate, palette.edge, 1.0, scale)),
+            hover: Some(parts::disc(palette.hover, theme.accent, 2.0, scale)),
+            ring: RADIUS + 3.0,
+            dot: ON_PLATE,
+        },
+        Style::Fan => Back {
+            // 底板本身就是深色時，白色圖示不用再墊一層。
+            normal: (pale && theme.light).then(|| parts::flat_disc(palette.plate, scale)),
+            hover: Some(parts::flat_disc(palette.hover, scale)),
+            ring: PLATE_WIDTH / 2.0 - 3.0,
+            dot: ON_PLATE,
+        },
+        Style::Bare => Back { normal: None, hover: None, ring: RADIUS + 3.0, dot: BELOW_BARE_ICON },
+    }
+}
+
+/// 有邊框的一行文字。尺寸是 96 DPI 的單位。
+#[allow(clippy::too_many_arguments)]
+fn tag(text: &str, family: Option<&str>, size: f64, line: f64, padding: f64, palette: &Palette, max: f64, scale: f64) -> Bitmap {
+    let font = Font::new(family, size * scale);
+    let inset = (10.0 * scale).round() as usize;
+    let room = ((max * scale) as usize).saturating_sub(2 * inset);
+    let text = font.draw(text, room, palette.text);
+    let mut image = Bitmap::new(text.width + 2 * inset, ((line + 2.0 * padding + 2.0) * scale).round() as usize);
+    let (width, height, edge) = (image.width as f64, image.height as f64, scale.round().max(1.0));
+    let top = (image.height as i32 - text.height as i32) / 2;
+    let mut canvas = image.canvas();
+    canvas.rounded((0.0, 0.0, width, height), 5.0 * scale, palette.edge);
+    canvas.rounded((edge, edge, width - edge, height - edge), 5.0 * scale - edge, palette.plate);
+    canvas.copy(&text, inset as i32, top, 256);
+    image
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::frame::{Anchor, Screen};
+    use crate::raster::over;
+    use taskbarpop_core::language::{Language, LanguageChoice};
+    use taskbarpop_core::layout::Rect;
+    use taskbarpop_core::settings::Feel;
+    use taskbarpop_core::settings::Theme as Choice;
+
+    const ACCENT: u32 = 0xFF0067C0;
+    const DARK: u32 = 0xFF2C2C2C;
+    const LIGHT: u32 = 0xFFFBFBFB;
+    const RED: u32 = 0xFFFF0000;
+    const WHITE: u32 = 0xFFFFFFFF;
+
+    pub(crate) fn frame(count: usize, icon_x: f64, taskbar: f64, scale: f64) -> Frame {
+        let (width, height) = (2560.0 * scale, 1440.0 * scale);
+        let bounds = Rect { left: 0.0, top: 0.0, right: width, bottom: height };
+        let work = Rect { bottom: height - taskbar * scale, ..bounds };
+        let screen = Screen { bounds, work, scale, refresh_ms: 8.33 };
+        Frame::compute(count, &Anchor::from_cursor(Point::new(icon_x * scale, height - 40.0), screen))
+    }
+
+    pub(crate) fn icon(color: u32) -> Arc<Icon> {
+        Arc::new(Icon { image: Bitmap { width: 96, height: 96, pixels: vec![color; 96 * 96] }, pale: color == WHITE })
+    }
+
+    /// 三個項目：紅、白、紅。
+    fn create(style: Style, light: bool) -> View {
+        let items = ["甲", "乙", "丙"].map(|n| Item::app(n, n));
+        let theme = Theme::new(if light { Choice::Light } else { Choice::Dark }, ACCENT, || unreachable!());
+        let settings = Settings { style, ..Default::default() };
+        View::new(&items, &[icon(RED), icon(WHITE), icon(RED)], &settings, theme, &frame(3, 1000.0, 48.0, 1.0), false)
+    }
+
+    fn draw(view: &mut View) -> Bitmap {
+        let mut image = Bitmap::new(view.frame.pixels.width as usize, view.frame.pixels.height as usize);
+        view.render(&mut image.canvas());
+        image
+    }
+
+    fn at(view: &View, image: &Bitmap, index: usize, dx: i32, dy: i32) -> u32 {
+        let center = view.frame.centers[index];
+        image.at((center.x as i32 + dx) as usize, (center.y as i32 + dy) as usize)
+    }
+
+    fn close(a: u32, b: u32) -> bool {
+        a.to_le_bytes().iter().zip(b.to_le_bytes()).all(|(&a, b)| a.abs_diff(b) <= 1)
+    }
+
+    macro_rules! assert_color {
+        ($a:expr, $b:expr) => {
+            let (a, b) = ($a, $b);
+            assert!(close(a, b), "{a:08x} != {b:08x}");
+        };
+    }
+
+    #[test]
+    fn styles_differ_in_plate_and_icon_size() {
+        let mut view = create(Style::Circle, false);
+        let image = draw(&mut view);
+        assert_color!(at(&view, &image, 0, 14, 0), RED);
+        assert_color!(at(&view, &image, 0, 0, 22), DARK);
+        let (a, b) = (view.frame.centers[0], view.frame.centers[1]);
+        let between = image.at(((a.x + b.x) / 2.0) as usize, ((a.y + b.y) / 2.0) as usize) >> 24;
+        assert!((1..=200).contains(&between), "only the shadow is there: {between}");
+
+        let mut view = create(Style::Fan, false);
+        let image = draw(&mut view);
+        assert_color!(at(&view, &image, 0, 0, 22), DARK);
+        let arc = view.frame.arcs[0];
+        let on = arc.at(arc.start / 2.0);
+        assert_color!(image.at(on.x as usize, on.y as usize), DARK);
+
+        let mut view = create(Style::Bare, false);
+        let image = draw(&mut view);
+        assert_color!(at(&view, &image, 0, 19, 0), RED);
+        assert!(at(&view, &image, 0, -27, 0) >> 24 <= 100);
+    }
+
+    #[test]
+    fn in_light_mode_only_the_white_icon_gets_a_dark_disc() {
+        for style in [Style::Circle, Style::Fan] {
+            let mut view = create(style, true);
+            let image = draw(&mut view);
+            assert_color!(at(&view, &image, 0, 0, 22), LIGHT);
+            assert_color!(at(&view, &image, 1, 0, 22), DARK);
+            assert_color!(at(&view, &image, 1, 0, 0), WHITE);
+            assert_color!(at(&view, &image, 2, 0, 22), LIGHT);
+        }
+    }
+
+    #[test]
+    fn running_apps_get_an_accent_dot_and_nothing_else_changes() {
+        for &style in Style::ALL {
+            for light in [false, true] {
+                let mut view = create(style, light);
+                let offset = if style == Style::Bare { 26 } else { 21 };
+                let before = draw(&mut view);
+                for i in 0..3 {
+                    let mut running = [false; 3];
+                    running[i] = true;
+                    view.set_running(&running, 0.0);
+                    let after = draw(&mut view);
+                    assert_color!(at(&view, &after, i, 0, offset), ACCENT);
+                    let center = view.frame.centers[i];
+                    let changed: Vec<(i32, i32)> = (0..before.pixels.len())
+                        .filter(|&p| before.pixels[p] != after.pixels[p])
+                        .map(|p| ((p % before.width) as i32 - center.x as i32, (p / before.width) as i32 - center.y as i32))
+                        .collect();
+                    let dot: Vec<(i32, i32)> = (offset - 2..offset + 2).flat_map(|y| (-2..2).map(move |x| (x, y))).collect();
+                    assert_eq!(changed, dot);
+                    if style == Style::Fan {
+                        let plate = if light && i != 1 { LIGHT } else { DARK };
+                        changed.iter().for_each(|&(x, y)| { assert_color!(at(&view, &before, i, x, y), plate); });
+                    }
+                    view.set_running(&[false; 3], 0.0);
+                    assert!(draw(&mut view) == before);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fan_keeps_the_ring_and_the_disc_inside_the_plate() {
+        let mut view = create(Style::Fan, true);
+        let plain = draw(&mut view);
+        assert_color!(at(&view, &plain, 1, 0, 22), DARK);
+        assert_color!(at(&view, &plain, 1, 0, 26), LIGHT);
+
+        let mut view = create(Style::Fan, false);
+        let before = draw(&mut view);
+        view.move_focus(1);
+        view.move_focus(1);
+        view.name.image = None;
+        let after = draw(&mut view);
+        assert_ne!(at(&view, &before, 1, 0, 25), at(&view, &after, 1, 0, 25));
+        for dy in 28..=40 {
+            assert_eq!(at(&view, &before, 1, 0, dy), at(&view, &after, 1, 0, dy));
+            assert_eq!(at(&view, &before, 1, 0, -dy), at(&view, &after, 1, 0, -dy));
+        }
+    }
+
+    #[test]
+    fn plate_reaches_12_beyond_the_icons_and_rings_leave_no_gap() {
+        let palette = crate::theme::DARK;
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for count in [1, 5, 6, 7, 8, 9, 10, 11, 12] {
+                let frame = frame(count, 1280.0, 48.0, scale);
+                let image = parts::plate(&frame, &palette);
+                let on = |arc: &taskbarpop_core::layout::Arc, radius: f64, angle: f64| {
+                    let p = taskbarpop_core::layout::Arc { radius, ..*arc }.at(angle);
+                    image.at((p.x * scale) as usize, (p.y * scale) as usize)
+                };
+                let (inner, outer) = (&frame.arcs[0], &frame.arcs[frame.arcs.len() - 1]);
+                assert_color!(on(outer, outer.radius + 26.0, 0.0), DARK);
+                assert_ne!(on(outer, outer.radius + 31.0, 0.0) >> 24, 255);
+                assert_color!(on(inner, inner.radius - 26.0, 0.0), DARK);
+                assert_ne!(on(inner, inner.radius - 31.0, 0.0) >> 24, 255);
+                if count > 6 {
+                    let end = inner.end.min(outer.end) - 0.03;
+                    for step in 0..=(outer.radius - inner.radius) as i32 - 48 {
+                        for turn in 0..=(2.0 * end / 0.01) as i32 {
+                            assert_color!(on(inner, inner.radius + 24.0 + step as f64, turn as f64 * 0.01 - end), DARK);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn opening_starts_and_closing_ends_at_the_icon() {
+        for &style in Style::ALL {
+            let mut view = create(style, false);
+            view.pose_opening(0.0);
+            assert!((0..3).all(|i| view.center(i).distance(view.frame.icon) < 0.001));
+            view.pose_opening(0.12);
+            let halfway: Vec<Point> = (0..3).map(|i| view.center(i)).collect();
+            view.begin_closing();
+            view.pose_closing(0.0);
+            assert!((0..3).all(|i| view.center(i).distance(halfway[i]) < 0.001));
+            view.pose_closing(spring::CLOSE_SECONDS);
+            assert!((0..3).all(|i| view.center(i).distance(view.frame.icon) < 0.001));
+            assert!(draw(&mut view).pixels.iter().all(|&p| p == 0));
+        }
+    }
+
+    #[test]
+    fn only_the_round_area_of_an_app_counts() {
+        let view = create(Style::Circle, false);
+        let c = view.frame.centers[1];
+        assert_eq!(view.item_at(c.x + 28.0, c.y), Some(1));
+        assert_eq!(view.item_at(c.x + 22.0, c.y - 22.0), None);
+    }
+
+    #[test]
+    fn every_item_can_be_hit_even_where_it_looks_empty() {
+        let mut view = create(Style::Bare, false);
+        view.sprites.iter_mut().for_each(|s| s.icon = Bitmap::new(2, 2));
+        let image = draw(&mut view);
+        assert_eq!(at(&view, &image, 0, 0, 25) >> 24, 1);
+        assert_eq!(over(0, HIT_AREA), HIT_AREA);
+    }
+
+    #[test]
+    fn hovering_zooms_the_icon_and_shows_the_name() {
+        let mut view = create(Style::Circle, false);
+        view.animate = true;
+        view.hover(Some(0), 10.0);
+        assert!(view.tags()[0].is_some());
+        assert!(view.zooming(10.06));
+        assert!((view.sprites[0].zoom - 1.06).abs() < 1e-9);
+        assert!(view.zooming(10.2));
+        assert_eq!(view.sprites[0].zoom, HOVER_ZOOM);
+        assert!(!view.zooming(10.3));
+        view.hover(None, 11.0);
+        assert!(view.tags()[0].is_none());
+        assert!(view.zooming(11.2) && !view.zooming(11.3));
+        assert_eq!(view.sprites[0].zoom, 1.0);
+    }
+
+    const LONG_NAME: &str = "名稱很長的 App Visual Studio Code Insiders";
+
+    fn row(count: usize, frame: &Frame) -> View {
+        let items: Vec<Item> = (0..count).map(|i| Item::app(if i == 0 { LONG_NAME } else { "App" }, "x")).collect();
+        let icons = vec![icon(RED); count];
+        let mut view = View::new(&items, &icons, &Settings::default(), Theme { light: false, accent: ACCENT }, frame, false);
+        view.set_running(&vec![true; count], 0.0);
+        view
+    }
+
+    /// 提示在視窗裡、沒有截斷，也不碰到任何項目與名稱。
+    fn assert_clear(view: &View) {
+        let [Some(name), Some(hint)] = view.tags() else { panic!("both tags are shown") };
+        let scale = view.frame.scale;
+        assert_eq!((hint.1, hint.3), (0.0, (19.0 * scale).round()));
+        assert!(hint.0 >= 0.0 && hint.0 + hint.2 <= view.frame.pixels.width as f64);
+        assert!(name.1 >= hint.3 + 1.0, "name {} hint {}", name.1, hint.3);
+        assert!(view.frame.centers.iter().all(|c| (c.y - 31.0) * scale > hint.3));
+    }
+
+    #[test]
+    fn hint_fits_above_the_group_in_every_language() {
+        // 換語言會影響整個程序，所以和語言有關的檢查都放在這一個測試。
+        for language in Language::ALL {
+            let texts = Texts(language);
+            for count in [1, 3, 5, 6, 8, 12] {
+                for taskbar in [32.0, 48.0] {
+                    for scale in [1.0, 1.5] {
+                        let frame = frame(count, 1280.0, taskbar, scale);
+                        let room = frame.pixels.width as f64;
+                        let palette = crate::theme::DARK;
+                        let image = tag(&texts.open_new_window_hint(), language.font(), 11.0, 15.0, 1.0, &palette, f64::INFINITY, scale);
+                        assert!(image.width as f64 <= room, "{language:?} {count} {scale}: {} > {room}", image.width);
+                    }
+                }
+            }
+        }
+        for count in [1, 3, 5, 6, 8, 12] {
+            for (taskbar, scale) in [(32.0, 1.0), (48.0, 1.0), (32.0, 1.5), (48.0, 1.5)] {
+                let mut view = row(count, &frame(count, 1280.0, taskbar, scale));
+                for index in 0..count {
+                    view.hover(Some(index), 1.0);
+                    assert!(!view.update_hint(1.4));
+                    assert!(view.update_hint(1.5));
+                    assert_clear(&view);
+                    view.hover(None, 2.0);
+                    assert_eq!(view.tags(), [None, None]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hint_follows_the_dot_and_the_setting() {
+        let mut view = create(Style::Circle, false);
+        view.hover(Some(0), 1.0);
+        assert!(!view.update_hint(2.0));
+        // 小點可能比停留還晚到。
+        view.set_running(&[true, false, false], 2.0);
+        assert!(view.tags()[1].is_some());
+        view.hover(Some(1), 3.0);
+        assert!(view.tags()[1].is_none() && !view.update_hint(4.0));
+        view.hover(Some(0), 5.0);
+        view.begin_closing();
+        assert!(!view.update_hint(6.0));
+        assert_eq!(view.tags(), [None, None]);
+
+        let mut view = create(Style::Circle, false);
+        view.click_switches = false;
+        view.set_running(&[true; 3], 0.0);
+        view.hover(Some(0), 1.0);
+        assert!(!view.update_hint(2.0));
+    }
+
+    #[test]
+    fn feel_changes_the_way_it_opens() {
+        let pose = |feel| {
+            let mut view = create(Style::Fan, false);
+            view.feel = feel;
+            view.pose_opening(0.1);
+            view.plate_pose.scale
+        };
+        assert!(pose(Feel::Smooth) < pose(Feel::Soft) && pose(Feel::Soft) < pose(Feel::Bouncy));
+        let _ = LanguageChoice::System;
+    }
+
+    /// 環境變數 TASKBARPOP_SCREENS 是資料夾時，順便存成圖給人看。
+    #[test]
+    fn save_pictures_when_asked() {
+        let Ok(folder) = std::env::var("TASKBARPOP_SCREENS") else { return };
+        for &style in Style::ALL {
+            for light in [false, true] {
+                for (count, scale) in [(5, 1.0), (9, 1.5)] {
+                    let frame = frame(count, 1280.0, 48.0, scale);
+                    let colors = [RED, WHITE, 0xFF107C41, 0xFF0078D4, 0xFFFFB900];
+                    let items: Vec<Item> = (0..count).map(|_| Item::app("檔案總管 Explorer", "x")).collect();
+                    let icons: Vec<_> = (0..count).map(|i| icon(colors[i % 5])).collect();
+                    let settings = Settings { style, ..Default::default() };
+                    let mut view = View::new(&items, &icons, &settings, Theme { light, accent: ACCENT }, &frame, false);
+                    view.set_running(&(0..count).map(|i| i % 2 == 0).collect::<Vec<_>>(), 0.0);
+                    view.hover(Some(2), 0.0);
+                    view.update_hint(1.0);
+                    let mut image = Bitmap::new(frame.pixels.width as usize, frame.pixels.height as usize);
+                    view.render(&mut image.canvas());
+                    let back = if light { 0xFFDDE3EA } else { 0xFF50606E };
+                    let bytes: Vec<u8> = image.pixels.iter().flat_map(|&p| over(back, p).to_le_bytes()).collect();
+                    let name = format!("{}-{}-{count}.{}x{}.bgra", style.value(), if light { "light" } else { "dark" }, image.width, image.height);
+                    std::fs::write(std::path::Path::new(&folder).join(name), bytes).unwrap();
+                }
+            }
+        }
+    }
+}
