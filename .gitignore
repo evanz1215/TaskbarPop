@@ -1,2 +1,30 @@
-/target
-/artifacts
+# 編譯與打包的產物
+/target/
+artifacts/
+
+# 編輯器與工具的個人設定
+.vs/
+.vscode/
+.idea/
+*.user
+.claude/
+.codegraph/
+
+# 開發過程的紀錄
+.doit/
+
+# 記錄檔
+*.log
+
+# 金鑰與憑證，不能上傳
+.env
+.env.*
+*.pfx
+*.p12
+*.snk
+*.key
+*.pem
+
+# 系統檔案
+Thumbs.db
+desktop.ini

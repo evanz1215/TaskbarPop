@@ -1,0 +1,144 @@
+# TaskbarPop
+
+[English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español** · [Português (Brasil)](README.pt-BR.md) · [Français](README.fr.md) · [Deutsch](README.de.md)
+
+Agrupa las aplicaciones de la barra de tareas. Haz clic en el icono de un grupo y sus aplicaciones aparecerán encima formando un arco.
+
+<img src="../images/demo.gif" width="720" alt="Tres grupos de la barra de tareas que se abren uno tras otro">
+
+- **Menos desorden.** Un solo icono reúne hasta 12 aplicaciones, archivos, carpetas o sitios web.
+- **Fácil de configurar.** La primera vez busca aplicaciones comunes en tu PC y te propone grupos.
+- **Vuelve a tus ventanas.** Las aplicaciones ya abiertas tienen un pequeño punto debajo. Haz clic en una para volver a su ventana.
+- **A tu gusto.** Tres estilos, tres animaciones y tema claro u oscuro.
+- **9 idiomas.** Usa el idioma de Windows, o el que tú elijas.
+
+<img src="../images/styles.png" width="732" alt="Los tres estilos: Círculos, Arco y Solo iconos">
+
+*Estilos, de izquierda a derecha: Círculos, Arco, Solo iconos.*
+
+## Instalación
+
+Necesitas Windows 11 o Windows 10 (22H2) de 64 bits con la barra de tareas en la parte inferior de la pantalla. No hacen falta permisos de administrador ni instalar nada más.
+
+1. Descarga `TaskbarPop-Setup-x.y.z.exe` de la [última versión](../../../../releases/latest) y ejecútalo.
+2. El instalador no está firmado, así que Windows puede mostrar “Windows protegió su PC”. Si confías en el origen del archivo, elige “Más información” y luego “Ejecutar de todas formas”.
+3. La última página tiene dos opciones: “Crear un acceso directo en el escritorio” y “Ejecutar TaskbarPop”. Desmarca las que no quieras.
+
+La primera vez que se abre, TaskbarPop te guía en tres pasos:
+
+1. **Elige aplicaciones para tus grupos.** Cada categoría que marques se convierte en un grupo. Podrás cambiarlo todo después.
+2. **Pon tus grupos en la barra de tareas.** Elige “Poner en la barra de tareas” en cada grupo y responde “Sí” si Windows pregunta.
+3. **Iniciar con Windows.** Actívalo para que el primer clic tras encender el PC sea rápido.
+
+Puedes saltarte los dos últimos y hacerlos más tarde en la ventana de configuración.
+
+TaskbarPop sigue funcionando en segundo plano y muestra un icono azul con tres puntos blancos en el extremo derecho de la barra de tareas. Windows puede ocultarlo dentro de “^”. Arrástralo fuera si quieres verlo siempre.
+
+## Actualizaciones
+
+TaskbarPop se conecta a GitHub una vez al día para buscar una versión nueva. La descarga y la instala cuando llevas 5 minutos sin usar el PC y no hay ninguna aplicación a pantalla completa. Tus grupos, tu configuración y los iconos anclados se conservan. En una conexión de uso medido, no busca ni descarga nada por su cuenta.
+
+- **Para desactivarlo:** abre la ventana de configuración, elige “General” y desactiva “Actualizar automáticamente”. A partir de entonces, TaskbarPop no se conecta por su cuenta.
+- **Para actualizar ahora mismo:** elige “Buscar actualizaciones” en la misma página y luego “Actualizar ahora”. También funciona con las actualizaciones automáticas desactivadas.
+- **Para actualizar a mano:** descarga el instalador de la [última versión](../../../../releases/latest) y ejecútalo. Hazlo una vez si tienes la versión 1.0.0, que no se actualiza sola. También sirve para reparar TaskbarPop si se fue la luz durante una actualización.
+
+## Poner un grupo en la barra de tareas
+
+Abre TaskbarPop desde el menú Inicio, selecciona un grupo y marca “Mostrar en la barra de tareas”. Responde “Sí” si Windows pregunta. Hazlo una vez con cada grupo.
+
+- **Windows no pregunta:** Windows 10 nunca lo hace. En Windows 11, comprueba que las notificaciones de Windows estén activadas. Si antes elegiste “No”, quizá tengas que reiniciar el PC.
+- **Para quitar un grupo de la barra de tareas:** haz clic con el botón derecho en su icono y elige “Desanclar de la barra de tareas”. En Windows 10 también puedes desmarcar la casilla. Windows 11 no permite que los programas desanclen iconos, así que allí desmarcarla no tiene efecto.
+- **Accesos directos del menú Inicio:** los grupos anclados también aparecen en la carpeta `TaskbarPop` del menú Inicio. Windows necesita esos accesos directos, así que no los borres.
+- **No aparece la casilla “Mostrar en la barra de tareas”:** tu versión de Windows no la admite. Abre `%USERPROFILE%\.taskbarpop\shortcuts`, haz Mayús + clic derecho en el acceso directo del grupo y elige “Anclar a la barra de tareas”.
+
+## Uso
+
+| Para | Haz esto |
+|---|---|
+| Abrir o cerrar un grupo | Haz clic en su icono. También se cierra con Esc o al hacer clic en otro lugar. |
+| Abrir una aplicación | Haz clic en ella, o selecciónala con las flechas izquierda y derecha y pulsa Entrar. Si ya está abierta, se muestra su ventana. |
+| Iniciar de nuevo una aplicación abierta | Haz clic en ella con el botón derecho y elige “Abrir ventana nueva”. También puedes hacer clic en ella con la tecla Mayús pulsada o con el botón central. |
+| Ejecutar una aplicación como administrador | Haz clic en ella con el botón derecho y elige “Ejecutar como administrador”. Para hacerlo siempre, elige “Ejecutar siempre como administrador” o haz clic en el escudo junto a la aplicación en la configuración. Es posible que Windows te pida confirmación. Solo aparece en las aplicaciones compatibles. |
+| Cambiar el estilo | Haz clic con el botón derecho en una aplicación de un grupo abierto y elige “Círculos”, “Arco” o “Solo iconos”. |
+| Abrir la configuración | Haz clic en el icono de TaskbarPop en el extremo derecho de la barra de tareas, o abre TaskbarPop desde el menú Inicio. |
+| Salir | Haz clic con el botón derecho en el icono de TaskbarPop en el extremo derecho de la barra de tareas y elige “Salir”. Al hacer clic en cualquier grupo se inicia de nuevo. |
+
+Un pequeño punto debajo de una aplicación indica que tiene una ventana abierta. Si tiene varias, vuelves a la última que usaste, y al hacer clic de nuevo pasas por las demás una tras otra. Una aplicación que solo tiene un icono en el extremo derecho de la barra de tareas, sin ninguna ventana, no tiene punto. Al hacer clic en ella, se inicia como siempre.
+
+## Configuración
+
+<img src="../images/settings.png" width="700" alt="La página “Grupos” de la ventana de configuración">
+
+Los cambios se guardan solos y se aplican la próxima vez que abras un grupo.
+
+- **Grupos:** crea, renombra y elimina grupos. Agrega, quita y reordena aplicaciones. También puedes arrastrar archivos y accesos directos a un grupo. Haz clic en el icono de un grupo o de una aplicación para usar tu propia imagen: PNG, JPG, BMP, ICO o el icono de un programa o acceso directo.
+- **Apariencia:** elige el estilo, la animación y el tema, con vista previa.
+- **General:** elige el idioma, si TaskbarPop se inicia con Windows, si al hacer clic en una aplicación abierta se cambia a su ventana y si TaskbarPop se actualiza automáticamente.
+
+Si cambias el nombre de un grupo ya anclado, desánclalo y vuelve a anclarlo para que el nombre se actualice en la barra de tareas.
+
+## Editar los archivos de configuración
+
+También puedes editar los grupos como texto en `%USERPROFILE%\.taskbarpop\groups.json`:
+
+```json
+{
+  "groups": [
+    {
+      "id": "dev",
+      "name": "Desarrollo",
+      "items": [
+        { "name": "VS Code", "appId": "Microsoft.VisualStudioCode" },
+        { "name": "Mis proyectos", "path": "%USERPROFILE%\\repos" },
+        { "name": "GitHub", "path": "https://github.com" }
+      ]
+    }
+  ]
+}
+```
+
+- `id`: letras minúsculas sin acentos, números y guiones, hasta 32 caracteres. No lo cambies después de anclar el grupo.
+- `name`: el nombre que ves. También es el nombre del acceso directo.
+- `items`: hasta 12. Cada uno lleva un `appId` o un `path`. El `path` puede ser un programa, un archivo, una carpeta, un acceso directo o una dirección web. Escribe cada barra invertida como `\\`.
+- `admin`: opcional, en cada aplicación. Con `true`, esa aplicación se ejecuta siempre como administrador.
+- `icon`: aparece en un grupo o una aplicación cuando eliges tu propia imagen en la configuración. Es el nombre de un archivo de `%USERPROFILE%\.taskbarpop\custom-icons`. Bórralo para volver al icono original.
+
+Para encontrar un `appId`, cambia `code` por parte del nombre de la aplicación:
+
+```powershell
+Get-StartApps code
+```
+
+Los cambios en las aplicaciones se ven la próxima vez que abras el grupo. Después de crear, eliminar o renombrar un grupo, ejecuta esto para actualizar los accesos directos y luego ancla los grupos nuevos:
+
+```powershell
+& "$env:USERPROFILE\.taskbarpop\app\TaskbarPop.exe" --install
+```
+
+TaskbarPop guarda una copia de `groups.json` en `%USERPROFILE%\.taskbarpop\backups` antes de cambiarlo desde la ventana de configuración. Con ese cambio se pierden los comentarios y el formato del archivo.
+
+El estilo, la animación, el tema, el idioma, lo que ocurre al hacer clic en una aplicación abierta y las actualizaciones automáticas están en `settings.json`, en la misma carpeta:
+
+| Opción | Valores |
+|---|---|
+| `style` | `circle`, `fan`, `bare` |
+| `feel` | `smooth`, `soft`, `bouncy` |
+| `theme` | `system`, `light`, `dark` |
+| `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
+| `whenRunning` | `switch`, `launch` |
+| `autoUpdate` | `on`, `off` |
+
+## Desinstalación
+
+1. Haz clic con el botón derecho en cada grupo de la barra de tareas y elige “Desanclar de la barra de tareas”.
+2. En Windows, abre Configuración → Aplicaciones → Aplicaciones instaladas (“Aplicaciones y características” en Windows 10), busca TaskbarPop y elige “Desinstalar”.
+
+Tus grupos y tu configuración se quedan en `%USERPROFILE%\.taskbarpop` por si vuelves a instalarlo. Borra esa carpeta si no los quieres.
+
+## Desarrollo
+
+Consulta la [guía de desarrollo (en inglés)](../development.md) para compilar, probar o traducir TaskbarPop.
+
+## Licencia
+
+TaskbarPop se distribuye bajo la [licencia MIT](../../LICENSE).

@@ -1,0 +1,144 @@
+# TaskbarPop
+
+**English** · [繁體中文](docs/readme/README.zh-Hant.md) · [简体中文](docs/readme/README.zh-Hans.md) · [日本語](docs/readme/README.ja.md) · [한국어](docs/readme/README.ko.md) · [Español](docs/readme/README.es.md) · [Português (Brasil)](docs/readme/README.pt-BR.md) · [Français](docs/readme/README.fr.md) · [Deutsch](docs/readme/README.de.md)
+
+Group your taskbar apps. Click a group icon and its apps pop up above it in an arc.
+
+<img src="docs/images/demo.gif" width="720" alt="Three taskbar groups opening one after another">
+
+- **Less clutter.** One taskbar icon holds up to 12 apps, files, folders or websites.
+- **Quick to set up.** The first run finds common apps on your PC and suggests groups.
+- **Back to your windows.** Apps that are already open have a small dot below them. Click one to go back to its window.
+- **Your look.** Three styles, three animations, and light or dark theme.
+- **9 languages.** It follows your Windows display language, or you can choose one.
+
+<img src="docs/images/styles.png" width="732" alt="The three styles: Circles, Arc and Icons only">
+
+*Styles, left to right: Circles, Arc, Icons only.*
+
+## Install
+
+You need 64-bit Windows 11 or Windows 10 (version 22H2), with the taskbar at the bottom of the screen. You don't need administrator rights or any other software.
+
+1. Download `TaskbarPop-Setup-x.y.z.exe` from the [latest release](../../releases/latest) and run it.
+2. The installer isn't signed, so Windows may show “Windows protected your PC”. If you trust where the file came from, choose “More info”, then “Run anyway”.
+3. The last page has two options: “Create a desktop shortcut” and “Launch TaskbarPop”. Clear the ones you don't want.
+
+The first time TaskbarPop opens, it takes you through three steps:
+
+1. **Choose apps for your groups.** Each category you select becomes a group. You can change everything later.
+2. **Put your groups on the taskbar.** Choose “Put on taskbar” for each group, then “Yes” if Windows asks.
+3. **Start with Windows.** Turn this on to make the first click after startup fast.
+
+You can skip the last two and do them later in the settings window.
+
+TaskbarPop keeps running in the background and shows a blue icon with three white dots at the right end of the taskbar. Windows may hide it under “^”. Drag it out if you want to see it all the time.
+
+## Updates
+
+TaskbarPop connects to GitHub once a day to look for a new version. It downloads the new version and installs it once you've been away from the PC for 5 minutes and no full-screen app is open. Your groups, settings and pinned icons stay as they are. On a metered connection, it doesn't check or download on its own.
+
+- **To turn this off:** open the settings window, choose “General” and turn off “Update automatically”. TaskbarPop then doesn't go online on its own.
+- **To update right away:** choose “Check for updates” on the same page, then “Update now”. This also works when automatic updates are off.
+- **To update by hand:** download the installer from the [latest release](../../releases/latest) and run it. Do this once if you have version 1.0.0, which can't update itself. It also repairs TaskbarPop if the PC lost power during an update.
+
+## Put a group on the taskbar
+
+Open TaskbarPop from the Start menu, select a group and turn on “Show on taskbar”. Choose “Yes” if Windows asks. Do this once for each group.
+
+- **Windows doesn't ask:** Windows 10 never does. On Windows 11, check that Windows notifications are on. If you chose “No” before, you may need to restart your PC first.
+- **To take a group off the taskbar:** right-click its icon and choose “Unpin from taskbar”. On Windows 10 you can also clear the checkbox. Windows 11 doesn't let programs unpin icons, so clearing it there has no effect.
+- **Start menu shortcuts:** pinned groups also appear in the `TaskbarPop` folder of the Start menu. Windows needs these shortcuts, so please keep them.
+- **There's no “Show on taskbar” checkbox:** your version of Windows doesn't support it. Open `%USERPROFILE%\.taskbarpop\shortcuts`, Shift + right-click the group's shortcut and choose “Pin to taskbar”.
+
+## Use
+
+| Goal | How |
+|---|---|
+| Open or close a group | Click its icon. Esc or a click anywhere else also closes it. |
+| Open an app | Click it, or select it with the Left and Right keys and press Enter. If the app is already open, this switches to its window. |
+| Launch an open app again | Right-click it and choose “Open new window”, hold Shift and click it, or middle-click it. |
+| Run an app as administrator | Right-click it and choose “Run as administrator”. To do this every time, choose “Always run as administrator”, or select the shield next to the app in settings. Windows may still ask you to confirm. Only apps that support it have these options. |
+| Change the style | Right-click an app in an open group and choose “Circles”, “Arc” or “Icons only”. |
+| Open settings | Click the TaskbarPop icon at the right end of the taskbar, or open TaskbarPop from the Start menu. |
+| Exit | Right-click the TaskbarPop icon at the right end of the taskbar and choose “Exit”. Clicking any group starts it again. |
+
+A small dot below an app means it has a window open. If it has more than one, you go back to the one you used last, and clicking again goes through the others in turn. An app that only has an icon at the right end of the taskbar, with no window, has no dot. Clicking it launches it as usual.
+
+## Settings
+
+<img src="docs/images/settings.png" width="700" alt="The Groups page of the settings window">
+
+Changes are saved automatically and apply the next time you open a group.
+
+- **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut.
+- **Appearance:** choose the style, animation and theme, with a live preview.
+- **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically.
+
+If you rename a group that is already pinned, unpin it and pin it again to update its name on the taskbar.
+
+## Edit the settings files
+
+You can also edit your groups as text in `%USERPROFILE%\.taskbarpop\groups.json`:
+
+```json
+{
+  "groups": [
+    {
+      "id": "dev",
+      "name": "Development",
+      "items": [
+        { "name": "VS Code", "appId": "Microsoft.VisualStudioCode" },
+        { "name": "My projects", "path": "%USERPROFILE%\\repos" },
+        { "name": "GitHub", "path": "https://github.com" }
+      ]
+    }
+  ]
+}
+```
+
+- `id`: lowercase letters, digits and hyphens, up to 32 characters. Don't change it after you pin the group.
+- `name`: the name you see. It is also the name of the shortcut.
+- `items`: up to 12. Give each one either an `appId` or a `path`. The `path` can be a program, file, folder, shortcut or web address. Write each backslash as `\\`.
+- `admin`: optional, in an item. `true` always runs that app as administrator.
+- `icon`: added to a group or an item when you choose your own image in settings. It is the name of a file in `%USERPROFILE%\.taskbarpop\custom-icons`. Remove it to go back to the original icon.
+
+To find an `appId`, replace `code` with part of the app's name:
+
+```powershell
+Get-StartApps code
+```
+
+Changes to apps show the next time you open the group. After you add, delete or rename a group, run this to update the shortcuts, then pin any new groups:
+
+```powershell
+& "$env:USERPROFILE\.taskbarpop\app\TaskbarPop.exe" --install
+```
+
+TaskbarPop backs up `groups.json` to `%USERPROFILE%\.taskbarpop\backups` before the settings window changes it. Comments and formatting in the file are lost when the settings window changes it.
+
+Style, animation, theme, language, what clicking an open app does and automatic updates are in `settings.json` in the same folder:
+
+| Setting | Values |
+|---|---|
+| `style` | `circle`, `fan`, `bare` |
+| `feel` | `smooth`, `soft`, `bouncy` |
+| `theme` | `system`, `light`, `dark` |
+| `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
+| `whenRunning` | `switch`, `launch` |
+| `autoUpdate` | `on`, `off` |
+
+## Uninstall
+
+1. Right-click each group on the taskbar and choose “Unpin from taskbar”.
+2. In Windows, open Settings → Apps → Installed apps (“Apps & features” on Windows 10), find TaskbarPop and choose “Uninstall”.
+
+Your groups and settings stay in `%USERPROFILE%\.taskbarpop` in case you install again. Delete that folder if you don't want them.
+
+## Development
+
+See [Development](docs/development.md) to build, test or translate TaskbarPop.
+
+## License
+
+TaskbarPop is available under the [MIT License](LICENSE).
