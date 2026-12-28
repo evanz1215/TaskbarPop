@@ -37,6 +37,7 @@ internal sealed partial class GroupsPage : UserControl
         ItemList.ItemsSource = _items;
         _dragScroll.Tick += (_, _) => ScrollWhileDragging();
         session.Changed += Redraw;
+        session.IconsChanged += ShowIcons;
         session.PinChanged += ShowPin;
         texts.PropertyChanged += (_, _) => ShowTexts();
         Redraw();
@@ -97,6 +98,15 @@ internal sealed partial class GroupsPage : UserControl
             GroupName.Show(group.Name);
         _shownGroup = group?.Id;
         ShowPin();
+    }
+
+    /// <summary>圖示換了時不重做各列：複製圖片時使用者可能已經在別的地方打字，焦點要留著。</summary>
+    private void ShowIcons()
+    {
+        foreach (var (row, group) in _groups.Zip(_session.Groups))
+            row.ShowIcons(group);
+        foreach (var (row, item) in _items.Zip(_session.Selected?.Items ?? []))
+            row.Icon = _icons.For(item);
     }
 
     /// <summary>換語言時只更新文字，不重做各列：焦點與正在輸入的名稱都要留著。</summary>
@@ -300,11 +310,7 @@ internal sealed partial class GroupsPage : UserControl
         var choose = new MenuItem { Header = Texts.Current.ChooseImage };
         choose.Click += (_, _) => ChangeIcon(group, item, index);
         var restore = new MenuItem { Header = Texts.Current.RestoreIcon, IsEnabled = (item is null ? group.Icon : item.Icon) is not null };
-        restore.Click += (_, _) =>
-        {
-            _session.RestoreIcon(group, item, index);
-            FocusIcon(item, index);
-        };
+        restore.Click += (_, _) => _session.RestoreIcon(group, item, index);
         var menu = new ContextMenu { Items = { choose, restore }, FontFamily = FontFamily, FontSize = FontSize };
         // 選單不在視窗的樹裡，視窗的深淺色樣式要另外給它。
         foreach (var styles in Window.GetWindow(this)?.Resources.MergedDictionaries ?? [])
@@ -325,22 +331,8 @@ internal sealed partial class GroupsPage : UserControl
         {
             IsBrowsing = false;
         }
-        if (file is null)
-            return;
-        // 複製圖片時使用者可能已經去做別的事，焦點還在原地才放回來。
-        var focused = Keyboard.FocusedElement;
-        await _session.ChangeIconAsync(group, item, index, file);
-        if (ReferenceEquals(focused, Keyboard.FocusedElement) || Keyboard.FocusedElement is null or Window)
-            FocusIcon(item, index);
-    }
-
-    /// <summary>重畫時換掉了各列，焦點要放回同一個位置的圖示。</summary>
-    private void FocusIcon(PopItem? item, int index)
-    {
-        if (item is null)
-            GroupIconButton.Focus();
-        else if (index < _items.Count)
-            FocusInRow(index, "ChangeIcon");
+        if (file is not null)
+            await _session.ChangeIconAsync(group, item, index, file);
     }
 
     private void OnOpenShortcuts(object sender, RoutedEventArgs e) => Report(OpenTarget.ShortcutsFolder(_files));

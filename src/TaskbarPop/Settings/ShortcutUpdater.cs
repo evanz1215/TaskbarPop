@@ -65,7 +65,7 @@ internal sealed class ShortcutUpdater(SettingsFiles files)
         }
     }
 
-    /// <summary>複製使用者選的圖片，回傳檔名；例外和 CustomIcons.Import 相同。排在同一個執行緒，關閉視窗前也會等它。</summary>
+    /// <summary>複製使用者選的圖片，回傳檔名；例外和 CustomIcons.Import 相同。Shell 的圖示要在 STA 執行緒讀。</summary>
     public Task<string> ImportIcon(string file) => _thread.Run(() => CustomIcons.Import(file));
 
     public Task<bool> HasShortcut(string groupId) => _thread.Run(() => ShortcutWriter.Exists(files.Shortcuts, groupId));

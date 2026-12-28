@@ -22,6 +22,8 @@ internal sealed class GroupsSession
     private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(400);
     // --exit 最多等 5 秒。關閉前的存檔遇到檔案被占用時會先用掉約 1 秒，再等捷徑 3 秒，還留 1 秒讓程序結束。
     private static readonly TimeSpan ShortcutTimeout = TimeSpan.FromSeconds(3);
+    // 等圖片複製的時間從上面的 3 秒裡扣。
+    private static readonly TimeSpan IconTimeout = TimeSpan.FromSeconds(1);
     // Windows 說已經釘選後，工作列上的按鈕要過一下才會出現。
     private static readonly TimeSpan TaskbarDelay = TimeSpan.FromSeconds(5);
     // 釘選的登錄變動後或剛釘選成功時，工作列上的按鈕可能還沒更新，所以在這段時間內多查幾次。
@@ -35,6 +37,8 @@ internal sealed class GroupsSession
     private readonly ShortcutUpdater _shortcuts;
     private readonly PinRequest? _pinRequest;
     private readonly TimeProvider _clock;
+    private readonly List<IconChange> _iconChanges = [];
+    private TimeSpan _iconWait;
     private readonly DispatcherTimer _saveTimer = new() { Interval = SaveDelay };
     private readonly ITimer _nextCheck;
     private readonly ITimer _afterPinning;
@@ -73,6 +77,9 @@ internal sealed class GroupsSession
 
     /// <summary>群組、項目或選擇變了，要重畫。改名不會通知，因為名稱欄正在使用。</summary>
     public event Action? Changed;
+
+    /// <summary>只有圖示變了；各列都還在，不必重畫。</summary>
+    public event Action? IconsChanged;
 
     /// <summary>釘選的狀態，或能不能改它，可能變了。</summary>
     public event Action? PinChanged;
@@ -273,25 +280,52 @@ internal sealed class GroupsSession
     /// <param name="index">選檔案時 App 的位置。</param>
     public async Task ChangeIconAsync(PopGroup group, PopItem? item, int index, string file)
     {
-        string icon;
+        var change = new IconChange(group, item, index, _shortcuts.ImportIcon(file));
+        _iconChanges.Add(change);
         try
         {
-            icon = await _shortcuts.ImportIcon(file);
+            await change.Icon;
         }
         // 圖片解碼與 Shell 的例外種類無法逐一列出。
         catch (Exception ex)
         {
             ErrorLog.Write(ex);
-            if (!_closed)
+            if (_iconChanges.Remove(change) && !_closed)
                 Notify(Texts.Current.IconNotChanged(Path.GetFileName(file)));
             return;
         }
-        if (!_closed)
-            SetIcon(group, item, index, icon);
+        // 關閉視窗時已經先換好，或是後來按了恢復，就不在清單裡了。
+        if (_iconChanges.Remove(change) && !_closed)
+            SetIcon(group, item, index, change.Icon.Result);
+    }
+
+    /// <summary>關閉視窗前呼叫：還在複製的圖片最多等 1 秒，複製好就換上，之後再存檔。</summary>
+    public void FinishIconChanges()
+    {
+        var started = _clock.GetTimestamp();
+        foreach (var change in _iconChanges.ToList())
+        {
+            var left = IconTimeout - _clock.GetElapsedTime(started);
+            // 沒有成功的由 ChangeIconAsync 記錄。
+            if (Task.WaitAny([change.Icon], left > TimeSpan.Zero ? left : TimeSpan.Zero) < 0 || !change.Icon.IsCompletedSuccessfully)
+                continue;
+            _iconChanges.Remove(change);
+            SetIcon(change.Group, change.Item, change.Index, change.Icon.Result);
+        }
+        _iconWait = _clock.GetElapsedTime(started);
     }
 
     /// <summary>恢復原本的圖示；參數和 ChangeIconAsync 相同。</summary>
-    public void RestoreIcon(PopGroup group, PopItem? item, int index) => SetIcon(group, item, index, null);
+    public void RestoreIcon(PopGroup group, PopItem? item, int index)
+    {
+        // 還在複製的圖片不能在恢復之後又換上。
+        _iconChanges.RemoveAll(c => c.Group.Id == group.Id && (c.Item is null) == (item is null)
+            && c.Item?.AppId == item?.AppId && c.Item?.Path == item?.Path);
+        SetIcon(group, item, index, null);
+    }
+
+    /// <param name="Icon">複製好之後的檔名。</param>
+    private sealed record IconChange(PopGroup Group, PopItem? Item, int Index, Task<string> Icon);
 
     private void SetIcon(PopGroup group, PopItem? item, int index, string? icon)
     {
@@ -312,7 +346,7 @@ internal sealed class GroupsSession
                 return;
         }
         Edited();
-        Changed?.Invoke();
+        IconsChanged?.Invoke();
     }
 
     /// <param name="to">移動後的位置。</param>
@@ -384,7 +418,7 @@ internal sealed class GroupsSession
 
     /// <summary>等捷徑重建完，關閉視窗前要呼叫。</summary>
     /// <returns>時間到了還沒做完時回 false。</returns>
-    public bool WaitForShortcuts(TimeSpan? timeout = null) => _shortcuts.Wait(timeout ?? ShortcutTimeout);
+    public bool WaitForShortcuts(TimeSpan? timeout = null) => _shortcuts.Wait(timeout ?? ShortcutTimeout - _iconWait);
 
     /// <summary>檔案的內容和載入時或自己上次存的不同時重新載入。</summary>
     public void CheckFile()

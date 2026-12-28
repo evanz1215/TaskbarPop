@@ -66,7 +66,7 @@
 - `IconTone.IsPale(BitmapSource)`：縮成 24×24，alpha > 60 的像素中亮度 < 190 的比例 < 4% → true。
 - `AppLauncher.Launch(item)`：ShellExecute，用系統管理員身分時動詞是 `runas`；使用者在 Windows 的確認選「否」時不顯示訊息；失敗時回傳訊息 `打不開「{name}」：{原因}`，不丟例外。
 - `GroupIcon`：256、64、48、40、32、24、20、16 的多尺寸 .ico（PNG 編碼）；深色圓角底（#2C2C2C，1px #4A4A4A 邊）加前四個 App 的 2×2 圖示。一到三個時照順序填格。群組有自訂圖示時只畫那張圖，沒有底板。檔案最後面接一段記號（`TaskbarPop group icon`），解除安裝時用來分辨。
-- `CustomIcons`：使用者自己選的圖示，畫成 256×256 的 PNG 存在 `custom-icons`，檔名取自內容，相同的圖只有一份。
+- `CustomIcons`：使用者自己選的圖示，畫成 256×256 的 PNG 存在 `custom-icons`，每次都用新的檔名，所以再選一次同一張圖也會重新整理各處的圖示。
   - 不是正方形的圖完整置中，其餘透明；照片依 EXIF 的方向轉正；`.ico` 用最大的一張。`.exe`、`.lnk`、`.url` 用 Windows 顯示的圖示。
   - `groups.json` 的群組與項目各有一個選填的 `icon`，只能是檔名（英數字與連字號，加上 `.png`），其他的都當成沒寫。
   - 檔案不見或壞掉時，App 用原本的圖示，群組用前四個 App 拼成的圖示，不顯示錯誤。

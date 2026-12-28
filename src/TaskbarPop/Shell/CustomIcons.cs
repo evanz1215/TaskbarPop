@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -22,7 +21,7 @@ internal static class CustomIcons
     public const string Patterns = "*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.exe;*.lnk;*.url";
 
     /// <summary>
-    /// 複製一份並回傳檔名，要寫進 groups.json。內容相同的圖片只有一份。
+    /// 複製一份並回傳檔名，要寫進 groups.json。每次都是新的檔名：再選一次同一張圖，各處暫存的圖示才會換掉。
     /// 檔案打不開或不是圖片時丟例外，種類無法逐一列出。要在 STA 執行緒呼叫。
     /// </summary>
     public static string Import(string file)
@@ -31,15 +30,8 @@ internal static class CustomIcons
             ? ShellIcon.LoadFromShell(Path.GetFullPath(file), Side)
             : Decode(File.ReadAllBytes(file));
         var content = Raster.EncodePng(Fit(picture, Side));
-        var name = $"{Convert.ToHexString(SHA256.HashData(content))[..32].ToLowerInvariant()}.png";
-        var path = Path.Combine(AppPaths.CustomIconsFolder, name);
-        SafeFile.RetryWhileBusy(() =>
-        {
-            // 已經有的不重寫，背景程式可能正在讀；被改壞的要換掉。
-            if (SafeFile.ReadOrNull(path) is not { } existing || !existing.AsSpan().SequenceEqual(content))
-                SafeFile.Write(path, content);
-            return true;
-        });
+        var name = $"{Guid.NewGuid():N}.png";
+        SafeFile.Write(Path.Combine(AppPaths.CustomIconsFolder, name), content, overwrite: false);
         return name;
     }
 

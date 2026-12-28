@@ -262,8 +262,11 @@ public sealed class GroupsPageTests : IDisposable
 
         var menu = page.IconMenu(session.Selected!, session.Selected!.Items[1], 1);
         Assert.False(((MenuItem)menu.Items[1]!).IsEnabled);
+        var names = ItemNames(page);
         Choose(menu, 0);
         Ui.Until(() => session.Selected!.Items[1].Icon is not null, "換 App 的圖示");
+        // 各列沒有重做，正在打字的欄位才不會失去焦點。
+        Assert.Equal(names, ItemNames(page));
         Assert.Null(session.Selected!.Items[0].Icon);
         page.UpdateLayout();
         var icon = All<IconImage>(Named<ItemsControl>(page, "ItemList")).ElementAt(1);

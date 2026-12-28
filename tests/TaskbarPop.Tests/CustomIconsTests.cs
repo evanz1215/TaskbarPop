@@ -65,26 +65,28 @@ public sealed class CustomIconsTests : IDisposable
         Assert.True(IsNear(Colors.Blue, TestImages.At(image, 96, 50)), $"{TestImages.At(image, 96, 50)}");
     });
 
-    // 紅色在原圖的左邊；每種方向轉正後，紅色應該在哪一邊。
+    // 原圖四個角是 紅、綠／藍、黃；期望值是轉正後的左上、右上、左下、右下（K 是黃）。
     [Theory]
-    [InlineData(1, 10, 50)]
-    [InlineData(2, 90, 50)]
-    [InlineData(3, 90, 50)]
-    [InlineData(4, 10, 50)]
-    [InlineData(5, 50, 10)]
-    [InlineData(6, 50, 10)]
-    [InlineData(7, 50, 90)]
-    [InlineData(8, 50, 90)]
-    public void Photo_is_turned_upright(int orientation, int x, int y) => Sta.Run(() =>
+    [InlineData(1, "RGBK")]
+    [InlineData(2, "GRKB")]
+    [InlineData(3, "KBGR")]
+    [InlineData(4, "BKRG")]
+    [InlineData(5, "RBGK")]
+    [InlineData(6, "BRKG")]
+    [InlineData(7, "KGBR")]
+    [InlineData(8, "GKRB")]
+    public void Photo_is_turned_upright(int orientation, string corners) => Sta.Run(() =>
     {
+        var colors = new Dictionary<char, Color> { ['R'] = Colors.Red, ['G'] = Colors.Lime, ['B'] = Colors.Blue, ['K'] = Colors.Yellow };
         var metadata = new BitmapMetadata("jpg");
         metadata.SetQuery("/app1/ifd/{ushort=274}", (ushort)orientation);
-        var file = Save("photo.jpg", new JpegBitmapEncoder { QualityLevel = 100 }, Wide(400, 200), metadata);
+        var photo = TestImages.Create(200, (x, y) => colors["RGBK"[(x < 100 ? 0 : 1) + (y < 100 ? 0 : 2)]]);
+        var file = Save("photo.jpg", new JpegBitmapEncoder { QualityLevel = 100 }, photo, metadata);
 
         var image = CustomIcons.Load(CustomIcons.Import(file), 100)!;
 
-        Assert.True(IsNear(Colors.Red, TestImages.At(image, x, y)), $"{TestImages.At(image, x, y)}");
-        Assert.True(IsNear(Colors.Blue, TestImages.At(image, 99 - x, 99 - y)), $"{TestImages.At(image, 99 - x, 99 - y)}");
+        Assert.Equal(corners, string.Concat(new[] { (20, 20), (80, 20), (20, 80), (80, 80) }
+            .Select(p => colors.Single(c => IsNear(c.Value, TestImages.At(image, p.Item1, p.Item2))).Key)));
     });
 
     [Fact]
@@ -99,18 +101,17 @@ public sealed class CustomIconsTests : IDisposable
     });
 
     [Fact]
-    public void Same_image_is_kept_once_and_repaired() => Sta.Run(() =>
+    public void Broken_copy_is_ignored_and_choosing_again_makes_a_new_one() => Sta.Run(() =>
     {
         var file = Save("a.png", new PngBitmapEncoder(), Wide(64, 64));
         var icon = CustomIcons.Import(file);
-        var copy = Path.Combine(AppPaths.CustomIconsFolder, icon);
-        File.WriteAllText(copy, "壞掉");
+        File.WriteAllText(Path.Combine(AppPaths.CustomIconsFolder, icon), "壞掉");
         Assert.Null(CustomIcons.Load(icon, 32));
 
-        Assert.Equal(icon, CustomIcons.Import(file));
+        var again = CustomIcons.Import(file);
 
-        Assert.NotNull(CustomIcons.Load(icon, 32));
-        Assert.Equal([copy], Directory.GetFiles(AppPaths.CustomIconsFolder));
+        Assert.NotEqual(icon, again);
+        Assert.NotNull(CustomIcons.Load(again, 32));
     });
 
     [Theory]
@@ -237,5 +238,42 @@ public sealed class CustomIconsTests : IDisposable
             Assert.True(session.SaveNow());
             return files.Groups;
         }
+    });
+
+    private void WithSession(Action<GroupsSession, string> test) => Ui.Run(() =>
+    {
+        var files = new SettingsFiles(
+            AppPaths.GroupsFile, AppPaths.SettingsFile, AppPaths.ShortcutsFolder, AppPaths.IconsFolder, _temp.File("TaskbarPop.exe"));
+        File.WriteAllText(files.Groups, """{ "groups": [ { "id": "dev", "items": [ { "path": "D:\\1.exe" } ] } ] }""");
+        var session = new GroupsSession(files, _ => Task.FromResult(PinState.Unknown));
+        session.Open();
+        try { test(session, Save("red.png", new PngBitmapEncoder(), TestImages.Solid(Colors.Red))); }
+        finally { session.Close(); }
+    });
+
+    [Fact]
+    public void Closing_right_after_choosing_still_changes_the_icon() => WithSession((session, red) =>
+    {
+        var changing = session.ChangeIconAsync(session.Selected!, session.Selected!.Items[0], 0, red);
+
+        // 和關閉視窗的順序相同，中間都不處理訊息。
+        session.FinishIconChanges();
+        Assert.True(session.SaveNow());
+        session.Close();
+
+        var saved = GroupConfigLoader.Load(AppPaths.GroupsFile).Groups[0].Items[0].Icon;
+        Assert.NotNull(CustomIcons.Load(saved, 32));
+        Ui.Until(() => changing.IsCompleted, "換圖示");
+        Assert.True(session.WaitForShortcuts(TimeSpan.FromSeconds(60)));
+    });
+
+    [Fact]
+    public void Restoring_while_the_image_is_copied_wins() => WithSession((session, red) =>
+    {
+        var changing = session.ChangeIconAsync(session.Selected!, session.Selected!.Items[0], 0, red);
+        session.RestoreIcon(session.Selected!, session.Selected!.Items[0], 0);
+        Ui.Until(() => changing.IsCompleted, "換圖示");
+
+        Assert.Null(session.Selected!.Items[0].Icon);
     });
 }
