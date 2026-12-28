@@ -478,16 +478,24 @@ impl Render for SettingsWindow {
             Page::Look => self.look_page.clone().into_any_element(),
             Page::General => self.general_page.clone().into_any_element(),
         };
+        let is_covered = self.picker.is_some() || self.welcome.is_some();
+        // 上面蓋著面板時，輔助工具也不能讀到或按到後面的東西。
+        let behind = div()
+            .id("behind")
+            .role(Role::Group)
+            .size_full()
+            .flex()
+            .when(is_covered, |behind| behind.a11y_synthetic_children(|builder| builder.parent_node().set_hidden()))
+            .child(self.nav(cx))
+            .child(div().flex_1().min_w_0().h_full().pt(px(4.)).px(px(20.)).pb(px(20.)).child(page));
         div()
             .relative()
             .size_full()
-            .flex()
             .bg(colors.background)
             .text_color(colors.text)
             .text_size(px(14.))
             .line_height(px(21.))
-            .child(self.nav(cx))
-            .child(div().flex_1().min_w_0().h_full().pt(px(4.)).px(px(20.)).pb(px(20.)).child(page))
+            .child(behind)
             .children(self.picker.clone())
             .children(self.welcome.clone())
             .child(self.notice_bar(cx))

@@ -7016,6 +7016,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "image",
+ "raw-window-handle",
  "taskbarpop-core",
  "taskbarpop-pop",
  "taskbarpop-shell",

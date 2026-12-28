@@ -147,10 +147,6 @@ impl Session {
         }
     }
 
-    pub fn files(&self) -> &Files {
-        &self.files
-    }
-
     /// 照檔案的順序，還沒放 App 的也在內；設定檔有錯時是空的。
     pub fn groups(&self) -> &Rc<Vec<Group>> {
         &self.groups
