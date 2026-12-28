@@ -12,8 +12,10 @@ use taskbarpop_shell::auto_start::AutoStart;
 use taskbarpop_shell::error_log;
 
 use crate::files::Files;
+use crate::general_page::GeneralPage;
 use crate::groups_page::{GroupsPage, PageEvent};
 use crate::icons::Icons;
+use crate::look_page::LookPage;
 use crate::look_settings::{LookChanged, LookSettings};
 use crate::outside::{Open, Outside};
 use crate::picker::{Picked, Picker};
@@ -21,6 +23,7 @@ use crate::session::{Event, Notice, Session};
 use crate::style::{self, Colors, glyph, small};
 use crate::taskbar::Taskbar;
 use crate::watch::Watch;
+use crate::welcome::{Finished, Welcome};
 use crate::window_handle;
 use crate::worker::Worker;
 
@@ -64,6 +67,8 @@ pub struct Setup {
     pub shell: Worker,
     /// 沒有指定時問 Windows。
     pub is_foreground: Option<Rc<dyn Fn(&App) -> bool>>,
+    /// 沒有參數啟動：還沒有 groups.json 就先顯示歡迎畫面，否則啟動背景程式。
+    pub first_run: bool,
 }
 
 pub struct SettingsWindow {
@@ -74,6 +79,10 @@ pub struct SettingsWindow {
     page: Page,
     nav_focus: [FocusHandle; 3],
     groups_page: Entity<GroupsPage>,
+    look_page: Entity<LookPage>,
+    general_page: Entity<GeneralPage>,
+    pub welcome: Option<Entity<Welcome>>,
+    is_foreground: Rc<dyn Fn(&App) -> bool>,
     picker: Option<Entity<Picker>>,
     notice: Option<Notice>,
     notice_timer: Option<Task<()>>,
@@ -91,12 +100,13 @@ impl SettingsWindow {
         let settings = look.read(cx).current();
         Texts::use_language(settings.language);
         style::apply(settings.theme, cx);
-        let session = cx.new(|_| Session::new(setup.files.clone(), setup.taskbar, is_foreground));
-        let icons = cx.new(|_| Icons::new(setup.shell));
+        let session = cx.new(|_| Session::new(setup.files.clone(), setup.taskbar, is_foreground.clone()));
+        let icons = cx.new(|_| Icons::new(setup.shell.clone()));
         cx.subscribe_in(&session, window, Self::on_session).detach();
         cx.subscribe_in(&look, window, Self::on_look_changed).detach();
         cx.observe_window_activation(window, Self::on_activation).detach();
-        let watches = Self::watch_registry(&setup.keys, &session, &look, cx);
+        let look_page = cx.new(|cx| LookPage::new(session.clone(), look.clone(), setup.shell.clone(), cx));
+        let watches = Self::watch_registry(&setup.keys, &session, &look, &look_page, cx);
         session.update(cx, |session, cx| session.open(cx));
         let groups_page = cx.new(|cx| GroupsPage::new(session.clone(), icons.clone(), setup.outside.clone(), window, cx));
         cx.subscribe_in(&groups_page, window, |this, _, event, window, cx| match event {
@@ -104,8 +114,13 @@ impl SettingsWindow {
             PageEvent::Noticed(notice) => this.show_notice(notice.clone(), cx),
         })
         .detach();
+        let general_page = cx.new(|cx| {
+            GeneralPage::new(&session, setup.files.clone(), setup.auto_start.clone(), look.clone(), setup.outside.clone(), window, cx)
+        });
+        cx.subscribe(&look_page, |this, _, notice: &Notice, cx| this.show_notice(notice.clone(), cx)).detach();
+        cx.subscribe(&general_page, |this, _, notice: &Notice, cx| this.show_notice(notice.clone(), cx)).detach();
         window.set_window_title(&Texts::current().settings_title());
-        Self {
+        let mut this = Self {
             session,
             look,
             icons,
@@ -113,17 +128,52 @@ impl SettingsWindow {
             page: Page::Groups,
             nav_focus: std::array::from_fn(|_| cx.focus_handle()),
             groups_page,
+            look_page,
+            general_page,
+            welcome: None,
+            is_foreground,
             picker: None,
             notice: None,
             notice_timer: None,
             watches,
             texts: Texts::current(),
+        };
+        if setup.first_run {
+            // 決定要不要歡迎畫面之後，別處可能剛好建立了檔案。
+            if setup.files.groups.exists() {
+                (this.outside.start_background)();
+            } else {
+                this.open_welcome(setup.auto_start, window, cx);
+            }
         }
+        this
+    }
+
+    /* ---------- 歡迎畫面 ---------- */
+
+    fn open_welcome(&mut self, auto_start: AutoStart, window: &mut Window, cx: &mut Context<Self>) {
+        let (session, icons) = (self.session.clone(), self.icons.clone());
+        let welcome = cx.new(|cx| Welcome::new(session, icons, self.outside.clone(), auto_start, self.is_foreground.clone(), window, cx));
+        cx.subscribe_in(&welcome, window, |this, _, Finished(notice), window, cx| {
+            this.welcome = None;
+            // 剛才可能釘選了，群組頁的勾選要照現在的情況。
+            this.session.update(cx, |session, cx| session.check_pin(cx));
+            this.general_page.update(cx, |page, cx| page.refresh(cx));
+            if let Some(notice) = notice {
+                this.show_notice(notice.clone(), cx);
+            }
+            if (this.is_foreground)(cx) {
+                this.nav_focus[0].focus(window, cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.welcome = Some(welcome);
     }
 
     /// 視窗開在旁邊時，在工作列或 Windows 設定裡改的也要馬上出現。
-    fn watch_registry(keys: &Keys, session: &Entity<Session>, look: &Entity<LookSettings>, cx: &App) -> Vec<Watch> {
-        let (session, look) = (session.downgrade(), look.downgrade());
+    fn watch_registry(keys: &Keys, session: &Entity<Session>, look: &Entity<LookSettings>, look_page: &Entity<LookPage>, cx: &App) -> Vec<Watch> {
+        let (session, look, look_page) = (session.downgrade(), look.downgrade(), look_page.downgrade());
         let taskband = Watch::registry(&keys.taskband, cx, move |cx| {
             let _ = session.update(cx, |session, cx| session.taskbar_changed(cx));
         });
@@ -131,6 +181,7 @@ impl SettingsWindow {
             if let Some(look) = look.upgrade() {
                 style::apply(look.read(cx).current().theme, cx);
             }
+            let _ = look_page.update(cx, |page, cx| page.refresh(cx));
         });
         [taskband, theme].into_iter().filter_map(|watch| watch.inspect_err(|error| error_log::write(error)).ok()).collect()
     }
@@ -145,16 +196,24 @@ impl SettingsWindow {
         self.show_group(group, window, cx);
         // 在畫面更新途中換前景，Windows 會馬上送來通知，所以等這次更新結束。
         let handle = window_handle::of(window).map(|window| window.0 as isize);
-        window.defer(cx, move |window, _| {
+        let this = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
             window.activate_window();
             if let Some(handle) = handle {
                 window_handle::bring_to_front(windows::Win32::Foundation::HWND(handle as _));
             }
+            // Windows 可能不讓視窗到前景，那就等使用者切換過來。
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                if let Some(welcome) = this.welcome.clone().filter(|_| (this.is_foreground)(cx)) {
+                    welcome.update(cx, |welcome, cx| welcome.take_focus(window, cx));
+                }
+            });
         });
     }
 
-    fn show_group(&mut self, group: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(group) = group else { return };
+    /// 不帶到前面。歡迎畫面開著時留在目前的步驟。
+    pub fn show_group(&mut self, group: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(group) = group.filter(|_| self.welcome.is_none()) else { return };
         // 可能是剛在別處加的群組，先看檔案有沒有變。
         self.session.update(cx, |session, cx| session.check_file(cx));
         if self.picker.as_ref().is_some_and(|picker| picker.read(cx).group_id() != group) {
@@ -174,6 +233,13 @@ impl SettingsWindow {
                 session.save_now(cx);
             }
         });
+        if window.is_window_active() {
+            self.general_page.update(cx, |page, cx| page.refresh(cx));
+            self.look_page.update(cx, |page, cx| page.refresh(cx));
+            if let Some(welcome) = self.welcome.clone() {
+                welcome.update(cx, |welcome, cx| welcome.focus_if_due(window, cx));
+            }
+        }
         cx.notify();
     }
 
@@ -191,6 +257,7 @@ impl SettingsWindow {
         self.watches.clear();
         self.session.update(cx, |session, _| session.close());
         self.look.update(cx, |look, _| look.close());
+        self.general_page.update(cx, |page, _| page.close());
         true
     }
 
@@ -231,6 +298,14 @@ impl SettingsWindow {
         }
         self.session.update(cx, |session, cx| session.save_now(cx));
         self.page = page;
+        match page {
+            Page::Look => self.look_page.update(cx, |page, cx| page.enter(cx)),
+            Page::General => self.general_page.update(cx, |page, cx| page.refresh(cx)),
+            Page::Groups => {}
+        }
+        if page != Page::Look {
+            self.look_page.update(cx, |page, _| page.leave());
+        }
         cx.notify();
     }
 
@@ -272,6 +347,11 @@ impl SettingsWindow {
     /* ---------- 下方的提示 ---------- */
 
     pub fn show_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        // 下方的提示會蓋住歡迎畫面的按鈕，所以由它自己顯示。
+        if let Some(welcome) = &self.welcome {
+            welcome.update(cx, |welcome, cx| welcome.show_problem(notice.text, notice.offers_folder, cx));
+            return;
+        }
         self.notice = Some(notice);
         self.restart_notice_timer(cx);
         cx.notify();
@@ -390,7 +470,8 @@ impl Render for SettingsWindow {
         let colors = Colors::of(cx);
         let page = match self.page {
             Page::Groups => self.groups_page.clone().into_any_element(),
-            Page::Look | Page::General => div().into_any_element(),
+            Page::Look => self.look_page.clone().into_any_element(),
+            Page::General => self.general_page.clone().into_any_element(),
         };
         div()
             .relative()
@@ -403,6 +484,7 @@ impl Render for SettingsWindow {
             .child(self.nav(cx))
             .child(div().flex_1().min_w_0().h_full().pt(px(4.)).px(px(20.)).pb(px(20.)).child(page))
             .children(self.picker.clone())
+            .children(self.welcome.clone())
             .child(self.notice_bar(cx))
     }
 }

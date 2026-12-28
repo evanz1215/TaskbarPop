@@ -182,3 +182,34 @@ pub fn moved(key: &str, at: usize, count: usize) -> Option<usize> {
     };
     Some(to)
 }
+
+/// 焦點由呼叫的人管理的勾選方塊，後面接著內容；內建的勾選方塊不能指定焦點。
+pub fn check_box(id: impl Into<ElementId>, label: String, checked: bool, focus: &FocusHandle, cx: &App) -> Stateful<Div> {
+    let colors = Colors::of(cx);
+    let mark = div()
+        .flex_none()
+        .size(px(18.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if checked { colors.accent } else { colors.secondary })
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(checked, |this| this.bg(colors.accent).text_color(colors.on_accent).child(glyph('\u{E73E}').text_size(px(12.)).line_height(px(12.))));
+    div()
+        .id(id)
+        .role(Role::CheckBox)
+        .aria_label(label)
+        .aria_toggled(if checked { Toggled::True } else { Toggled::False })
+        .track_focus(focus)
+        .tab_index(0)
+        .tab_stop(true)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(transparent_black())
+        .focus_visible(move |style| style.border_color(colors.text))
+        .child(mark)
+}
