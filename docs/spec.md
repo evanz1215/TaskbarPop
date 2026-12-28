@@ -77,7 +77,7 @@
 ## UI
 
 - 找工作列上的按鈕（`taskbar.rs`）：在 `Shell_TrayWnd` 與 `Shell_SecondaryTrayWnd` 下用 UI Automation 找 ClassName `Taskbar.TaskListButtonAutomationPeer` 且 AutomationId 為 `Appid: TaskbarPop.Group.<id>` 的按鈕；多個時取離游標最近的。找不到或逾時 400ms → 用游標位置，工作列上緣取該螢幕工作區下緣。座標是實體像素，要依該螢幕 DPI 換算。只處理底部工作列。
-- 展開視窗（`fan_window.rs`）：無邊框、透明、在最上層、不在工作列出現，標題 為 `TaskbarPop - {群組名稱}`。視窗下緣對齊工作列上緣，讓項目從工作列後方冒出。輔助工具看到的項目是按鈕，名稱是設定檔的名稱，ItemStatus 在 App 開著時是 `執行中`（跟著語言），沒開時是空的。
+- 展開視窗（`fan_window.rs`）：無邊框、透明、在最上層、不在工作列出現，標題 為 `TaskbarPop - {群組名稱}`。視窗下緣對齊工作列上緣，讓項目從工作列後方冒出。輔助工具看到的項目是按鈕，名稱是設定檔的名稱，ItemStatus 在 App 開著時是 `執行中`（跟著語言），沒開時是空的；停留提示顯示時是排在最後的一段文字。
 - 視窗是分層視窗，每一格由 CPU 畫好再交給 Windows。動畫依實際經過時間計算，跟著螢幕更新的時間畫。陰影與圖示預先畫成點陣圖，動畫中只搬動與縮放。
 - 系統關閉動畫（`SPI_GETCLIENTAREAANIMATION`）時直接顯示與關閉。
 - 收合條件：失焦、Esc、點 App、同圖示再點、開啟別的群組。展開途中收合從當下位置折返。若視窗沒拿到焦點，展開期間每 30ms 檢查滑鼠按鍵，在視窗項目外按下就收合。

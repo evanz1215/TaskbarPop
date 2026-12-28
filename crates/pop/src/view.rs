@@ -78,6 +78,7 @@ pub struct View {
     sprites: Vec<Sprite>,
     name: Tag,
     hint: Tag,
+    hint_text: String,
     hovered: Option<usize>,
     hovered_since: f64,
     focused: Option<usize>,
@@ -118,6 +119,7 @@ impl View {
             sprites: sprites.collect(),
             name: Tag::default(),
             hint: Tag::default(),
+            hint_text: String::new(),
             hovered: None,
             hovered_since: 0.0,
             focused: None,
@@ -267,7 +269,8 @@ impl View {
             let texts = Texts::reload();
             let scale = self.frame.scale;
             let palette = self.theme.palette();
-            let image = tag(&texts.open_new_window_hint(), texts.0.font(), 11.0, 15.0, 1.0, &palette, f64::INFINITY, scale);
+            let text = texts.open_new_window_hint();
+            let image = tag(&text, texts.0.font(), 11.0, 15.0, 1.0, &palette, f64::INFINITY, scale);
             let right = self.frame.pixels.width as f64 - image.width as f64;
             let name_height = 24.0 * scale;
             let highest = self.frame.centers.iter().map(|c| c.y).fold(f64::INFINITY, f64::min);
@@ -275,6 +278,7 @@ impl View {
                 let middle = self.frame.arcs[0].center.x * scale;
                 self.hint.left = (middle - image.width as f64 / 2.0).clamp(0.0, right).round();
                 self.hint.image = Some(image);
+                self.hint_text = text;
             }
         }
         shown != self.hint.image.is_some()
@@ -285,6 +289,11 @@ impl View {
         [&self.name, &self.hint].map(|tag| {
             tag.image.as_ref().map(|i| (tag.left, tag.top, i.width as f64, i.height as f64))
         })
+    }
+
+    /// 顯示中的提示文字。
+    pub fn hint_text(&self) -> Option<&str> {
+        self.hint.image.is_some().then_some(&self.hint_text)
     }
 
     /// 還有沒有滑過時的放大要繼續動；順便更新到現在的大小。

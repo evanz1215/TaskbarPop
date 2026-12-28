@@ -236,10 +236,15 @@ impl FanWindow {
             let status = if view.is_running(index) { running.clone() } else { String::new() };
             automation::Item { name: item.name.clone(), area: [left + x, top + y, side, side], status }
         });
+        let hint = view.hint_text().zip(view.tags()[1]).map(|(text, (x, y, width, height))| automation::Hint {
+            text: text.to_string(),
+            area: [left + x, top + y, width, height],
+        });
         automation::State {
             title: format!("TaskbarPop - {}", self.fan.group.name),
             area: [left, top, pixels.width as f64, pixels.height as f64],
             items: items.collect(),
+            hint,
             focused: view.focused(),
         }
     }

@@ -22,12 +22,27 @@ pub struct Item {
     pub status: String,
 }
 
+/// 顯示中的停留提示。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hint {
+    pub text: String,
+    pub area: [f64; 4],
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub title: String,
     pub area: [f64; 4],
     pub items: Vec<Item>,
+    /// 排在所有項目後面。
+    pub hint: Option<Hint>,
     pub focused: Option<usize>,
+}
+
+impl State {
+    fn children(&self) -> usize {
+        self.items.len() + self.hint.iter().count()
+    }
 }
 
 pub struct Automation {
@@ -74,6 +89,9 @@ impl Automation {
                 let _ = unsafe { UiaRaiseAutomationPropertyChangedEvent(&self.simple(index), UIA_ItemStatusPropertyId, &old, &new) };
             }
         }
+        if before.hint != state.hint {
+            let _ = unsafe { UiaRaiseStructureChangedEvent(&self.root, StructureChangeType_ChildrenInvalidated, std::ptr::null_mut(), 0) };
+        }
         if let Some(index) = state.focused.filter(|_| before.focused != state.focused) {
             let _ = unsafe { UiaRaiseAutomationEvent(&self.simple(index), UIA_AutomationFocusChangedEventId) };
         }
@@ -110,6 +128,9 @@ fn contains(area: [f64; 4], x: f64, y: f64) -> bool {
 #[implement(IRawElementProviderSimple, IRawElementProviderFragment, IRawElementProviderFragmentRoot)]
 struct Root(Arc<Shared>);
 
+#[implement(IRawElementProviderSimple, IRawElementProviderFragment)]
+struct HintText(Arc<Shared>);
+
 #[implement(IRawElementProviderSimple, IRawElementProviderFragment, IInvokeProvider)]
 struct Button {
     shared: Arc<Shared>,
@@ -125,7 +146,29 @@ fn button(shared: &Arc<Shared>, index: usize) -> ComObject<Button> {
 }
 
 fn child(shared: &Arc<Shared>, index: usize) -> Result<IRawElementProviderFragment> {
-    if index < shared.state().items.len() { Ok(button(shared, index).into_interface()) } else { nothing() }
+    let (items, children) = { let state = shared.state(); (state.items.len(), state.children()) };
+    if index < items {
+        Ok(button(shared, index).into_interface())
+    } else if index < children {
+        Ok(ComObject::new(HintText(shared.clone())).into_interface())
+    } else {
+        nothing()
+    }
+}
+
+fn gone() -> Error {
+    Error::from_hresult(windows_core::HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32))
+}
+
+/// 視窗裡的第幾個，視窗自己的編號由 Windows 補上。
+fn runtime_id(number: i32) -> Result<*mut SAFEARRAY> {
+    unsafe {
+        let id = SafeArrayCreateVector(VT_I4, 0, 2);
+        for (at, value) in [UiaAppendRuntimeId as i32, number].into_iter().enumerate() {
+            SafeArrayPutElement(id, &(at as i32), (&raw const value).cast())?;
+        }
+        Ok(id)
+    }
 }
 
 fn options() -> ProviderOptions {
@@ -156,7 +199,7 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
 
 impl IRawElementProviderFragment_Impl for Root_Impl {
     fn Navigate(&self, direction: NavigateDirection) -> Result<IRawElementProviderFragment> {
-        let count = self.0.state().items.len();
+        let count = self.0.state().children();
         match direction {
             NavigateDirection_FirstChild => child(&self.0, 0),
             NavigateDirection_LastChild if count > 0 => child(&self.0, count - 1),
@@ -201,7 +244,7 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
 impl Button_Impl {
     fn item(&self) -> Result<Item> {
         // 項目不會變少，除非視窗已經換了一個。
-        self.shared.state().items.get(self.index).cloned().ok_or_else(|| Error::from_hresult(windows_core::HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32)))
+        self.shared.state().items.get(self.index).cloned().ok_or_else(gone)
     }
 }
 
@@ -247,13 +290,7 @@ impl IRawElementProviderFragment_Impl for Button_Impl {
     }
 
     fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
-        unsafe {
-            let id = SafeArrayCreateVector(VT_I4, 0, 2);
-            for (at, value) in [UiaAppendRuntimeId as i32, self.index as i32 + 1].into_iter().enumerate() {
-                SafeArrayPutElement(id, &(at as i32), (&raw const value).cast())?;
-            }
-            Ok(id)
-        }
+        runtime_id(self.index as i32 + 1)
     }
 
     fn BoundingRectangle(&self) -> Result<UiaRect> {
@@ -279,5 +316,106 @@ impl IInvokeProvider_Impl for Button_Impl {
     fn Invoke(&self) -> Result<()> {
         self.shared.poster.post(Event::Invoke { window: self.shared.window, index: self.index });
         Ok(())
+    }
+}
+
+impl HintText_Impl {
+    fn hint(&self) -> Result<Hint> {
+        self.0.state().hint.clone().ok_or_else(gone)
+    }
+}
+
+impl IRawElementProviderSimple_Impl for HintText_Impl {
+    fn ProviderOptions(&self) -> Result<ProviderOptions> {
+        Ok(options())
+    }
+
+    fn GetPatternProvider(&self, _pattern: UIA_PATTERN_ID) -> Result<IUnknown> {
+        nothing()
+    }
+
+    fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
+        let hint = self.hint()?;
+        Ok(match property {
+            UIA_NamePropertyId => text(&hint.text),
+            UIA_ControlTypePropertyId => VARIANT::from(UIA_TextControlTypeId.0),
+            UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => VARIANT::from(true),
+            _ => VARIANT::default(),
+        })
+    }
+
+    fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
+        nothing()
+    }
+}
+
+impl IRawElementProviderFragment_Impl for HintText_Impl {
+    fn Navigate(&self, direction: NavigateDirection) -> Result<IRawElementProviderFragment> {
+        let items = self.0.state().items.len();
+        match direction {
+            NavigateDirection_Parent => Ok(root(&self.0).into_interface()),
+            NavigateDirection_PreviousSibling if items > 0 => child(&self.0, items - 1),
+            _ => nothing(),
+        }
+    }
+
+    // 項目的編號都是正的。
+    fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
+        runtime_id(0)
+    }
+
+    fn BoundingRectangle(&self) -> Result<UiaRect> {
+        Ok(rect(self.hint()?.area))
+    }
+
+    fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> {
+        nothing()
+    }
+
+    fn SetFocus(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
+        Ok(root(&self.0).into_interface())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(element: &IRawElementProviderFragment) -> String {
+        let simple: IRawElementProviderSimple = element.cast().unwrap();
+        unsafe { simple.GetPropertyValue(UIA_NamePropertyId) }.unwrap().to_string()
+    }
+
+    #[test]
+    fn the_hint_is_read_after_the_items_only_while_shown() {
+        let item = |name: &str| Item { name: name.into(), ..Default::default() };
+        let hint = Hint { text: "提示".into(), area: [10.0, 0.0, 50.0, 19.0] };
+        let mut state = State { items: vec![item("甲"), item("乙")], hint: Some(hint), ..Default::default() };
+        let poster = Poster::new(std::sync::mpsc::channel().0, HWND::default());
+        let automation = Automation::new(HWND::default(), poster, state.clone());
+        let root: IRawElementProviderFragment = automation.root.cast().unwrap();
+        let names = || {
+            let mut names = Vec::new();
+            let mut next = unsafe { root.Navigate(NavigateDirection_FirstChild) };
+            while let Ok(element) = next {
+                names.push(name(&element));
+                next = unsafe { element.Navigate(NavigateDirection_NextSibling) };
+            }
+            names
+        };
+        assert_eq!(names(), ["甲", "乙", "提示"]);
+        let last = unsafe { root.Navigate(NavigateDirection_LastChild) }.unwrap();
+        assert_eq!((name(&last), unsafe { last.BoundingRectangle() }.unwrap().width), ("提示".into(), 50.0));
+        assert_eq!(name(&unsafe { last.Navigate(NavigateDirection_PreviousSibling) }.unwrap()), "乙");
+
+        state.hint = None;
+        automation.update(state);
+        assert_eq!(names(), ["甲", "乙"]);
+        // 還拿著的人會知道它已經不在了。
+        assert_eq!(unsafe { last.BoundingRectangle() }.unwrap_err().code().0 as u32, UIA_E_ELEMENTNOTAVAILABLE);
     }
 }
