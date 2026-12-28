@@ -433,7 +433,10 @@ try {
                 Stop-App
             }
         }
-        Check '1.3.0 自己更新成 9.0.1，在背景執行' ($found -and $ended -and (Wait-State 'upToDate') -and (Test-Installed '9.0.1') -and (Test-NoBackup) -and (Test-Running))
+        Check '1.3.0 自己更新成 9.0.1' ($found -and $ended -and (Wait-State 'upToDate') -and (Test-Installed '9.0.1') -and (Test-NoBackup))
+        # 按「立即更新」的人正在看設定視窗，所以更新好會再打開。
+        $names = @(if (Wait-Until { (Get-SettingsWindow).Count -eq 1 }) { Get-Mine | ForEach-Object Name | Sort-Object }) -join ', '
+        Check '更新後在背景執行，設定視窗也打開了' ($names -eq 'TaskbarPop, TaskbarPopSettings') $names
         $left = @(Get-ChildItem $app -Recurse -File | Where-Object Name -NotLike 'unins*').Count
         Check '.NET 的舊檔案都刪掉了' ($left -eq (Get-ChildItem "$Packages\9.0.1\app" -Recurse -File).Count -and @(Get-ChildItem $app -Recurse -Directory).Count -eq 1) "剩 $left 個檔案"
         Check '群組與設定不變' ((& $files) -eq $filesBefore)
