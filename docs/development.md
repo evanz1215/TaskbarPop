@@ -15,6 +15,8 @@ pwsh scripts\pack.ps1
 
 GitHub builds and tests every pull request and every push to `main` (`.github/workflows/test.yml`). It skips tests marked `[Trait("Needs", "Windows 11")]`, because its computers run Windows Server. Run `dotnet test` on your own PC to include them.
 
+`main` only changes through pull requests, and the “Build and test” check has to pass before you can merge. This applies to the repository owner too. Version tags (`v*`) can't be moved or deleted.
+
 ## Build the installer
 
 `pack.ps1` packs the app together with .NET into `artifacts\TaskbarPop-Setup-<version>.exe`. It takes about half a minute and doesn't install anything. The version number is `Version` in `src/TaskbarPop/TaskbarPop.csproj`, so change it before you release. The first run downloads Inno Setup from nuget.org and keeps it in `artifacts`. The license notices for TaskbarPop and .NET are installed in `app\licenses`. Add `-Test` to make a test installer that can only install into the folder set in `TASKBARPOP_HOME`.
@@ -33,7 +35,7 @@ Installed copies only accept an update that is signed with the private key match
 
 1. Change `Version` in `src/TaskbarPop/TaskbarPop.csproj`, for example to `1.1.1`. Use three numbers, and make it higher than the last release, or installed copies won't see it as new.
 2. Run `dotnet test -c Release`, then `verify.ps1`, `verify-settings.ps1` and `verify-update.ps1` (see [Check scripts](#check-scripts)).
-3. Commit and push to `main`. Do this before you build the installer, because the app records the commit it was built from.
+3. Commit to a branch, open a pull request and merge it once the check passes. Then switch to `main` and run `git pull`. Do this before you build the installer, because the app records the commit it was built from.
 4. Run `pwsh scripts\pack.ps1`. Check that it also made `artifacts\TaskbarPop-update.json`, then install the new version over the old one and try it.
 5. Create a draft release with both files attached. They must come from the same run of `pack.ps1`, and the tag must be `v` and the version number. This needs the [GitHub CLI](https://cli.github.com):
 
