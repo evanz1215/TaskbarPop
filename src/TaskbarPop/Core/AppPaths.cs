@@ -20,6 +20,8 @@ internal static class AppPaths
     public static string SettingsFile => Path.Combine(Home, "settings.json");
     public static string ShortcutsFolder => Path.Combine(Home, "shortcuts");
     public static string IconsFolder => Path.Combine(Home, "icons");
+    /// <summary>使用者自己選的圖示，groups.json 裡只寫檔名。</summary>
+    public static string CustomIconsFolder => Path.Combine(Home, "custom-icons");
     public static string AppFolder => Path.Combine(Home, "app");
     /// <summary>安裝檔在換掉 AppFolder 之前留的一份舊程式；它存在就代表上一次安裝沒有完成。</summary>
     public static string OldAppFolder => Path.Combine(Home, "app-old");

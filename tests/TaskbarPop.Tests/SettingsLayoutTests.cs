@@ -151,6 +151,33 @@ public sealed partial class SettingsLayoutTests : IDisposable
         AssertNoProblems();
     });
 
+    // 不打開選單，只在記憶體裡排版：打開的話會出現在真的螢幕上。
+    [Theory]
+    [InlineData("light")]
+    [InlineData("dark")]
+    public void Icon_menu_follows_the_theme(string theme) => Ui.Run(() =>
+    {
+        Prepare("zh-Hant");
+        File.WriteAllText(_files.Settings, $$"""{ "language": "zh-Hant", "theme": "{{theme}}" }""");
+        using var screen = new SettingsScreen(_files);
+        var group = GroupConfigLoader.Load(_files.Groups).Groups[0];
+        var menu = screen.Groups().IconMenu(group, group.Items[0], 0);
+
+        menu.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        menu.Arrange(new Rect(menu.DesiredSize));
+        menu.UpdateLayout();
+        var image = new RenderTargetBitmap((int)Math.Ceiling(menu.ActualWidth), (int)Math.Ceiling(menu.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+        image.Render(menu);
+        if (Environment.GetEnvironmentVariable("TASKBARPOP_SCREENS") is { Length: > 0 } folder)
+            File.WriteAllBytes(Path.Combine(folder, $"icon-menu-{theme}.png"), TaskbarPop.Shell.Raster.EncodePng(image));
+
+        Assert.Equal([Texts.Current.ChooseImage, Texts.Current.RestoreIcon], menu.Items.Cast<MenuItem>().Select(i => (string)i.Header));
+        var text = SettingsScreen.All<TextBlock>(menu).First(t => t.Text == Texts.Current.ChooseImage);
+        Assert.Equal(theme == "light", ((SolidColorBrush)text.Foreground).Color.R < 128);
+        // 靠右的空白處是底色。
+        Assert.Equal(theme == "light", TestImages.At(image, image.PixelWidth - 14, image.PixelHeight / 2).R > 128);
+    });
+
     /// <summary>一般頁的 11 種更新狀態；開關關掉時，下載好的新版不會自動安裝。</summary>
     private static readonly (UpdateStatus Status, bool IsAutomatic)[] EveryUpdateStatus =
         [.. Enum.GetValues<UpdateStatus>().Select(s => (s, true)), (UpdateStatus.Ready, false)];

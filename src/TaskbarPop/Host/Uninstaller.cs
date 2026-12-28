@@ -8,7 +8,7 @@ using TaskbarPop.Update;
 
 namespace TaskbarPop.Host;
 
-/// <summary>解除安裝前清掉 TaskbarPop 自己產生的東西。群組、設定、備份與使用者放進來的檔案都留著，執行檔由安裝工具刪除。</summary>
+/// <summary>解除安裝前清掉 TaskbarPop 自己產生的東西。群組、設定、備份、自訂的圖片與使用者放進來的檔案都留著，執行檔由安裝工具刪除。</summary>
 internal static class Uninstaller
 {
     // 和 GroupIcon 畫的底板與邊相同；那邊改了顏色，測試會失敗。舊的顏色要留著，才認得舊版產生的圖示。
@@ -101,14 +101,17 @@ internal static class Uninstaller
     }
 
     /// <summary>
-    /// 內容是 GroupIcon 畫的：尺寸相同，最大的那一張有深色底板和它的邊。
+    /// 內容是 GroupIcon 產生的：最後面有它的記號；舊版的沒有記號，要尺寸相同，而且最大的那一張有深色底板和它的邊。
     /// 看檔名分不出來：刪掉的群組會留下圖示，使用者也可能放了自己的 .ico。只看尺寸也不夠，很多圖示都是這幾種。
     /// </summary>
     private static bool IsGroupIcon(string path)
     {
         try
         {
-            using var stream = File.OpenRead(path);
+            var content = File.ReadAllBytes(path);
+            if (GroupIcon.IsMarked(content))
+                return true;
+            using var stream = new MemoryStream(content);
             var frames = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames;
             if (!frames.Select(f => f.PixelWidth).Order().SequenceEqual(GroupIcon.Sizes.Order()))
                 return false;

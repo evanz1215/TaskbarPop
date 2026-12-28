@@ -71,7 +71,7 @@ Ein kleiner Punkt unter einer App bedeutet, dass sie ein geöffnetes Fenster hat
 
 Änderungen werden automatisch gespeichert und gelten, sobald Sie das nächste Mal eine Gruppe öffnen.
 
-- **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen.
+- **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen. Klicken Sie auf das Symbol einer Gruppe oder App, um ein eigenes Bild zu verwenden: PNG, JPG, BMP, ICO oder das Symbol eines Programms oder einer Verknüpfung.
 - **Darstellung:** Stil, Animation und Design mit Vorschau auswählen.
 - **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet, ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt und ob sich TaskbarPop automatisch aktualisiert.
 
@@ -101,6 +101,7 @@ Sie können Ihre Gruppen auch als Text in `%USERPROFILE%\.taskbarpop\groups.json
 - `name`: der angezeigte Name. So heißt auch die Verknüpfung.
 - `items`: höchstens 12. Geben Sie jeweils entweder `appId` oder `path` an. `path` kann ein Programm, eine Datei, ein Ordner, eine Verknüpfung oder eine Webadresse sein. Schreiben Sie jeden umgekehrten Schrägstrich als `\\`.
 - `admin`: optional, bei einer App. Mit `true` wird diese App immer als Administrator ausgeführt.
+- `icon`: steht bei einer Gruppe oder App, wenn Sie in den Einstellungen ein eigenes Bild auswählen. Es ist der Name einer Datei in `%USERPROFILE%\.taskbarpop\custom-icons`. Entfernen Sie den Eintrag, um zum ursprünglichen Symbol zurückzukehren.
 
 Um eine `appId` zu finden, ersetzen Sie `code` durch einen Teil des App-Namens:
 

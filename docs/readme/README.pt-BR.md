@@ -71,7 +71,7 @@ Um pequeno ponto embaixo de um aplicativo indica que ele tem uma janela aberta. 
 
 As mudanças são salvas automaticamente e valem na próxima vez que você abrir um grupo.
 
-- **Grupos:** crie, renomeie e exclua grupos. Adicione, remova e reordene aplicativos. Você também pode arrastar arquivos e atalhos para um grupo.
+- **Grupos:** crie, renomeie e exclua grupos. Adicione, remova e reordene aplicativos. Você também pode arrastar arquivos e atalhos para um grupo. Clique no ícone de um grupo ou aplicativo para usar sua própria imagem: PNG, JPG, BMP, ICO ou o ícone de um programa ou atalho.
 - **Aparência:** escolha o estilo, a animação e o tema, com prévia.
 - **Geral:** escolha o idioma, se o TaskbarPop inicia com o Windows, se clicar em um aplicativo aberto alterna para a janela dele e se o TaskbarPop se atualiza automaticamente.
 
@@ -101,6 +101,7 @@ Você também pode editar os grupos como texto em `%USERPROFILE%\.taskbarpop\gro
 - `name`: o nome que você vê. Também é o nome do atalho.
 - `items`: até 12. Cada um leva um `appId` ou um `path`. O `path` pode ser um programa, arquivo, pasta, atalho ou endereço da web. Escreva cada barra invertida como `\\`.
 - `admin`: opcional, em cada aplicativo. Com `true`, esse aplicativo é sempre executado como administrador.
+- `icon`: aparece em um grupo ou aplicativo quando você escolhe sua própria imagem nas configurações. É o nome de um arquivo em `%USERPROFILE%\.taskbarpop\custom-icons`. Apague-o para voltar ao ícone original.
 
 Para encontrar um `appId`, troque `code` por parte do nome do aplicativo:
 

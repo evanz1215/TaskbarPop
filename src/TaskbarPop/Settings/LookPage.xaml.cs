@@ -25,6 +25,7 @@ internal sealed partial class LookPage : UserControl
         StageHost.Child = Stage = new PreviewStage(shell, themeKey);
         look.Changed += OnLookChanged;
         session.Changed += Refresh;
+        session.IconsChanged += Refresh;
     }
 
     public event Action<Notice>? Noticed;

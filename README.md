@@ -71,7 +71,7 @@ A small dot below an app means it has a window open. If it has more than one, yo
 
 Changes are saved automatically and apply the next time you open a group.
 
-- **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group.
+- **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut.
 - **Appearance:** choose the style, animation and theme, with a live preview.
 - **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically.
 
@@ -101,6 +101,7 @@ You can also edit your groups as text in `%USERPROFILE%\.taskbarpop\groups.json`
 - `name`: the name you see. It is also the name of the shortcut.
 - `items`: up to 12. Give each one either an `appId` or a `path`. The `path` can be a program, file, folder, shortcut or web address. Write each backslash as `\\`.
 - `admin`: optional, in an item. `true` always runs that app as administrator.
+- `icon`: added to a group or an item when you choose your own image in settings. It is the name of a file in `%USERPROFILE%\.taskbarpop\custom-icons`. Remove it to go back to the original icon.
 
 To find an `appId`, replace `code` with part of the app's name:
 

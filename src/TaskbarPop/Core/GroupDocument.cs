@@ -217,6 +217,25 @@ internal sealed partial class GroupDocument
         return true;
     }
 
+    /// <summary>換掉群組的圖示，null 是恢復原本的；找不到群組時回 false。</summary>
+    /// <param name="icon">custom-icons 裡的檔名。</param>
+    public bool SetIcon(string groupId, string? icon) => SetIcon(FindGroup(groupId), icon);
+
+    /// <summary>換掉 App 的圖示，null 是恢復原本的；找不到項目時回 false。</summary>
+    /// <param name="icon">custom-icons 裡的檔名。</param>
+    public bool SetIcon(string groupId, int index, string? icon) => SetIcon(FindItem(groupId, index), icon);
+
+    private static bool SetIcon(JsonObject? node, string? icon)
+    {
+        if (node is null)
+            return false;
+        if (icon is null)
+            node.Remove(GroupConfigLoader.IconProperty);
+        else
+            node[GroupConfigLoader.IconProperty] = icon;
+        return true;
+    }
+
     /// <summary>to 是移動後的位置；任何一個位置超出範圍時回 false。</summary>
     public bool MoveItem(string groupId, int from, int to)
     {

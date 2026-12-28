@@ -1,12 +1,14 @@
 using System.ComponentModel;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using TaskbarPop.Core;
 using TaskbarPop.Shell;
 
 namespace TaskbarPop.Settings;
 
 /// <summary>畫面第一次用到時才在背景載入的圖示；載入前是空的。</summary>
-internal sealed class AppIcon(PopItem item, StaThread shell) : INotifyPropertyChanged
+/// <param name="load">不是載入 App 的圖示時才給；回 null 就一直是空的。</param>
+internal sealed class AppIcon(PopItem item, StaThread shell, Func<int, BitmapSource?>? load = null) : INotifyPropertyChanged
 {
     // 畫面上最大 24，這個大小在 200% 縮放時仍然清楚。
     private const int Size = 48;
@@ -58,8 +60,8 @@ internal sealed class AppIcon(PopItem item, StaThread shell) : INotifyPropertyCh
     {
         (_image, IsPale) = await shell.Run(() =>
         {
-            var image = ShellIcon.Load(item, Size);
-            return (image, IconTone.IsPale(image));
+            var image = load is null ? ShellIcon.Load(item, Size) : load(Size);
+            return (image, image is not null && IconTone.IsPale(image));
         });
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
     }
@@ -72,9 +74,18 @@ internal sealed class AppIcons(StaThread shell)
 
     public AppIcon For(PopItem item)
     {
-        var key = item.AppId ?? $"path:{item.Path}";
+        var key = $"{item.AppId ?? $"path:{item.Path}"}\n{item.Icon}";
         if (!_known.TryGetValue(key, out var icon))
             _known[key] = icon = new AppIcon(item, shell);
+        return icon;
+    }
+
+    /// <summary>群組的自訂圖示；沒有自訂或圖片不能用時一直是空的，要改顯示前四個 App。</summary>
+    public AppIcon ForGroup(PopGroup group)
+    {
+        var key = $"group\n{group.Icon}";
+        if (!_known.TryGetValue(key, out var icon))
+            _known[key] = icon = new AppIcon(new PopItem("", null, null), shell, size => CustomIcons.Load(group.Icon, size));
         return icon;
     }
 }

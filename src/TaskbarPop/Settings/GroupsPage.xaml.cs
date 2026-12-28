@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using TaskbarPop.Core;
+using TaskbarPop.Shell;
 using TaskbarPop.UI;
 
 namespace TaskbarPop.Settings;
@@ -36,6 +37,7 @@ internal sealed partial class GroupsPage : UserControl
         ItemList.ItemsSource = _items;
         _dragScroll.Tick += (_, _) => ScrollWhileDragging();
         session.Changed += Redraw;
+        session.IconsChanged += ShowIcons;
         session.PinChanged += ShowPin;
         texts.PropertyChanged += (_, _) => ShowTexts();
         Redraw();
@@ -48,6 +50,9 @@ internal sealed partial class GroupsPage : UserControl
 
     /// <summary>讓使用者選檔案，取消時是空的；測試時換掉。</summary>
     public Func<Window?, IReadOnlyList<string>> ChooseFiles { get; init; } = AskForFiles;
+
+    /// <summary>讓使用者選圖片，取消時是 null；測試時換掉。</summary>
+    public Func<Window?, string?> ChooseImage { get; init; } = AskForImage;
 
     /// <summary>正在選檔案，這時視窗不能操作。</summary>
     public bool IsBrowsing { get; private set; }
@@ -77,6 +82,7 @@ internal sealed partial class GroupsPage : UserControl
         _shownGroups = _session.Groups;
         GroupList.SelectedIndex = _groups.ToList().FindIndex(g => g.Id == _session.SelectedId);
         _redrawing = false;
+        GroupIconButton.Content = GroupList.SelectedItem;
 
         var group = _session.Selected;
         NoGroups.Visibility = Visible(group is null);
@@ -92,6 +98,15 @@ internal sealed partial class GroupsPage : UserControl
             GroupName.Show(group.Name);
         _shownGroup = group?.Id;
         ShowPin();
+    }
+
+    /// <summary>圖示換了時不重做各列：複製圖片時使用者可能已經在別的地方打字，焦點要留著。</summary>
+    private void ShowIcons()
+    {
+        foreach (var (row, group) in _groups.Zip(_session.Groups))
+            row.ShowIcons(group);
+        foreach (var (row, item) in _items.Zip(_session.Selected?.Items ?? []))
+            row.Icon = _icons.For(item);
     }
 
     /// <summary>換語言時只更新文字，不重做各列：焦點與正在輸入的名稱都要留著。</summary>
@@ -255,6 +270,69 @@ internal sealed partial class GroupsPage : UserControl
         // 選到捷徑時要加入捷徑本身，和拖進來一樣。
         var dialog = new Microsoft.Win32.OpenFileDialog { Multiselect = true, DereferenceLinks = false };
         return dialog.ShowDialog(owner) == true ? dialog.FileNames : [];
+    }
+
+    private static string? AskForImage(Window? owner)
+    {
+        // 選到捷徑時用捷徑自己的圖示，和加進群組的捷徑一樣。
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            DereferenceLinks = false,
+            Filter = $"{Texts.Current.ImagesAndPrograms}|{CustomIcons.Patterns}",
+        };
+        return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+    }
+
+    private void OnGroupIcon(object sender, RoutedEventArgs e)
+    {
+        if (_session.Selected is { } group)
+            OpenMenu(IconMenu(group, null, 0), GroupIconButton);
+    }
+
+    private void OnItemIcon(object sender, RoutedEventArgs e)
+    {
+        var index = RowOf(sender).Index;
+        if (_session.Selected is { } group && index < group.Items.Count)
+            OpenMenu(IconMenu(group, group.Items[index], index), (UIElement)sender);
+    }
+
+    private static void OpenMenu(ContextMenu menu, UIElement button)
+    {
+        menu.PlacementTarget = button;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    /// <summary>選擇圖片與恢復原本的圖示。</summary>
+    /// <param name="item">null 是群組的圖示。</param>
+    internal ContextMenu IconMenu(PopGroup group, PopItem? item, int index)
+    {
+        var choose = new MenuItem { Header = Texts.Current.ChooseImage };
+        choose.Click += (_, _) => ChangeIcon(group, item, index);
+        var restore = new MenuItem { Header = Texts.Current.RestoreIcon, IsEnabled = (item is null ? group.Icon : item.Icon) is not null };
+        restore.Click += (_, _) => _session.RestoreIcon(group, item, index);
+        var menu = new ContextMenu { Items = { choose, restore }, FontFamily = FontFamily, FontSize = FontSize };
+        // 選單不在視窗的樹裡，視窗的深淺色樣式要另外給它。
+        foreach (var styles in Window.GetWindow(this)?.Resources.MergedDictionaries ?? [])
+            menu.Resources.MergedDictionaries.Add(styles);
+        return menu;
+    }
+
+    // async void：意料外的例外會交給 DispatcherUnhandledException 記錄並顯示。
+    private async void ChangeIcon(PopGroup group, PopItem? item, int index)
+    {
+        string? file;
+        IsBrowsing = true;
+        try
+        {
+            file = ChooseImage(Window.GetWindow(this));
+        }
+        finally
+        {
+            IsBrowsing = false;
+        }
+        if (file is not null)
+            await _session.ChangeIconAsync(group, item, index, file);
     }
 
     private void OnOpenShortcuts(object sender, RoutedEventArgs e) => Report(OpenTarget.ShortcutsFolder(_files));

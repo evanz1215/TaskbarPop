@@ -13,9 +13,11 @@ internal static class ShellIcon
 
     private const int IconOnly = 0x4;
 
-    /// <summary>取得項目的圖示（已 Freeze）；取不到時回通用圖示，不丟例外。</summary>
+    /// <summary>取得項目的圖示（已 Freeze），有自訂的就用自訂的；取不到時回通用圖示，不丟例外。</summary>
     public static BitmapSource Load(PopItem item, int size = DefaultSize)
     {
+        if (CustomIcons.Load(item.Icon, size) is { } custom)
+            return custom;
         if (ShellTarget.IsUrl(item))
             return Generic(size);
         try
@@ -43,7 +45,8 @@ internal static class ShellIcon
         });
     }
 
-    private static BitmapSource LoadFromShell(string parsingName, int size)
+    /// <summary>取不到時丟例外，種類無法逐一列出。</summary>
+    internal static BitmapSource LoadFromShell(string parsingName, int size)
     {
         var interfaceId = typeof(IShellItemImageFactory).GUID;
         SHCreateItemFromParsingName(parsingName, 0, ref interfaceId, out var factory);

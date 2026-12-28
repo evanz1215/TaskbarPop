@@ -11,6 +11,9 @@ internal static partial class GroupConfigLoader
     /// <summary>true 時永遠以系統管理員身分啟動；其他的值都當成沒寫。</summary>
     public const string AdminProperty = "admin";
 
+    /// <summary>群組或 App 的自訂圖示，是 custom-icons 裡的檔名；格式不對時當成沒寫。</summary>
+    public const string IconProperty = "icon";
+
     public static readonly JsonDocumentOptions Options = new()
     {
         AllowTrailingCommas = true,
@@ -20,6 +23,10 @@ internal static partial class GroupConfigLoader
     // \z 而不是 $：$ 會放過結尾的換行。
     [GeneratedRegex(@"^[a-z0-9-]{1,32}\z")]
     private static partial Regex IdPattern();
+
+    // 只能是檔名，才不會讀到資料夾外面的檔案。
+    [GeneratedRegex(@"^[a-z0-9-]{1,64}\.png\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex IconPattern();
 
     public static GroupConfig Load(string path) => Read(path)();
 
@@ -85,9 +92,10 @@ internal static partial class GroupConfigLoader
             }
 
             var name = TrimmedText(element, "name") ?? id;
+            var icon = Icon(element);
             if (Find(element, "items") is { ValueKind: JsonValueKind.Array } itemList && itemList.GetArrayLength() == 0)
             {
-                empty.Add(new PopGroup(id, name, []));
+                empty.Add(new PopGroup(id, name, [], icon));
                 continue;
             }
             var items = ReadItems(element, name, errors);
@@ -101,7 +109,7 @@ internal static partial class GroupConfigLoader
                 errors.Add(Texts.Current.GroupHasTooManyApps(name, MaxItems));
                 items.RemoveRange(MaxItems, items.Count - MaxItems);
             }
-            groups.Add(new PopGroup(id, name, items));
+            groups.Add(new PopGroup(id, name, items, icon));
         }
         return new GroupConfig(groups, errors) { EmptyGroups = empty };
     }
@@ -120,15 +128,19 @@ internal static partial class GroupConfigLoader
             var appId = TrimmedText(element, "appId");
             var path = TrimmedText(element, "path");
             var isAdmin = Find(element, AdminProperty) is { ValueKind: JsonValueKind.True };
+            var icon = Icon(element);
             if (appId is not null)
-                items.Add(new PopItem(name ?? appId, appId, null, isAdmin));
+                items.Add(new PopItem(name ?? appId, appId, null, isAdmin, icon));
             else if (path is not null)
-                items.Add(new PopItem(name ?? path, null, Environment.ExpandEnvironmentVariables(path), isAdmin));
+                items.Add(new PopItem(name ?? path, null, Environment.ExpandEnvironmentVariables(path), isAdmin, icon));
             else
                 errors.Add(Texts.Current.AppHasNoTarget(groupName, name ?? Texts.Current.UnnamedApp(number)));
         }
         return items;
     }
+
+    private static string? Icon(JsonElement element) =>
+        TrimmedText(element, IconProperty) is { } name && IconPattern().IsMatch(name) ? name : null;
 
     private static JsonElement? Find(JsonElement element, string name)
     {

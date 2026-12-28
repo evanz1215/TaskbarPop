@@ -201,6 +201,7 @@ internal sealed partial class SettingsWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
+        _session.FinishIconChanges();
         if (!_session.SaveNow())
         {
             // 提示要看得到，使用者才知道剛才的改動沒有存；再按一次就會關閉。

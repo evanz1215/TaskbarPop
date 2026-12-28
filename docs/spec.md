@@ -16,7 +16,7 @@
 ## 使用者資料夾
 
 `%USERPROFILE%\.taskbarpop`；環境變數 `TASKBARPOP_HOME` 有值時改用它（測試一律用暫存資料夾，不碰真的使用者資料夾）。
-內容：`groups.json`、`settings.json`、`shortcuts\<群組名稱>.lnk`、`shortcuts\TaskbarPop 設定.lnk`（檔名跟著語言，英文是 `TaskbarPop Settings.lnk`）、`icons\<id>.ico`、`backups\`、`app\`（發佈的執行檔）、`updates\`（見「自動更新」）、`error.log`。安裝檔正在換檔案或沒有裝完時，另外有 `app-old\`（見「安裝檔」）。用「顯示在工作列」釘選的群組，在開始功能表的 `TaskbarPop` 資料夾另外有一個捷徑。
+內容：`groups.json`、`settings.json`、`shortcuts\<群組名稱>.lnk`、`shortcuts\TaskbarPop 設定.lnk`（檔名跟著語言，英文是 `TaskbarPop Settings.lnk`）、`icons\<id>.ico`、`custom-icons\`（自訂的圖示）、`backups\`、`app\`（發佈的執行檔）、`updates\`（見「自動更新」）、`error.log`。安裝檔正在換檔案或沒有裝完時，另外有 `app-old\`（見「安裝檔」）。用「顯示在工作列」釘選的群組，在開始功能表的 `TaskbarPop` 資料夾另外有一個捷徑。
 
 ## Core
 
@@ -65,7 +65,12 @@
 - `ShellIcon`：`SHCreateItemFromParsingName` + `IShellItemImageFactory.GetImage`（SIIGBF_ICONONLY 0x4）取 96px 以上 32 位元含透明圖，appId 用 `shell:AppsFolder\{appId}`；Freeze；HBITMAP 要釋放。失敗回內建的通用圖示（用向量畫的方框），不丟例外。網址項目用通用圖示。
 - `IconTone.IsPale(BitmapSource)`：縮成 24×24，alpha > 60 的像素中亮度 < 190 的比例 < 4% → true。
 - `AppLauncher.Launch(item)`：ShellExecute，用系統管理員身分時動詞是 `runas`；使用者在 Windows 的確認選「否」時不顯示訊息；失敗時回傳訊息 `打不開「{name}」：{原因}`，不丟例外。
-- `GroupIcon`：256、64、48、40、32、24、20、16 的多尺寸 .ico（PNG 編碼）；深色圓角底（#2C2C2C，1px #4A4A4A 邊）加前四個 App 的 2×2 圖示。一到三個時照順序填格。
+- `GroupIcon`：256、64、48、40、32、24、20、16 的多尺寸 .ico（PNG 編碼）；深色圓角底（#2C2C2C，1px #4A4A4A 邊）加前四個 App 的 2×2 圖示。一到三個時照順序填格。群組有自訂圖示時只畫那張圖，沒有底板。檔案最後面接一段記號（`TaskbarPop group icon`），解除安裝時用來分辨。
+- `CustomIcons`：使用者自己選的圖示，畫成 256×256 的 PNG 存在 `custom-icons`，每次都用新的檔名，所以再選一次同一張圖也會重新整理各處的圖示。
+  - 不是正方形的圖完整置中，其餘透明；照片依 EXIF 的方向轉正；`.ico` 用最大的一張。`.exe`、`.lnk`、`.url` 用 Windows 顯示的圖示。
+  - `groups.json` 的群組與項目各有一個選填的 `icon`，只能是檔名（英數字與連字號，加上 `.png`），其他的都當成沒寫。
+  - 檔案不見或壞掉時，App 用原本的圖示，群組用前四個 App 拼成的圖示，不顯示錯誤。
+  - 換掉或恢復後不刪除舊的圖片，備份的 `groups.json` 可能還會用到。
 - `ShortcutWriter`：IShellLink + IPersistFile + IPropertyStore，目標為指定的 exe，參數 `--group <id>`，設定圖示、工作資料夾與 `PKEY_AppUserModel_ID`（{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}, 5）為 `TaskbarPop.Group.<id>`。提供讀回的方法給測試用。只覆寫自己產生的檔案：重建時移除 `shortcuts` 中參數為 `--group` 且目標為 TaskbarPop.exe、但群組已不存在的捷徑，其他檔案不動。
 
 ## UI
@@ -193,11 +198,11 @@
 - `--before-uninstall` 在程式結束後會移除：
   - `shortcuts` 與開始功能表的 `TaskbarPop` 資料夾裡，目標是這個執行檔的群組與設定捷徑。其中一個刪不掉時，其他的照樣移除。
   - 桌面的 `TaskbarPop.lnk`，目標是這個執行檔時才移除；桌面上其他檔案與桌面資料夾本身都不動。
-  - `icons` 裡由 `GroupIcon` 畫的圖示，看內容判斷，不看檔名。
+  - `icons` 裡由 `GroupIcon` 產生的圖示，看最後面的記號；1.2.0 以前的沒有記號，看尺寸與底板的顏色。都不看檔名。
   - 指向這個執行檔的開機自動啟動；設定了 `TASKBARPOP_HOME` 時不碰。
   - `updates` 裡自己產生的檔案：安裝檔、`.part`、`state.json` 與 `install.log`。`app-old` 與 `app-old.part` 由解除安裝檔刪除。
   - 清完後是空的資料夾，桌面除外。
-- 解除安裝後留下：`groups.json`、`settings.json`、`backups`、`error.log`、使用者自己放的檔案，以及目標是別的位置的 `TaskbarPop.exe` 的捷徑與自動啟動。再安裝時會重新產生 `shortcuts` 的捷徑，釘選與自動啟動要自己重做。
+- 解除安裝後留下：`groups.json`、`settings.json`、`custom-icons`、`backups`、`error.log`、使用者自己放的檔案，以及目標是別的位置的 `TaskbarPop.exe` 的捷徑與自動啟動。再安裝時會重新產生 `shortcuts` 的捷徑，釘選與自動啟動要自己重做。
 - 測試版解除安裝的登錄和正式版分開，在「已安裝的應用程式」裡叫 `TaskbarPop (Test) <版本>`，不放開始功能表的捷徑，桌面捷徑放在 `TASKBARPOP_HOME` 的 `desktop`，沒有設定 `TASKBARPOP_HOME` 就不安裝。解除安裝時也要設定，而且安裝的位置要就是它底下的 `app`（不分大小寫，展開成完整路徑再比），否則寫進記錄後直接結束，什麼都不刪，也不執行 `TaskbarPop.exe`。實測一律用測試版，加 `/VERYSILENT /SUPPRESSMSGBOXES`。
 
 ## 自動更新
