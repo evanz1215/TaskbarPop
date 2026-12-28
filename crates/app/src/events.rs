@@ -1,0 +1,82 @@
+//! 送到主迴圈的事情。視窗程序與背景執行緒都只排隊，由主迴圈依序處理。
+
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+
+use taskbarpop_core::config::{Group, Item};
+use taskbarpop_core::request::Request;
+use taskbarpop_pop::frame::Anchor;
+use taskbarpop_pop::view::Icon;
+use taskbarpop_shell::switcher::Search;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Performance::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::lookup::Plan;
+
+/// 叫醒主迴圈。
+pub const WAKE: u32 = WM_APP;
+
+pub type Icons = Vec<(Item, Arc<Icon>)>;
+
+/// 要展開的群組。
+#[derive(Clone, Debug)]
+pub struct Opening {
+    pub number: u64,
+    pub group: Group,
+    /// 收到開啟要求的時間。
+    pub requested: f64,
+    /// 使用者點擊後程序建立的時間。
+    pub launched: Option<f64>,
+}
+
+/// 訊息關閉後要做的事。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Then {
+    Nothing,
+    OpenSettings(Option<String>),
+}
+
+pub enum Event {
+    Request(Request),
+    Located { opening: Opening, anchor: Anchor, icons: Icons },
+    Searched { number: u64, plan: Plan, search: Search },
+    Prepared { icons: Icons, plan: Plan, search: Option<Search> },
+    Launched(Option<String>),
+    MessageClosed { text: String, then: Then },
+    SettingsFailed(String),
+    TrayPlaced(bool),
+    TrayMenu { x: i32, y: i32 },
+    /// 輔助工具要按一個項目，或把焦點移過去。
+    Invoke { window: isize, index: usize },
+    Focus { window: isize, index: usize },
+    Quit,
+}
+
+#[derive(Clone)]
+pub struct Poster {
+    sender: Sender<Event>,
+    window: isize,
+}
+
+impl Poster {
+    pub fn new(sender: Sender<Event>, window: HWND) -> Self {
+        Self { sender, window: window.0 as isize }
+    }
+
+    pub fn post(&self, event: Event) {
+        if self.sender.send(event).is_ok() {
+            let _ = unsafe { PostMessageW(Some(HWND(self.window as *mut _)), WAKE, WPARAM(0), LPARAM(0)) };
+        }
+    }
+}
+
+/// 單調遞增的時間，秒。
+pub fn now() -> f64 {
+    let (mut ticks, mut frequency) = (0, 0);
+    unsafe {
+        let _ = QueryPerformanceCounter(&mut ticks);
+        let _ = QueryPerformanceFrequency(&mut frequency);
+    }
+    ticks as f64 / frequency as f64
+}

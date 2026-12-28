@@ -1,0 +1,709 @@
+//! 常駐在背景的那一份程式。畫面都在一個執行緒，會等的工作都在背景執行緒，做完再送回來。
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use taskbarpop_core::config::{Group, Item};
+use taskbarpop_core::gate::ToggleGate;
+use taskbarpop_core::layout::{Point, Rect};
+use taskbarpop_core::request::{InstanceNames, Request};
+use taskbarpop_core::store::GroupStore;
+use taskbarpop_core::texts::Texts;
+use taskbarpop_core::{paths, settings};
+use taskbarpop_pop::fan::{Action, Command, Entry, Fan};
+use taskbarpop_pop::frame::Frame;
+use taskbarpop_shell::com::{Sta, to_io};
+use taskbarpop_shell::launcher::{self, Outcome as Launch};
+use taskbarpop_shell::pipe::{self, Listener};
+use taskbarpop_shell::{appearance, error_log, instance, screens, shell_icon, switcher, taskbar};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_core::w;
+
+use crate::events::{Event, Icons, Opening, Poster, Then, WAKE, now};
+use crate::fan_window::{self, FanWindow, Outcome};
+use crate::lookup::Lookup;
+use crate::tray::{self, Notice, Tray};
+use crate::{cli, menu, save};
+
+// 由點群組啟動時，先讓第一次展開跑完。
+const START_DELAY: Duration = Duration::from_secs(3);
+const CLOSE_SETTINGS_TIMEOUT: Duration = Duration::from_secs(3);
+const POLL_INTERVAL: Duration = Duration::from_millis(30);
+/// 選單開著時由 Windows 的迴圈收訊息，靠計時器才輪得到我們。
+const MENU_TIMER: usize = 1;
+const MENU_TIMER_MS: u32 = 10;
+
+struct Message {
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+}
+
+thread_local! {
+    static MESSAGES: RefCell<VecDeque<Message>> = const { RefCell::new(VecDeque::new()) };
+    static RESIDENT: RefCell<Option<Resident>> = const { RefCell::new(None) };
+    static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
+}
+
+enum Menu {
+    Fan { number: u64, index: usize, x: i32, y: i32 },
+    Tray { x: i32, y: i32 },
+}
+
+struct Resident {
+    window: HWND,
+    poster: Poster,
+    events: Receiver<Event>,
+    taskbar_created: u32,
+    store: GroupStore,
+    lookup: Lookup,
+    gate: ToggleGate,
+    fans: Vec<FanWindow>,
+    /// 最後一次開啟要求；等待期間又點了一次時以最後一次為準。
+    number: u64,
+    /// 還沒做完的展開與啟動。
+    busy: usize,
+    was_busy: bool,
+    preparing: Option<Arc<AtomicBool>>,
+    showing: HashSet<String>,
+    tray: Option<Tray>,
+    tray_due: Option<Instant>,
+    listener: Option<Listener>,
+    /// 正在打開的設定視窗的程序，0 代表沒有。
+    settings: Arc<AtomicU32>,
+    menu: Option<Menu>,
+    next_poll: Instant,
+    started: Instant,
+    exiting: bool,
+    quit: bool,
+}
+
+/// 要在 STA 執行緒呼叫；收到結束的要求才會回來。
+/// first 是啟動後先處理的要求；None 代表只在背景準備好，不顯示任何視窗。
+pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()> {
+    std::panic::set_hook(Box::new(|panic| error_log::write(panic)));
+    let window = create_windows()?;
+    let (sender, events) = channel();
+    let poster = Poster::new(sender, window);
+    let requests = poster.clone();
+    let listener = Listener::start(&names.pipe, move |request| requests.post(Event::Request(request)))?;
+    let now = Instant::now();
+    let mut resident = Resident {
+        window,
+        poster,
+        events,
+        taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+        store: GroupStore::new(paths::groups_file()),
+        lookup: Lookup::default(),
+        gate: ToggleGate::default(),
+        fans: Vec::new(),
+        number: 0,
+        busy: 0,
+        was_busy: false,
+        preparing: None,
+        showing: HashSet::new(),
+        tray: None,
+        tray_due: paths::shows_tray_icon().then(|| now + if first.is_some() { START_DELAY } else { Duration::ZERO }),
+        listener: Some(listener),
+        settings: Arc::default(),
+        menu: None,
+        next_poll: now,
+        started: now,
+        exiting: false,
+        quit: false,
+    };
+    match first {
+        Some(request) => resident.request(request),
+        None => {
+            // 設定有錯時先記著，等使用者點了群組才顯示。
+            resident.refresh();
+            resident.prepare();
+        }
+    }
+    RESIDENT.set(Some(resident));
+    main_loop();
+    RESIDENT.set(None);
+    Ok(())
+}
+
+/// 收訊息與叫醒主迴圈用的視窗，不顯示。純訊息視窗收不到 TaskbarCreated，所以是一般視窗。
+fn create_windows() -> std::io::Result<HWND> {
+    unsafe {
+        let cursor = LoadCursorW(None, IDC_ARROW).map_err(to_io)?;
+        for name in [fan_window::CLASS, w!("TaskbarPop.Tray")] {
+            let class = WNDCLASSW { lpfnWndProc: Some(window_procedure), lpszClassName: name, hCursor: cursor, ..Default::default() };
+            if RegisterClassW(&class) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        CreateWindowExW(WS_EX_TOOLWINDOW, w!("TaskbarPop.Tray"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).map_err(to_io)
+    }
+}
+
+unsafe extern "system" fn window_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match message {
+        WM_GETOBJECT => {
+            // 正在處理別的事時問的，當成還沒準備好。
+            let answer = RESIDENT.with(|resident| {
+                let resident = resident.try_borrow().ok()?;
+                let fan = resident.as_ref()?.fans.iter().find(|fan| fan.handle() == window)?;
+                fan.answer(wparam, lparam)
+            });
+            if let Some(answer) = answer {
+                return answer;
+            }
+        }
+        WM_TIMER if wparam.0 == MENU_TIMER => {
+            pump();
+            return LRESULT(0);
+        }
+        WAKE | WM_TIMER | WM_NCHITTEST | WM_SETCURSOR | WM_CREATE | WM_NCCREATE | WM_NCDESTROY | WM_DESTROY => {}
+        _ => {
+            // 視窗正在結束時收到的訊息已經沒有地方處理。
+            let _ = MESSAGES.try_with(|messages| {
+                if let Ok(mut messages) = messages.try_borrow_mut() {
+                    messages.push_back(Message { window, message, wparam, lparam });
+                }
+            });
+            if message == WM_CLOSE {
+                return LRESULT(0);
+            }
+        }
+    }
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+fn main_loop() {
+    loop {
+        let mut message = MSG::default();
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        let next = pump();
+        if let Some((window, wanted, entries)) = with(Resident::take_menu).flatten() {
+            open_menu(window, wanted, entries);
+            continue;
+        }
+        match next {
+            Next::Quit => return,
+            Next::Frame => {
+                // 等到下一次畫面更新；停用時會失敗，那樣就自己等。
+                if unsafe { DwmFlush() }.is_err() {
+                    std::thread::sleep(Duration::from_millis(8));
+                }
+            }
+            Next::Wait(due) => {
+                let wait = due.map_or(u32::MAX, |due| due.saturating_duration_since(Instant::now()).as_millis() as u32 + 1);
+                unsafe { MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+            }
+        }
+    }
+}
+
+enum Next {
+    Quit,
+    Frame,
+    Wait(Option<Instant>),
+}
+
+fn with<T>(run: impl FnOnce(&mut Resident) -> T) -> Option<T> {
+    RESIDENT.with(|resident| resident.try_borrow_mut().ok()?.as_mut().map(run))
+}
+
+/// 處理排隊的事並畫一格。
+fn pump() -> Next {
+    let turn = || with(Resident::turn).unwrap_or(Next::Wait(None));
+    catch_unwind(AssertUnwindSafe(turn)).unwrap_or_else(|_| {
+        // 出錯的視窗若還留著，可能每一格畫面都再錯一次。
+        with(|resident| resident.fans.clear());
+        Next::Wait(None)
+    })
+}
+
+/// 選單關閉後才回來；這段期間不能占用 RESIDENT，計時器才能繼續處理事情。
+fn open_menu(window: HWND, wanted: Menu, entries: Vec<Entry>) {
+    MENU_OPEN.set(true);
+    let owner = with(|resident| resident.window).unwrap_or(window);
+    unsafe {
+        // 不是前景視窗就收不到 Esc，點別處時也不會收起。
+        let _ = SetForegroundWindow(window);
+        SetTimer(Some(owner), MENU_TIMER, MENU_TIMER_MS, None);
+    }
+    let (x, y) = match wanted {
+        Menu::Fan { x, y, .. } | Menu::Tray { x, y } => (x, y),
+    };
+    let chosen = if let Menu::Tray { .. } = wanted {
+        let texts = Texts::current();
+        let chosen = menu::show_texts(window, &[texts.settings_command(), texts.exit_command()], x, y);
+        let escaped = chosen.is_none() && unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } != 0;
+        with(|resident| resident.tray_chosen(chosen, escaped));
+        None
+    } else {
+        menu::show(window, &entries, x, y)
+    };
+    let _ = unsafe { KillTimer(Some(owner), MENU_TIMER) };
+    MENU_OPEN.set(false);
+    if let Menu::Fan { number, index, .. } = wanted {
+        with(|resident| resident.menu_chosen(number, index, chosen));
+    }
+}
+
+impl Resident {
+    fn turn(&mut self) -> Next {
+        while let Some(message) = MESSAGES.with(|messages| messages.borrow_mut().pop_front()) {
+            self.message(message);
+        }
+        while let Ok(event) = self.events.try_recv() {
+            self.event(event);
+        }
+        let time = Instant::now();
+        if self.tray_due.is_some_and(|due| due <= time) {
+            self.tray_due = None;
+            self.tray.insert(Tray::new(self.window, self.poster.clone())).place();
+        }
+        if let Some(tray) = &mut self.tray {
+            tray.retry_if_due();
+        }
+        if !self.fans.is_empty() && self.next_poll <= time {
+            self.next_poll = time + POLL_INTERVAL;
+            for i in 0..self.fans.len() {
+                let outcomes = self.fans[i].poll(MENU_OPEN.get());
+                self.outcomes(i, outcomes);
+            }
+        }
+        let at = now();
+        let mut moving = false;
+        for fan in &mut self.fans {
+            moving |= fan.frame(at);
+        }
+        self.fans.retain(|fan| !fan.is_closed());
+
+        let busy = self.busy > 0 || !self.fans.is_empty();
+        if std::mem::replace(&mut self.was_busy, busy) && !busy && !self.exiting {
+            self.when_idle();
+        }
+        if self.quit {
+            return Next::Quit;
+        }
+        if moving {
+            return Next::Frame;
+        }
+        let poll = (!self.fans.is_empty()).then_some(self.next_poll);
+        Next::Wait([poll, self.tray_due, self.tray.as_ref().and_then(Tray::due)].into_iter().flatten().min())
+    }
+
+    fn message(&mut self, m: Message) {
+        if m.window == self.window {
+            if m.message == self.taskbar_created {
+                if let Some(tray) = &mut self.tray {
+                    tray.place();
+                }
+            } else if m.message == tray::CALLBACK {
+                match tray::notice(m.wparam, m.lparam) {
+                    Some(Notice::OpenSettings) => self.open_settings(None),
+                    Some(Notice::Menu(anchor)) => {
+                        if let Some(tray) = &self.tray {
+                            tray.ask_menu(anchor);
+                        }
+                    }
+                    None => {}
+                }
+            }
+        } else if let Some(i) = self.fan_of(m.window) {
+            let outcomes = self.fans[i].message(m.message, m.wparam, m.lparam, MENU_OPEN.get());
+            self.outcomes(i, outcomes);
+        }
+    }
+
+    fn fan_of(&self, window: HWND) -> Option<usize> {
+        self.fans.iter().position(|fan| fan.handle() == window)
+    }
+
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Request(request) => {
+                close_menu();
+                self.request(request);
+            }
+            Event::Located { opening, anchor, icons } => {
+                self.busy -= 1;
+                self.lookup.icons.extend(icons);
+                if opening.number == self.number && !self.exiting {
+                    self.open(opening, anchor);
+                }
+            }
+            Event::Searched { number, plan, search } => {
+                let found = self.lookup.finish(plan, search);
+                if let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == number) {
+                    fan.fan.set_elevatable(found.elevatable);
+                    fan.fan.set_running(found.running, now());
+                    fan.redraw();
+                }
+            }
+            Event::Prepared { icons, plan, search } => {
+                self.lookup.icons.extend(icons);
+                if let Some(search) = search {
+                    self.lookup.finish(plan, search);
+                }
+                let stopped = self.preparing.take().is_some_and(|stop| stop.load(Ordering::Relaxed));
+                // 停下來的期間可能已經又閒置了，那次通知當時沒有作用。
+                if stopped && self.busy == 0 && self.fans.is_empty() {
+                    self.when_idle();
+                }
+            }
+            Event::Launched(message) => {
+                self.busy -= 1;
+                if let Some(text) = message {
+                    self.show(text, Then::Nothing);
+                }
+            }
+            Event::MessageClosed { text, then } => {
+                self.showing.remove(&text);
+                if let Then::OpenSettings(group) = then {
+                    self.open_settings(group);
+                }
+            }
+            Event::SettingsFailed(reason) => {
+                self.show(Texts::reload().cannot_open_settings(&reason), Then::Nothing);
+            }
+            Event::TrayPlaced(done) => {
+                if let Some(tray) = &mut self.tray {
+                    tray.placed(done);
+                }
+            }
+            Event::TrayMenu { x, y } => {
+                close_menu();
+                self.menu = Some(Menu::Tray { x, y });
+            }
+            Event::Invoke { window, index } => {
+                if let Some(i) = self.fan_of(HWND(window as *mut _)) {
+                    let outcomes = self.fans[i].choose(index);
+                    self.outcomes(i, outcomes);
+                }
+            }
+            Event::Focus { window, index } => {
+                if let Some(i) = self.fan_of(HWND(window as *mut _)) {
+                    self.fans[i].focus(index);
+                }
+            }
+            Event::Quit => self.quit = true,
+        }
+    }
+
+    fn request(&mut self, request: Request) {
+        if self.exiting {
+            return;
+        }
+        let (id, started) = match request {
+            Request::Exit => return self.exit(false),
+            Request::Group { id, started } => (id, started),
+            Request::Settings(group) => return self.open_settings(group),
+            // 自動更新在階段四加入。
+            Request::CheckUpdate | Request::UpdateNow | Request::CancelUpdate => return,
+        };
+        let launched = now() - (instance::now() - started) as f64 / 1e7;
+        self.refresh();
+        let groups = |list: &[Group]| list.iter().find(|group| group.id == id).cloned();
+        if groups(&self.store.config.empty_groups).is_some() {
+            let then = Then::OpenSettings(Some(id));
+            match self.store.take_errors() {
+                Some(text) => self.show(text, then),
+                None => self.after(then),
+            }
+        } else if let Some(group) = groups(&self.store.config.groups) {
+            self.toggle(group, launched);
+        } else {
+            let text = self.store.not_found(&id);
+            self.show(text, Then::OpenSettings(None));
+        }
+    }
+
+    fn refresh(&mut self) {
+        if self.store.refresh() {
+            self.lookup.forget();
+        }
+    }
+
+    /// 展開群組；同一個群組已經展開時改成收合。
+    fn toggle(&mut self, group: Group, launched: f64) {
+        if let Some(stop) = &self.preparing {
+            stop.store(true, Ordering::Relaxed);
+        }
+        self.number += 1;
+        let requested = now();
+        if let Some(open) = self.fans.iter_mut().find(|fan| !fan.fan.is_closing() && fan.fan.group.id == group.id) {
+            return open.collapse();
+        }
+        if !self.gate.should_open(&group.id, self.started.elapsed()) {
+            return;
+        }
+        for fan in &mut self.fans {
+            fan.collapse();
+        }
+        self.busy += 1;
+        let number = self.number;
+        let plan = self.lookup.plan(&group.items, false);
+        self.search(plan, None, move |plan, search| Event::Searched { number, plan, search });
+        let missing = self.lookup.missing_icons(group.items.iter());
+        let poster = self.poster.clone();
+        std::thread::spawn(move || {
+            // 位置與圖示同時查。
+            let id = group.id.clone();
+            let locating = std::thread::spawn(move || taskbar::locate(&id));
+            let icons = load_icons(&missing, None);
+            let cursor = screens::cursor();
+            let anchor = locating.join().unwrap_or_else(|_| taskbarpop_pop::frame::Anchor::from_cursor(cursor, screens::at(cursor)));
+            poster.post(Event::Located { opening: Opening { number, group, requested, launched: Some(launched) }, anchor, icons });
+        });
+    }
+
+    fn search(
+        &self, plan: crate::lookup::Plan, stop: Option<Arc<AtomicBool>>,
+        done: impl FnOnce(crate::lookup::Plan, switcher::Search) -> Event + Send + 'static,
+    ) {
+        let poster = self.poster.clone();
+        std::thread::spawn(move || {
+            let _sta = Sta::enter();
+            let search = switcher::search(&plan.unknown, &stop.unwrap_or_default());
+            poster.post(done(plan, search));
+        });
+    }
+
+    fn open(&mut self, opening: Opening, anchor: taskbarpop_pop::frame::Anchor) {
+        let settings = settings::load(&paths::settings_file());
+        let theme = appearance::theme(settings.theme);
+        let group = opening.group;
+        // 等待期間改過設定檔時，記住的圖示已經清掉了。
+        let icons = group.items.iter().map(|item| self.lookup.icons.get(item).cloned().unwrap_or_else(|| Arc::new(shell_icon::for_fan(item))));
+        let icons = icons.collect();
+        let frame = Frame::compute(group.items.len(), &anchor);
+        let fan = Fan::new(group, icons, settings, theme, frame, appearance::animates());
+        let created = FanWindow::new(opening.number, fan, anchor, self.poster.clone(), now(), opening.requested, opening.launched);
+        match created {
+            Ok(fan) => {
+                fan.open();
+                self.next_poll = Instant::now() + POLL_INTERVAL;
+                self.fans.push(fan);
+            }
+            Err(error) => error_log::write(error),
+        }
+    }
+
+    fn outcomes(&mut self, i: usize, outcomes: Vec<Outcome>) {
+        for outcome in outcomes {
+            match outcome {
+                Outcome::Do(Action::Choose { item, window }) => {
+                    if !window.is_some_and(switcher::switch_to) {
+                        self.launch(item);
+                    }
+                }
+                Outcome::Do(Action::SaveStyle(style)) => {
+                    if let Err(text) = save::style(style) {
+                        self.show(text, Then::Nothing);
+                    }
+                }
+                Outcome::Do(Action::SaveAdmin { item, admin }) => match save::admin(&self.fans[i].fan.group.id, &item, admin) {
+                    Ok(()) => self.fans[i].fan.admin_saved(item, admin),
+                    Err(text) => self.show(text, Then::Nothing),
+                },
+                Outcome::Do(Action::OpenSettings) => {
+                    let id = self.fans[i].fan.group.id.clone();
+                    self.open_settings(Some(id));
+                }
+                Outcome::Dismissed => {
+                    let fan = &self.fans[i];
+                    let over = contains(fan.anchor.button, screens::cursor());
+                    self.gate.closed_by_deactivation(&fan.fan.group.id, over, self.started.elapsed());
+                }
+                Outcome::Menu { index, x, y } => {
+                    self.menu = Some(Menu::Fan { number: self.fans[i].number, index, x, y });
+                }
+            }
+        }
+    }
+
+    /// 要打開的選單，以及它屬於哪個視窗。
+    fn take_menu(&mut self) -> Option<(HWND, Menu, Vec<Entry>)> {
+        let wanted = self.menu.take()?;
+        let choice = settings::load(&paths::settings_file()).theme;
+        menu::use_theme(appearance::theme(choice).light);
+        match wanted {
+            Menu::Tray { .. } => {
+                Texts::reload();
+                Some((self.window, wanted, Vec::new()))
+            }
+            Menu::Fan { number, index, .. } => {
+                let fan = self.fans.iter().find(|fan| fan.number == number && !fan.fan.is_closing())?;
+                Some((fan.handle(), wanted, fan.fan.menu(index)))
+            }
+        }
+    }
+
+    fn menu_chosen(&mut self, number: u64, index: usize, chosen: Option<Command>) {
+        let Some(i) = self.fans.iter().position(|fan| fan.number == number) else { return };
+        self.fans[i].forget_presses();
+        if let Some(command) = chosen {
+            let outcomes = self.fans[i].act(|fan, at| fan.command(index, command, at));
+            self.outcomes(i, outcomes);
+        }
+    }
+
+    fn tray_chosen(&mut self, chosen: Option<usize>, escaped: bool) {
+        match chosen {
+            Some(0) => self.open_settings(None),
+            Some(_) => self.exit(true),
+            None if escaped => {
+                if let Some(tray) = &self.tray {
+                    tray.return_focus();
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn launch(&mut self, item: Item) {
+        self.busy += 1;
+        let poster = self.poster.clone();
+        // 啟動時可能停在系統管理員的確認視窗，放在別的執行緒收合動畫才不會卡住。
+        std::thread::spawn(move || {
+            let _sta = Sta::enter();
+            let failed = match launcher::launch(&item) {
+                Launch::Failed(message) => Some(message),
+                Launch::Started | Launch::CancelledByUser => None,
+            };
+            poster.post(Event::Launched(failed));
+        });
+    }
+
+    fn when_idle(&mut self) {
+        // 等收合後才顯示：訊息視窗會搶走焦點，讓剛展開的群組立刻收起來。
+        if let Some(text) = self.store.take_errors() {
+            self.show(text, Then::OpenSettings(None));
+        }
+        self.prepare();
+    }
+
+    /// 趁閒置先載入圖示、查好項目的身分（上次沒查到的再查一次），使用者點擊時才不會等。收到開啟要求就停下，等下次閒置再繼續。
+    fn prepare(&mut self) {
+        let items: Vec<Item> = self.store.config.groups.iter().flat_map(|group| group.items.clone()).collect();
+        if self.busy > 0 || !self.fans.is_empty() || self.preparing.is_some() || items.is_empty() {
+            return;
+        }
+        let missing = self.lookup.missing_icons(items.iter());
+        let plan = self.lookup.plan(&items, true);
+        if missing.is_empty() && plan.unknown.is_empty() {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.preparing = Some(stop.clone());
+        let poster = self.poster.clone();
+        std::thread::spawn(move || {
+            let icons = load_icons(&missing, Some(&stop));
+            let _sta = Sta::enter();
+            let search = (!plan.unknown.is_empty() && !stop.load(Ordering::Relaxed)).then(|| switcher::search(&plan.unknown, &stop));
+            poster.post(Event::Prepared { icons, plan, search });
+        });
+    }
+
+    /// 訊息視窗開著時仍會收到要求，重複點擊不要疊出一堆相同的訊息。
+    fn show(&mut self, text: String, then: Then) {
+        if !self.showing.insert(text.clone()) {
+            return;
+        }
+        let poster = self.poster.clone();
+        std::thread::spawn(move || {
+            error_log::show(&text);
+            poster.post(Event::MessageClosed { text, then });
+        });
+    }
+
+    fn after(&mut self, then: Then) {
+        if let Then::OpenSettings(group) = then {
+            self.open_settings(group);
+        }
+    }
+
+    fn open_settings(&mut self, group: Option<String>) {
+        if self.exiting {
+            return;
+        }
+        let (poster, settings) = (self.poster.clone(), self.settings.clone());
+        // 建立程序要花一點時間，放在背景才不會卡到正在收合的動畫。
+        std::thread::spawn(move || match cli::start_settings(group.as_deref()) {
+            Ok(process) => settings.store(process, Ordering::Relaxed),
+            Err(error) => {
+                error_log::write(&error);
+                poster.post(Event::SettingsFailed(error.to_string()));
+            }
+        });
+    }
+
+    /// close_settings：設定視窗也一起關閉；--exit 會自己通知設定視窗，不用再做一次。
+    fn exit(&mut self, close_settings: bool) {
+        if std::mem::replace(&mut self.exiting, true) {
+            return;
+        }
+        // 不再接收要求：這時點群組的人會等這裡結束，自己成為新的常駐程式。
+        self.listener = None;
+        self.tray_due = None;
+        if let Some(tray) = self.tray.take() {
+            tray.remove();
+        }
+        if !close_settings {
+            self.quit = true;
+            return;
+        }
+        let (poster, starting) = (self.poster.clone(), self.settings.load(Ordering::Relaxed));
+        std::thread::spawn(move || {
+            close_settings_window(starting);
+            poster.post(Event::Quit);
+        });
+    }
+}
+
+/// 請設定視窗存好並關閉，和 --exit 送出的要求相同。沒有開著或沒有回應時也會回來。
+fn close_settings_window(starting: u32) {
+    let Ok(names) = instance::settings() else { return };
+    let waiting = Instant::now();
+    while waiting.elapsed() < CLOSE_SETTINGS_TIMEOUT {
+        // 剛打開的那一份可能還沒開始接收；已經有一份開著時，它也可能在那一份關閉後接著打開。
+        let is_starting = starting != 0 && !instance::wait_for_exit(starting, Duration::ZERO);
+        if !is_starting && !instance::exists(&names.mutex) {
+            return;
+        }
+        if pipe::send(&names.pipe, &Request::Exit).is_some_and(|closed| !is_starting || closed == starting) {
+            return;
+        }
+    }
+}
+
+fn close_menu() {
+    if MENU_OPEN.get() {
+        let _ = unsafe { EndMenu() };
+    }
+}
+
+fn contains(area: Rect, point: Point) -> bool {
+    point.x >= area.left && point.x <= area.right && point.y >= area.top && point.y <= area.bottom
+}
+
+fn load_icons(items: &[Item], stop: Option<&AtomicBool>) -> Icons {
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let _sta = Sta::enter();
+    let wanted = items.iter().take_while(|_| !stop.is_some_and(|stop| stop.load(Ordering::Relaxed)));
+    wanted.map(|item| (item.clone(), Arc::new(shell_icon::for_fan(item)))).collect()
+}
