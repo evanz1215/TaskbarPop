@@ -865,7 +865,7 @@ try {
     $explorer = @($apps | Where-Object { $_.Id -eq 'Microsoft.Windows.Explorer' })[0]
     $second = @($apps | Where-Object { $_.Id -match '!' -and $_.Name -ne $explorer.Name } | Group-Object Name | Where-Object { $_.Count -eq 1 })[0].Group[0]
     $frame = '群組', '外觀', '一般', '變更會立即生效', '新增群組'
-    $detail = '名稱', '刪除群組', '顯示在工作列', '加入 App', '瀏覽檔案…'
+    $detail = '名稱', '更換群組圖示', '更換圖示', '刪除群組', '顯示在工作列', '加入 App', '瀏覽檔案…'
     $empty = '先加入至少一個 App。', '0／12', '按「加入 App」，或把檔案、捷徑拖進來。', '至少要有一個 App，群組才會出現。'
     $row = '拖曳調整順序，或按上下鍵', '顯示名稱', '從群組移除'
 
@@ -948,7 +948,7 @@ try {
     Check '用暫存資料夾執行時，「顯示在工作列」看得到但不能按' ($state -eq 'False Off') $state
     # 盾牌只有支援的 App 才有，$second 是哪一個 App 依電腦而定。
     $shield = if (Find-Named "永遠以系統管理員身分執行「$($second.Name)」" 'Button') { '永遠以系統管理員身分執行', "永遠以系統管理員身分執行「$($second.Name)」" } else { @() }
-    Check-Words '有 App 的群組，捷徑做好但還沒釘選' ($frame + $detail + $row + $shield + '工作' + '2 個 App' + '2／12' + "調整「$($second.Name)」的順序" + "移除「$($second.Name)」" + '調整「檔案」的順序' + '移除「檔案」') (Get-Words)
+    Check-Words '有 App 的群組，捷徑做好但還沒釘選' ($frame + $detail + $row + $shield + '工作' + '2 個 App' + '2／12' + "更換「$($second.Name)」的圖示" + '更換「檔案」的圖示' + "調整「$($second.Name)」的順序" + "移除「$($second.Name)」" + '調整「檔案」的順序' + '移除「檔案」') (Get-Words)
 
     $grip = Find-Named "調整「$($second.Name)」的順序" 'Button'
     $at = $grip.Current.BoundingRectangle
