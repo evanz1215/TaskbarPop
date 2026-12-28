@@ -18,16 +18,40 @@ jobs:
   test:
     name: Build and test
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 45
+    env:
+      # Nobody debugs these builds. Without this data they are faster and the cache is smaller.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      # Rust and the Windows SDK come with the runner image.
+      - name: Get the Rust version
+        id: rust
+        run: echo "version=$((rustc --version) -replace '[^\w.]+', '-')" >> $env:GITHUB_OUTPUT
+      # Only the packages from crates.io are kept. Our own crates are always built again.
+      - name: Restore built packages
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          dotnet-version: 10.0.x
+          path: &cached |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/debug/build
+          key: packages-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('.github/workflows/test.yml', '.cargo/config.toml', 'Cargo.toml', 'Cargo.lock', 'crates/*/Cargo.toml') }}
       - name: Build
-        run: dotnet build TaskbarPop.slnx -c Release
-      # Tests marked as needing Windows 11 cannot run here. Run all tests on your own PC before a release.
+        run: cargo build --workspace --all-targets --locked
       - name: Test
-        run: dotnet test tests/TaskbarPop.Tests -c Release --no-build --filter "Needs!=Windows 11" --blame-hang-timeout 5m --logger "console;verbosity=normal"
+        run: cargo test --workspace --locked --no-fail-fast
+      # Saved only when a package, the Rust version or this file has changed.
+      - name: Remove our own crates before saving
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: Remove-Item target/debug/build/taskbarpop-* -Recurse -Force
+      - name: Save built packages
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cached
+          key: ${{ steps.cache.outputs.cache-primary-key }}

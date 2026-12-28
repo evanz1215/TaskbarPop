@@ -1,0 +1,64 @@
+//! 使用 Windows 元件（COM）的共同部分。
+
+use std::io;
+use std::marker::PhantomData;
+
+use windows::Win32::System::Com::*;
+use windows_core::{HRESULT, PWSTR};
+
+/// 這個執行緒可以使用 STA 元件，直到它被丟掉。
+pub struct Sta(PhantomData<*const ()>);
+
+impl Sta {
+    pub fn enter() -> Self {
+        // 已經初始化過也要成對地結束，所以不必看結果；失敗時後面的呼叫會回傳錯誤。
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        Self(PhantomData)
+    }
+}
+
+impl Drop for Sta {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+/// 在自己的 STA 執行緒上執行並等到結束。
+pub fn in_sta<T: Send>(run: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|scope| {
+        let thread = scope.spawn(|| {
+            let _sta = Sta::enter();
+            run()
+        });
+        thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// 包在 HRESULT 裡的 Win32 錯誤碼還原成原本的，才能和檔案的錯誤用同樣的方式判斷。
+pub fn to_io(error: windows_core::Error) -> io::Error {
+    let code = error.code();
+    let win32 = (code.0 as u32) >> 16 == 0x8007;
+    io::Error::from_raw_os_error(if win32 { code.0 & 0xFFFF } else { code.0 })
+}
+
+pub fn check(code: HRESULT) -> io::Result<()> {
+    code.ok().map_err(to_io)
+}
+
+/// 讀出 Windows 配置的字串並釋放它。
+pub fn take_text(text: PWSTR) -> Option<String> {
+    if text.is_null() {
+        return None;
+    }
+    unsafe {
+        let copy = String::from_utf16_lossy(text.as_wide());
+        CoTaskMemFree(Some(text.0.cast()));
+        Some(copy)
+    }
+}
+
+/// 緩衝區裡到第一個 0 為止的文字。
+pub fn text_in(buffer: &[u16]) -> String {
+    let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..end])
+}

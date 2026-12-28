@@ -1,0 +1,34 @@
+[package]
+name = "taskbarpop-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "TaskbarPopSettings"
+path = "src/main.rs"
+
+[features]
+official = ["taskbarpop-core/official", "taskbarpop-shell/official", "taskbarpop-update/official"]
+update-test = ["taskbarpop-update/update-test"]
+
+[dependencies]
+futures = "0.3"
+gpui-kit = "=1.2.0"
+image = { version = "0.25", default-features = false }
+raw-window-handle = "0.6"
+taskbarpop-core.workspace = true
+taskbarpop-pop.workspace = true
+taskbarpop-shell.workspace = true
+taskbarpop-update.workspace = true
+windows-core.workspace = true
+windows.workspace = true
+
+[build-dependencies]
+winresource = "=0.1.34"
+
+[dev-dependencies]
+gpui-kit = { version = "=1.2.0", features = ["test-support"] }
+taskbarpop-core = { workspace = true, features = ["testing"] }
+taskbarpop-shell = { workspace = true, features = ["testing"] }

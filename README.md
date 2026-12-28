@@ -18,7 +18,7 @@ Group your taskbar apps. Click a group icon and its apps pop up above it in an a
 
 ## Install
 
-You need 64-bit Windows 11 or Windows 10 (version 22H2), with the taskbar at the bottom of the screen. You don't need administrator rights or a separate .NET install. TaskbarPop is built on .NET 10, and Microsoft doesn't list Windows 10 Home or Pro 22H2 as supported for it.
+You need 64-bit Windows 11 or Windows 10 (version 22H2), with the taskbar at the bottom of the screen. You don't need administrator rights or any other software.
 
 1. Download `TaskbarPop-Setup-x.y.z.exe` from the [latest release](../../releases/latest) and run it.
 2. The installer isn't signed, so Windows may show “Windows protected your PC”. If you trust where the file came from, choose “More info”, then “Run anyway”.

@@ -19,7 +19,7 @@ param(
     # 規則和 UpdateVersion 相同，否則程式不會接受。
     [Parameter(Mandatory)][ValidatePattern('^(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){2}\z')][string]$Version,
     [string]$PrivateKey = (Join-Path $HOME '.taskbarpop-release\update-key.pem'),
-    [string]$PublicKey = (Join-Path $PSScriptRoot '..\src\TaskbarPop\Update\update-key.pub'),
+    [string]$PublicKey = (Join-Path $PSScriptRoot '..\crates\update\update-key.pub'),
     [string]$Output
 )
 

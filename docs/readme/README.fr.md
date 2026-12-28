@@ -18,7 +18,7 @@ Regroupez les applications de la barre des tâches. Cliquez sur l’icône d’u
 
 ## Installation
 
-Il vous faut Windows 11 ou Windows 10 (22H2) en version 64 bits, avec la barre des tâches en bas de l’écran. Les droits d’administrateur et l’installation séparée de .NET ne sont pas nécessaires. TaskbarPop utilise .NET 10, et Microsoft n’inclut pas Windows 10 Famille et Professionnel 22H2 dans la liste des systèmes pris en charge par .NET 10.
+Il vous faut Windows 11 ou Windows 10 (22H2) en version 64 bits, avec la barre des tâches en bas de l’écran. Ni droits d’administrateur ni autre logiciel ne sont nécessaires.
 
 1. Téléchargez `TaskbarPop-Setup-x.y.z.exe` depuis la [dernière version](../../../../releases/latest) et lancez-le.
 2. Le programme d’installation n’est pas signé : Windows peut afficher « Windows a protégé votre ordinateur ». Si vous faites confiance à la source du fichier, choisissez « Informations complémentaires », puis « Exécuter quand même ».

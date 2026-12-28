@@ -10,7 +10,7 @@
 #>
 param(
     [string]$PrivateKey = (Join-Path $HOME '.taskbarpop-release\update-key.pem'),
-    [string]$PublicKey = (Join-Path $PSScriptRoot '..\src\TaskbarPop\Update\update-key.pub')
+    [string]$PublicKey = (Join-Path $PSScriptRoot '..\crates\update\update-key.pub')
 )
 
 $ErrorActionPreference = 'Stop'

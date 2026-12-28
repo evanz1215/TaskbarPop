@@ -1,0 +1,3 @@
+# 測試時當成 Windows 的顯示語言。只有測試會讀，正式的程式不看。
+[env]
+TASKBARPOP_TEST_LANGUAGE = "zh-TW"

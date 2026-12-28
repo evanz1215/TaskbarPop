@@ -1,0 +1,439 @@
+//! 一個群組展開的視窗。收合後就關閉，下次展開是新的視窗。
+
+use taskbarpop_core::texts::Texts;
+use taskbarpop_pop::fan::{Action, Fan, Phase};
+use taskbarpop_pop::frame::Anchor;
+use taskbarpop_pop::raster::Canvas;
+use taskbarpop_shell::com::to_io;
+use taskbarpop_shell::screens;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_core::{HSTRING, PCWSTR, w};
+
+use crate::automation::{self, Automation};
+use crate::events::Poster;
+use crate::frame_trace::{self, FrameTrace};
+use crate::press_watch::PressWatch;
+
+pub const CLASS: PCWSTR = w!("TaskbarPop.Fan");
+
+/// 視窗的點陣圖，直接畫在 Windows 配置的記憶體上。
+struct Surface {
+    context: HDC,
+    bitmap: HBITMAP,
+    before: HGDIOBJ,
+    bits: *mut u32,
+    width: usize,
+    height: usize,
+}
+
+impl Surface {
+    fn new(width: usize, height: usize) -> windows_core::Result<Self> {
+        unsafe {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width as i32,
+                    // 負的代表由上到下。
+                    biHeight: -(height as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            let context = CreateCompatibleDC(None);
+            let before = SelectObject(context, bitmap.into());
+            Ok(Self { context, bitmap, before, bits: bits.cast(), width, height })
+        }
+    }
+
+    fn canvas(&mut self) -> Canvas<'_> {
+        let pixels = unsafe { std::slice::from_raw_parts_mut(self.bits, self.width * self.height) };
+        Canvas { width: self.width, height: self.height, pixels }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.context, self.before);
+            let _ = DeleteDC(self.context);
+            let _ = DeleteObject(self.bitmap.into());
+        }
+    }
+}
+
+/// 視窗自己處理不了的事。
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Do(Action),
+    /// 因為使用者去點別的地方而收合。
+    Dismissed,
+    /// 在這個項目打開選單，位置是螢幕上的像素。
+    Menu { index: usize, x: i32, y: i32 },
+}
+
+pub struct FanWindow {
+    pub number: u64,
+    pub fan: Fan,
+    pub anchor: Anchor,
+    window: HWND,
+    surface: Surface,
+    automation: Automation,
+    presses: PressWatch,
+    pressed: Option<usize>,
+    had_foreground: bool,
+    dirty: bool,
+    /// 上一格畫面的時間：展開途中改成收合時接著算，才不會停頓。
+    last_frame: f64,
+    was_moving: bool,
+    traces: Vec<FrameTrace>,
+}
+
+fn key_down(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
+}
+
+fn async_state(key: i32) -> i16 {
+    unsafe { GetAsyncKeyState(key) }
+}
+
+// 視窗不一定拿得到焦點，所以直接問按鍵現在的狀態。
+fn is_shift_down() -> bool {
+    async_state(VK_SHIFT.0 as i32) < 0
+}
+
+impl FanWindow {
+    /// 建立視窗並畫好第一格，還不顯示。
+    pub fn new(
+        number: u64, fan: Fan, anchor: Anchor, poster: Poster, now: f64, requested: f64, launched: Option<f64>,
+    ) -> std::io::Result<Self> {
+        let pixels = fan.frame.pixels;
+        let title = format!("TaskbarPop - {}", fan.group.name);
+        let style = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
+        let window = unsafe {
+            CreateWindowExW(
+                style, CLASS, &HSTRING::from(&title), WS_POPUP, pixels.x, pixels.y, pixels.width, pixels.height, None, None, None, None,
+            )
+        }
+        .map_err(to_io)?;
+        let surface = match Surface::new(pixels.width as usize, pixels.height as usize) {
+            Ok(surface) => surface,
+            Err(error) => {
+                let _ = unsafe { DestroyWindow(window) };
+                return Err(to_io(error));
+            }
+        };
+        let automation = Automation::new(window, poster, automation::State { title, ..Default::default() });
+        let mut fan_window = Self {
+            number,
+            fan,
+            anchor,
+            window,
+            surface,
+            automation,
+            presses: PressWatch::new(async_state),
+            pressed: None,
+            had_foreground: false,
+            dirty: true,
+            last_frame: now,
+            was_moving: false,
+            traces: Vec::new(),
+        };
+        if fan_window.fan.is_moving() {
+            fan_window.trace("展開", Some(requested), launched);
+        }
+        fan_window.draw();
+        Ok(fan_window)
+    }
+
+    pub fn open(&self) {
+        unsafe {
+            let _ = ShowWindow(self.window, SW_SHOW);
+            let _ = SetForegroundWindow(self.window);
+        }
+    }
+
+    pub fn handle(&self) -> HWND {
+        self.window
+    }
+
+    /// 回答 WM_GETOBJECT。
+    pub fn answer(&self, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        self.automation.answer(self.window, wparam, lparam)
+    }
+
+    fn trace(&mut self, action: &str, requested: Option<f64>, launched: Option<f64>) {
+        if frame_trace::enabled() {
+            let settings = self.fan.settings();
+            let label = format!("{} {:?} {:?} {action}", self.fan.group.id, settings.style, settings.feel);
+            self.traces.push(FrameTrace::new(label, self.anchor.screen.refresh_ms, requested, launched));
+        }
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.fan.phase() == Phase::Closed
+    }
+
+    /// 每一格畫面呼叫一次；回傳還需不需要下一格。
+    pub fn frame(&mut self, now: f64) -> bool {
+        let moving = self.fan.is_moving();
+        if moving {
+            self.fan.step(now);
+            self.last_frame = now;
+            if let Some(trace) = self.traces.last_mut() {
+                trace.frame(now);
+            }
+        }
+        if self.was_moving && !self.fan.is_moving() {
+            self.save_traces();
+        }
+        self.was_moving = self.fan.is_moving();
+        let zooming = self.fan.view.zooming(now);
+        if moving || zooming || self.dirty {
+            self.draw();
+        }
+        self.fan.is_moving() || zooming
+    }
+
+    fn save_traces(&mut self) {
+        for trace in self.traces.drain(..) {
+            trace.save();
+        }
+    }
+
+    pub fn redraw(&mut self) {
+        self.dirty = true;
+    }
+
+    fn draw(&mut self) {
+        self.dirty = false;
+        self.fan.view.render(&mut self.surface.canvas());
+        let size = SIZE { cx: self.surface.width as i32, cy: self.surface.height as i32 };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+        let from = POINT::default();
+        unsafe {
+            let context = Some(self.surface.context);
+            let _ = UpdateLayeredWindow(self.window, None, None, Some(&size), context, Some(&from), COLORREF(0), Some(&blend), ULW_ALPHA);
+        }
+        self.automation.update(self.state());
+    }
+
+    fn state(&self) -> automation::State {
+        let pixels = self.fan.frame.pixels;
+        let (left, top) = (pixels.x as f64, pixels.y as f64);
+        let running = Texts::current().running();
+        let view = &self.fan.view;
+        let items = self.fan.group.items.iter().enumerate().map(|(index, item)| {
+            let (x, y, side) = view.area(index);
+            let status = if view.is_running(index) { running.clone() } else { String::new() };
+            automation::Item { name: item.name.clone(), area: [left + x, top + y, side, side], status }
+        });
+        let hint = view.hint_text().zip(view.tags()[1]).map(|(text, (x, y, width, height))| automation::Hint {
+            text: text.to_string(),
+            area: [left + x, top + y, width, height],
+        });
+        automation::State {
+            title: format!("TaskbarPop - {}", self.fan.group.name),
+            area: [left, top, pixels.width as f64, pixels.height as f64],
+            items: items.collect(),
+            hint,
+            focused: view.focused(),
+        }
+    }
+
+    pub fn collapse(&mut self) {
+        if self.fan.is_closing() {
+            return;
+        }
+        self.fan.collapse(self.last_frame_or(crate::events::now()));
+        self.after_actions();
+    }
+
+    // 展開途中改成收合就接著上一格算；靜止時從現在起算。
+    fn last_frame_or(&self, now: f64) -> f64 {
+        if self.fan.is_moving() { self.last_frame } else { now }
+    }
+
+    fn after_actions(&mut self) {
+        self.dirty = true;
+        if self.fan.phase() == Phase::Closing && !self.traces.iter().any(|trace| trace.is_closing()) {
+            self.trace("收合", None, None);
+        }
+    }
+
+    pub fn act(&mut self, act: impl FnOnce(&mut Fan, f64) -> Vec<Action>) -> Vec<Outcome> {
+        let at = self.last_frame_or(crate::events::now());
+        let actions = act(&mut self.fan, at);
+        self.after_actions();
+        actions.into_iter().map(Outcome::Do).collect()
+    }
+
+    pub fn choose(&mut self, index: usize) -> Vec<Outcome> {
+        if index >= self.fan.view.len() {
+            return Vec::new();
+        }
+        self.act(|fan, at| fan.choose(index, is_shift_down(), at))
+    }
+
+    pub fn focus(&mut self, index: usize) {
+        if index < self.fan.view.len() && !self.fan.is_closing() {
+            self.fan.view.focus(Some(index));
+            self.fan.view.set_keyboard(true);
+            self.dirty = true;
+        }
+    }
+
+    pub fn dismiss(&mut self) -> Vec<Outcome> {
+        if self.fan.is_closing() {
+            return Vec::new();
+        }
+        self.collapse();
+        vec![Outcome::Dismissed]
+    }
+
+    /// 處理一個視窗訊息。
+    pub fn message(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM, menu_open: bool) -> Vec<Outcome> {
+        let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+        let on = || self.fan.view.item_at(x as f64, y as f64);
+        match message {
+            WM_MOUSEMOVE => {
+                let on = on();
+                self.hover(on);
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: self.window,
+                    dwHoverTime: 0,
+                };
+                let _ = unsafe { TrackMouseEvent(&mut track) };
+            }
+            WM_MOUSELEAVE => self.hover(None),
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+                let on = on();
+                self.fan.press(on.filter(|_| message == WM_MBUTTONDOWN));
+                self.pressed = on.filter(|_| message == WM_LBUTTONDOWN);
+                self.dirty = true;
+                if on.is_none() {
+                    // 底板的空白處和陰影也算「外面」。
+                    self.collapse();
+                } else if message == WM_LBUTTONDOWN {
+                    unsafe { SetCapture(self.window) };
+                }
+            }
+            WM_LBUTTONUP => {
+                let (on, pressed) = (on(), self.pressed.take());
+                let _ = unsafe { ReleaseCapture() };
+                if let Some(index) = on.filter(|_| on == pressed) {
+                    return self.choose(index);
+                }
+            }
+            WM_MBUTTONUP => {
+                let on = on();
+                return self.act(|fan, at| fan.release_middle(on, at));
+            }
+            WM_RBUTTONUP => {
+                if let Some(index) = on().filter(|_| !self.fan.is_closing()) {
+                    let pixels = self.fan.frame.pixels;
+                    return vec![Outcome::Menu { index, x: pixels.x + x, y: pixels.y + y }];
+                }
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN => return self.key(VIRTUAL_KEY(wparam.0 as u16)),
+            WM_KEYUP if VIRTUAL_KEY(wparam.0 as u16) == VK_SPACE => {
+                if let Some(index) = self.fan.view.focused() {
+                    return self.choose(index);
+                }
+            }
+            WM_ACTIVATE if wparam.0 as u32 & 0xFFFF == WA_INACTIVE && !menu_open => return self.dismiss(),
+            WM_CLOSE => self.collapse(),
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn hover(&mut self, on: Option<usize>) {
+        self.fan.view.hover(on, crate::events::now());
+        self.dirty = true;
+    }
+
+    fn key(&mut self, key: VIRTUAL_KEY) -> Vec<Outcome> {
+        if self.fan.is_closing() {
+            return Vec::new();
+        }
+        let view = &mut self.fan.view;
+        match key {
+            VK_ESCAPE => self.collapse(),
+            VK_LEFT => view.move_focus(-1),
+            VK_RIGHT => view.move_focus(1),
+            VK_TAB => view.move_focus(if key_down(VK_SHIFT) { -1 } else { 1 }),
+            VK_RETURN => {
+                if let Some(index) = view.focused() {
+                    return self.choose(index);
+                }
+            }
+            VK_APPS | VK_F10 if key == VK_APPS || key_down(VK_SHIFT) => {
+                if let Some(index) = view.focused() {
+                    let (x, y, side) = view.area(index);
+                    let (pixels, half) = (self.fan.frame.pixels, side / 2.0);
+                    return vec![Outcome::Menu { index, x: pixels.x + (x + half) as i32, y: pixels.y + (y + half) as i32 }];
+                }
+            }
+            _ => return Vec::new(),
+        }
+        self.dirty = true;
+        Vec::new()
+    }
+
+    /// 選單關閉後，它開著時按過的滑鼠鍵都不算。
+    pub fn forget_presses(&mut self) {
+        self.presses.poll();
+        self.pressed = None;
+    }
+
+    /// 沒拿到焦點就不會收到失焦通知，要自己看滑鼠有沒有按在外面；選單開著時略過的失焦也在這裡補上。
+    /// 停留提示也在這裡更新。
+    pub fn poll(&mut self, menu_open: bool) -> Vec<Outcome> {
+        if self.fan.is_closing() {
+            return Vec::new();
+        }
+        self.dirty |= self.fan.view.update_hint(crate::events::now());
+        let pressed = self.presses.poll();
+        let foreground = unsafe { GetForegroundWindow() };
+        if foreground == self.window {
+            self.had_foreground = true;
+            return Vec::new();
+        }
+        if menu_open {
+            return Vec::new();
+        }
+        // 切換視窗的瞬間會沒有前景視窗，等下一次再判斷。
+        if self.had_foreground && !foreground.is_invalid() || pressed && !is_own_window_under_cursor() {
+            return self.dismiss();
+        }
+        Vec::new()
+    }
+}
+
+/// 滑鼠下方是不是這個程式自己的視窗，例如右鍵選單。
+fn is_own_window_under_cursor() -> bool {
+    let cursor = screens::cursor();
+    unsafe {
+        let mut process = 0;
+        GetWindowThreadProcessId(WindowFromPoint(POINT { x: cursor.x as i32, y: cursor.y as i32 }), Some(&mut process));
+        process == GetCurrentProcessId()
+    }
+}
+
+impl Drop for FanWindow {
+    fn drop(&mut self) {
+        self.save_traces();
+        let _ = unsafe { DestroyWindow(self.window) };
+    }
+}

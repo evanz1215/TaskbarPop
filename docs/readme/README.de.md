@@ -18,7 +18,7 @@ Fassen Sie die Apps in der Taskleiste zu Gruppen zusammen. Klicken Sie auf ein G
 
 ## Installation
 
-Sie benötigen Windows 11 oder Windows 10 (22H2) in der 64-Bit-Version mit der Taskleiste am unteren Bildschirmrand. Administratorrechte und eine separate .NET-Installation sind nicht nötig. TaskbarPop verwendet .NET 10, für das Microsoft Windows 10 Home und Pro 22H2 nicht als unterstützt aufführt.
+Sie benötigen Windows 11 oder Windows 10 (22H2) in der 64-Bit-Version mit der Taskleiste am unteren Bildschirmrand. Administratorrechte oder zusätzliche Software sind nicht nötig.
 
 1. Laden Sie `TaskbarPop-Setup-x.y.z.exe` aus der [neuesten Version](../../../../releases/latest) herunter und führen Sie die Datei aus.
 2. Das Installationsprogramm ist nicht signiert. Windows zeigt daher möglicherweise „Der Computer wurde durch Windows geschützt“ an. Wenn Sie der Quelle vertrauen, wählen Sie „Weitere Informationen“ und dann „Trotzdem ausführen“.
