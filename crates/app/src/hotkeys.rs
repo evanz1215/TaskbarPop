@@ -547,4 +547,44 @@ mod tests {
         let still = press(&mut groups, WM_HOTKEY, chat);
         assert!(matches!(&still, Press::Expand(group) if group.id == "chat"), "{still:?}");
     }
+
+    #[test]
+    fn hotkey_that_is_off_is_not_registered_and_does_not_expand() {
+        let temp = TempFolder::new();
+        let path = temp.file("groups.json");
+        let (mut groups, fake) = groups(&temp);
+        let both = [("dev", "Ctrl+Alt+1"), ("chat", "Ctrl+Alt+2")];
+        // 停用 dev，其他都不變。
+        let off = text(&both).replace(r#""id":"dev","#, r#""id":"dev","hotkeyOff":true,"#);
+        save(&path, &both, 0);
+        groups.refresh();
+        assert_eq!(fake.calls(), ["register Ctrl+Alt+1", "register Ctrl+Alt+2"]);
+        let dev = fake.id_of("Ctrl+Alt+1") as usize;
+
+        // 停用後才按到還註冊著的那一組：先重新讀取，取消註冊，不展開。
+        std::fs::write(&path, &off).unwrap();
+        assert_eq!(groups.message(WM_HOTKEY, dev, |_| false), Press::Nothing);
+        assert_eq!(fake.calls(), ["unregister Ctrl+Alt+1"]);
+        // 從工作列還是可以展開，另一個群組的快捷鍵也不受影響。
+        assert!(matches!(groups.requested("dev"), Asked::Open(group) if group.id == "dev"));
+        let chat = groups.message(WM_HOTKEY, fake.id_of("Ctrl+Alt+2") as usize, |_| false);
+        assert!(matches!(&chat, Press::Expand(group) if group.id == "chat"), "{chat:?}");
+        assert_eq!(fake.calls(), [""; 0]);
+
+        // 啟動時就停用的也不註冊；別的程式占用那一組時，狀態檔不列它。
+        let temp = TempFolder::new();
+        let (mut hotkeys, fake) = hotkeys(&temp);
+        fake.take(&["Ctrl+Alt+1"]);
+        hotkeys.sync(&config::parse(&off));
+        assert_eq!(fake.calls(), ["register Ctrl+Alt+2"]);
+        assert_eq!(status(&temp), NONE);
+        // 同一組可以給後面的群組用，啟用後才註冊。
+        fake.take(&[]);
+        hotkeys.sync(&config::parse(&off.replace("Ctrl+Alt+2", "Ctrl+Alt+1")));
+        assert_eq!(fake.calls(), ["unregister Ctrl+Alt+2", "register Ctrl+Alt+1"]);
+        assert_eq!(hotkeys.group_of(fake.id_of("Ctrl+Alt+1")), Some("chat"));
+        hotkeys.sync(&config::parse(&text(&both)));
+        assert_eq!(fake.calls(), ["unregister Ctrl+Alt+1", "register Ctrl+Alt+1", "register Ctrl+Alt+2"]);
+        assert_eq!(hotkeys.group_of(fake.id_of("Ctrl+Alt+1")), Some("dev"));
+    }
 }

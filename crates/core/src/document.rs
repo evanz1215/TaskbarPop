@@ -5,7 +5,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::config::{self, ADMIN_PROPERTY, Group, HOTKEY_PROPERTY, ICON_PROPERTY, Item, Target, trimmed_text};
+use crate::config::{self, ADMIN_PROPERTY, Group, HOTKEY_OFF_PROPERTY, HOTKEY_PROPERTY, ICON_PROPERTY, Item, Target, trimmed_text};
 use crate::hotkey::Hotkey;
 use crate::json::{self, Value, same_text};
 use crate::layout::MAX_ITEMS;
@@ -260,7 +260,7 @@ impl GroupDocument {
         set_or_remove(self.item(group, index), ICON_PROPERTY, icon.map(Value::text))
     }
 
-    /// 有效的快捷鍵與群組的 id，和常駐程式讀到的相同：兩個群組寫同一組時只有前面那個。
+    /// 有效的快捷鍵與群組的 id，和常駐程式讀到的相同：停用的不算，兩個群組寫同一組時只有前面那個。
     pub fn hotkeys(&self) -> Vec<(String, Hotkey)> {
         config::read_groups(&self.root).hotkeys
     }
@@ -270,17 +270,47 @@ impl GroupDocument {
         config::read_groups(&self.root).hotkey(group)
     }
 
-    /// 設定群組的快捷鍵，None 是清除。別的群組已經有效地用了同一組或找不到群組時不改任何東西。
+    /// 這個群組存著的快捷鍵，停用或和別的群組重複而無效時也讀得到。
+    pub fn stored_hotkey(&self, group: &str) -> Option<Hotkey> {
+        config::hotkey_of(self.element(group)?)
+    }
+
+    /// 這個群組的快捷鍵有沒有啟用；沒設過、還沒有組合或找不到群組時都是啟用。
+    pub fn is_hotkey_enabled(&self, group: &str) -> bool {
+        !self.element(group).is_some_and(config::is_hotkey_off)
+    }
+
+    /// 設定群組的快捷鍵並啟用，None 是清除，不影響有沒有啟用。別的群組已經有效地用了同一組或找不到群組時不改任何東西。
     pub fn set_hotkey(&mut self, group: &str, hotkey: Option<Hotkey>) -> HotkeyResult {
         if self.index_of(group).is_none() {
             return HotkeyResult::NoGroup;
         }
-        let owner = |wanted: Hotkey| self.hotkeys().into_iter().find(|(id, used)| id != group && *used == wanted);
-        if let Some((id, _)) = hotkey.and_then(owner) {
+        if let Some(id) = hotkey.and_then(|hotkey| self.other_user_of(hotkey, group)) {
             return HotkeyResult::UsedBy(id);
         }
         set_or_remove(self.node(group), HOTKEY_PROPERTY, hotkey.map(|hotkey| Value::text(hotkey.to_string())));
+        if hotkey.is_some() {
+            set_or_remove(self.node(group), HOTKEY_OFF_PROPERTY, None);
+        }
         HotkeyResult::Changed
+    }
+
+    /// 啟用或停用群組的快捷鍵，存著的組合不變。啟用時別的群組已經有效地用了同一組，或找不到群組時，不改任何東西。
+    pub fn set_hotkey_enabled(&mut self, group: &str, enabled: bool) -> HotkeyResult {
+        if self.index_of(group).is_none() {
+            return HotkeyResult::NoGroup;
+        }
+        let wanted = self.stored_hotkey(group).filter(|_| enabled);
+        if let Some(id) = wanted.and_then(|hotkey| self.other_user_of(hotkey, group)) {
+            return HotkeyResult::UsedBy(id);
+        }
+        set_or_remove(self.node(group), HOTKEY_OFF_PROPERTY, (!enabled).then_some(Value::Bool(true)));
+        HotkeyResult::Changed
+    }
+
+    /// group 以外有效地用著這一組的群組。
+    fn other_user_of(&self, hotkey: Hotkey, group: &str) -> Option<String> {
+        self.hotkeys().into_iter().find(|(id, used)| id != group && *used == hotkey).map(|(id, _)| id)
     }
 
     /// to 是移動後的位置；任何一個位置超出範圍時回 false。
@@ -360,6 +390,10 @@ impl GroupDocument {
     fn index_of(&self, id: &str) -> Option<usize> {
         let list = self.root.get("groups")?.as_array()?;
         list.iter().position(|group| group.get("id").and_then(Value::as_str) == Some(id))
+    }
+
+    fn element(&self, id: &str) -> Option<&Value> {
+        self.root.get("groups")?.as_array()?.get(self.index_of(id)?)
     }
 
     fn node(&mut self, id: &str) -> Option<&mut Value> {
@@ -541,6 +575,79 @@ mod tests {
         assert_eq!(document.set_hotkey("a", Some(key("Ctrl+Alt+1"))), HotkeyResult::Changed);
         assert_eq!(document.set_hotkey("a", None), HotkeyResult::Changed);
         assert_eq!(document.hotkeys(), [("b".to_string(), key("Ctrl+Alt+1"))]);
+    }
+
+    #[test]
+    fn hotkey_can_be_turned_off_and_on_without_losing_it() {
+        let content = r#"{"groups":[{"id":"a","hotkey":"ctrl+alt+1","name":"甲","items":[]},{"id":"b","items":[]}]}"#;
+        let (temp, mut document) = open(content);
+        assert!(document.is_hotkey_enabled("a") && document.is_hotkey_enabled("b") && document.is_hotkey_enabled("zz"));
+        assert_eq!((document.stored_hotkey("a"), document.stored_hotkey("b"), document.stored_hotkey("zz")), (Some(key("Ctrl+Alt+1")), None, None));
+        assert_eq!(document.set_hotkey_enabled("zz", false), HotkeyResult::NoGroup);
+        assert_eq!(document.set_hotkey_enabled("zz", true), HotkeyResult::NoGroup);
+        // 本來就啟用的再啟用一次，檔案不變。
+        assert_eq!(document.set_hotkey_enabled("a", true), HotkeyResult::Changed);
+        assert!(matches!(document.save(), SaveResult::Unchanged));
+        assert_eq!(text(&temp), content);
+
+        let expected = |off: &str| {
+            format!(
+                "{{\n  \"groups\": [\n    {{\n      \"id\": \"a\",\n      \"hotkey\": \"ctrl+alt+1\",\n      \"name\": \"甲\",\n      \"items\": []{off}\n    }},\n    {{\n      \"id\": \"b\",\n      \"items\": []{off}\n    }}\n  ]\n}}\n"
+            )
+        };
+        // 還沒有組合的群組也可以停用。
+        assert_eq!(document.set_hotkey_enabled("a", false), HotkeyResult::Changed);
+        assert_eq!(document.set_hotkey_enabled("b", false), HotkeyResult::Changed);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(text(&temp), expected(",\n      \"hotkeyOff\": true"));
+        assert_eq!((document.is_hotkey_enabled("a"), document.is_hotkey_enabled("b")), (false, false));
+        assert_eq!((document.hotkey("a"), document.stored_hotkey("a")), (None, Some(key("Ctrl+Alt+1"))));
+        assert_eq!(document.hotkeys(), []);
+        assert_eq!(GroupDocument::load(&temp.file("groups.json")).stored_hotkey("a"), Some(key("Ctrl+Alt+1")));
+
+        assert_eq!(document.set_hotkey_enabled("a", true), HotkeyResult::Changed);
+        assert_eq!(document.set_hotkey_enabled("b", true), HotkeyResult::Changed);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(text(&temp), expected(""));
+        assert_eq!(document.hotkeys(), [("a".to_string(), key("Ctrl+Alt+1"))]);
+    }
+
+    #[test]
+    fn hotkey_cannot_be_turned_on_while_another_group_uses_it() {
+        let content = r#"{"groups":[{"id":"a","hotkey":"Ctrl+Alt+1","hotkeyOff":true,"items":[]},{"id":"b","hotkey":"Ctrl+Alt+1","items":[]}]}"#;
+        let (temp, mut document) = open(content);
+        assert_eq!((document.hotkey("a"), document.hotkey("b")), (None, Some(key("Ctrl+Alt+1"))));
+        assert_eq!(document.set_hotkey_enabled("a", true), HotkeyResult::UsedBy("b".into()));
+        assert_eq!(document.set_hotkey("a", Some(key("Ctrl+Alt+1"))), HotkeyResult::UsedBy("b".into()));
+        assert!(!document.is_hotkey_enabled("a"));
+        assert!(matches!(document.save(), SaveResult::Unchanged));
+        assert_eq!(text(&temp), content);
+
+        // 對方也停用後就可以啟用，換成對方不能啟用。
+        assert_eq!(document.set_hotkey_enabled("b", false), HotkeyResult::Changed);
+        assert_eq!(document.set_hotkey_enabled("a", true), HotkeyResult::Changed);
+        assert_eq!(document.hotkeys(), [("a".to_string(), key("Ctrl+Alt+1"))]);
+        assert_eq!(document.set_hotkey_enabled("b", true), HotkeyResult::UsedBy("a".into()));
+    }
+
+    #[test]
+    fn clearing_keeps_a_hotkey_off_and_a_new_one_turns_it_on() {
+        let (temp, mut document) = open(r#"{"groups":[{"id":"a","hotkeyOff":true,"hotkey":"Ctrl+Alt+1","items":[]}]}"#);
+        assert_eq!(document.set_hotkey("a", None), HotkeyResult::Changed);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(text(&temp), "{\n  \"groups\": [\n    {\n      \"id\": \"a\",\n      \"hotkeyOff\": true,\n      \"items\": []\n    }\n  ]\n}\n");
+        assert_eq!((document.stored_hotkey("a"), document.is_hotkey_enabled("a")), (None, false));
+
+        assert_eq!(document.set_hotkey("a", Some(key("Ctrl+Alt+3"))), HotkeyResult::Changed);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(text(&temp), "{\n  \"groups\": [\n    {\n      \"id\": \"a\",\n      \"items\": [],\n      \"hotkey\": \"Ctrl+Alt+3\"\n    }\n  ]\n}\n");
+        assert_eq!((document.hotkey("a"), document.is_hotkey_enabled("a")), (Some(key("Ctrl+Alt+3")), true));
+
+        // 啟用中清除不會多出這一欄。
+        assert_eq!(document.set_hotkey("a", None), HotkeyResult::Changed);
+        assert!(document.is_hotkey_enabled("a"));
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(text(&temp), "{\n  \"groups\": [\n    {\n      \"id\": \"a\",\n      \"items\": []\n    }\n  ]\n}\n");
     }
 
     #[test]

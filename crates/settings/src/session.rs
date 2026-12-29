@@ -243,7 +243,7 @@ impl Session {
         self.resident = Some(send);
     }
 
-    /// 這個群組有效的快捷鍵，還沒存檔的也算。手寫重複時後面那個群組沒有。
+    /// 這個群組有效的快捷鍵，還沒存檔的也算。停用時沒有；手寫重複時後面那個群組沒有。
     pub fn hotkey(&self, group: &str) -> Option<Hotkey> {
         self.hotkeys.iter().find(|(id, _)| id == group).map(|(_, hotkey)| *hotkey)
     }
@@ -254,10 +254,29 @@ impl Session {
         self.hotkeys.iter().filter(|(id, _)| id != group).map(|(id, hotkey)| (*hotkey, name(id))).collect()
     }
 
-    /// 設定群組的快捷鍵，None 是清除；有改到就馬上存檔，常駐程式才會跟著換。別的群組已經用了同一組時不改。
+    /// 這個群組存著的快捷鍵，用來顯示：停用或和別的群組重複而無效時也有，還沒存檔的也算。
+    pub fn stored_hotkey(&self, group: &str) -> Option<Hotkey> {
+        self.document.as_ref()?.stored_hotkey(group)
+    }
+
+    /// 這個群組的快捷鍵有沒有啟用；沒設過的是啟用。
+    pub fn is_hotkey_enabled(&self, group: &str) -> bool {
+        self.document.as_ref().is_none_or(|document| document.is_hotkey_enabled(group))
+    }
+
+    /// 設定群組的快捷鍵並啟用，None 是清除，不影響有沒有啟用；有改到就馬上存檔，常駐程式才會跟著換。別的群組已經用了同一組時不改。
     pub fn set_hotkey(&mut self, group: &str, hotkey: Option<Hotkey>, cx: &mut Context<Self>) -> HotkeyResult {
+        self.change_hotkey(|document| document.set_hotkey(group, hotkey), cx)
+    }
+
+    /// 啟用或停用群組的快捷鍵，存著的組合不變；有改到就馬上存檔。啟用時別的群組已經用了同一組就不改。
+    pub fn set_hotkey_enabled(&mut self, group: &str, enabled: bool, cx: &mut Context<Self>) -> HotkeyResult {
+        self.change_hotkey(|document| document.set_hotkey_enabled(group, enabled), cx)
+    }
+
+    fn change_hotkey(&mut self, change: impl FnOnce(&mut GroupDocument) -> HotkeyResult, cx: &mut Context<Self>) -> HotkeyResult {
         let Some(document) = &mut self.document else { return HotkeyResult::NoGroup };
-        let result = document.set_hotkey(group, hotkey);
+        let result = change(document);
         if result == HotkeyResult::Changed {
             self.edited(cx);
             cx.emit(Event::HotkeysChanged);
