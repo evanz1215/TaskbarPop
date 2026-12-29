@@ -134,6 +134,9 @@ impl Texts {
     pub fn browse_files(self) -> String {
         self.say("browseFiles", &[], None)
     }
+    pub fn add_site(self) -> String {
+        self.say("addSite", &[], None)
+    }
     pub fn drop_to_add(self) -> String {
         self.say("dropToAdd", &[], None)
     }
@@ -191,6 +194,21 @@ impl Texts {
     pub fn not_all_added(self, max: i32, left: i32) -> String {
         self.say("notAllAdded", &[("max", &max), ("left", &left)], Some(left))
     }
+    pub fn not_found(self) -> String {
+        self.say("notFound", &[], None)
+    }
+    pub fn original_location(self, path: &str) -> String {
+        self.say("originalLocation", &[("path", &path)], None)
+    }
+    pub fn relocate(self) -> String {
+        self.say("relocate", &[], None)
+    }
+    pub fn relocate_item(self, app: &str) -> String {
+        self.say("relocateItem", &[("app", &app)], None)
+    }
+    pub fn has_missing_items(self) -> String {
+        self.say("hasMissingItems", &[], None)
+    }
 
     // 加入 App 的面板
     pub fn add_apps_to(self, group: &str) -> String {
@@ -219,6 +237,38 @@ impl Texts {
     }
     pub fn add_count(self, count: i32) -> String {
         self.say("addCount", &[("count", &count)], Some(count))
+    }
+
+    // 加入網站的面板
+    pub fn add_site_to(self, group: &str) -> String {
+        self.say("addSiteTo", &[("group", &group)], None)
+    }
+    pub fn site_address(self) -> String {
+        self.say("siteAddress", &[], None)
+    }
+    pub fn site_name(self) -> String {
+        self.say("siteName", &[], None)
+    }
+    pub fn site_name_hint(self) -> String {
+        self.say("siteNameHint", &[], None)
+    }
+    pub fn site_icon(self) -> String {
+        self.say("siteIcon", &[], None)
+    }
+    pub fn site_icon_hint(self) -> String {
+        self.say("siteIconHint", &[], None)
+    }
+    pub fn remove_image(self) -> String {
+        self.say("removeImage", &[], None)
+    }
+    pub fn site_not_web(self) -> String {
+        self.say("siteNotWeb", &[], None)
+    }
+    pub fn site_address_invalid(self) -> String {
+        self.say("siteAddressInvalid", &[], None)
+    }
+    pub fn site_address_too_long(self, max: i32) -> String {
+        self.say("siteAddressTooLong", &[("max", &max)], None)
     }
 
     // 外觀頁；風格的名稱也用在展開後的右鍵選單
@@ -376,6 +426,24 @@ impl Texts {
     }
     pub fn settings_file_hint(self) -> String {
         self.say("settingsFileHint", &[], None)
+    }
+    pub fn problem_reports(self) -> String {
+        self.say("problemReports", &[], None)
+    }
+    pub fn problem_reports_hint(self) -> String {
+        self.say("problemReportsHint", &[], None)
+    }
+    pub fn open_log_file(self) -> String {
+        self.say("openLogFile", &[], None)
+    }
+    pub fn copy_diagnostics(self) -> String {
+        self.say("copyDiagnostics", &[], None)
+    }
+    pub fn diagnostics_copied(self) -> String {
+        self.say("diagnosticsCopied", &[], None)
+    }
+    pub fn report_problem(self) -> String {
+        self.say("reportProblem", &[], None)
     }
 
     // 歡迎畫面

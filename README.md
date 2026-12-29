@@ -38,7 +38,7 @@ TaskbarPop keeps running in the background and shows a blue icon with three whit
 
 TaskbarPop connects to GitHub once a day to look for a new version. It downloads the new version and installs it once you've been away from the PC for 5 minutes and no full-screen app is open. Your groups, settings and pinned icons stay as they are. On a metered connection, it doesn't check or download on its own.
 
-- **To turn this off:** open the settings window, choose “General” and turn off “Update automatically”. TaskbarPop then doesn't go online on its own.
+- **To turn this off:** open the settings window, choose “General” and turn off “Update automatically”. TaskbarPop then doesn't check for updates on its own. For everything it connects to, see [Privacy and connections](#privacy-and-connections).
 - **To update right away:** choose “Check for updates” on the same page, then “Update now”. This also works when automatic updates are off.
 - **To update by hand:** download the installer from the [latest release](../../releases/latest) and run it. Do this once if you have version 1.0.0, which can't update itself. It also repairs TaskbarPop if the PC lost power during an update.
 
@@ -71,9 +71,9 @@ A small dot below an app means it has a window open. If it has more than one, yo
 
 Changes are saved automatically and apply the next time you open a group.
 
-- **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut.
+- **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut. Choose “Add website…” to add a website: the name and icon are optional, and without an icon TaskbarPop tries to use the website's icon. Items that can't be found are marked, and you can choose “Locate…” to point them to the new place.
 - **Appearance:** choose the style, animation and theme, with a live preview.
-- **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically.
+- **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically. Under “Problem reports” you can open the log file, copy diagnostic info and report a problem.
 
 If you rename a group that is already pinned, unpin it and pin it again to update its name on the taskbar.
 
@@ -127,6 +127,26 @@ Style, animation, theme, language, what clicking an open app does and automatic 
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
 | `autoUpdate` | `on`, `off` |
+
+## Size and resources
+
+| Item | Measured |
+|---|---|
+| Memory in the background | 2.2 MB in the “Memory” column of Task Manager (14.8 MB of private bytes) |
+| CPU when idle | 0% (0 ms of processor time in 60 seconds) |
+| Installer | 6.9 MB |
+| Installed | 26.9 MB, including the uninstaller |
+
+Measured with version 2.0.0 after 13 hours in the background, on Windows 11 26H2 (build 26300.10251) with an Intel Core i9-10900KF and 64 GB of memory. Your numbers may differ. The settings window is a separate program that only runs while it's open, so it isn't counted. To measure on your own PC, run `pwsh scripts\measure.ps1` from the source code.
+
+## Privacy and connections
+
+TaskbarPop doesn't collect any data. There are no accounts, no usage statistics and no ads. It goes online in only two cases:
+
+- **Updates.** It connects to GitHub once a day to look for a new version, and also when you choose “Check for updates”. To stop the daily check, open the settings window, choose “General” and turn off “Update automatically”.
+- **Website icons.** When you add a website with “Add website…” and don't choose an icon, it asks that website once for its icon (`/favicon.ico`). If the website redirects, it follows the redirect to where it points, up to 3 times. It sends no cookies and doesn't read the page. If you choose your own icon, it doesn't connect.
+
+Your groups, settings and icons are stored only on your PC, in `%USERPROFILE%\.taskbarpop`. “Copy diagnostic info” only copies text to the clipboard. Nothing is sent unless you paste it somewhere yourself.
 
 ## Uninstall
 

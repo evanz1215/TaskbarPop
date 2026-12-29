@@ -1,9 +1,10 @@
 //! 群組頁的資料：存檔、捷徑、別處的改動，以及釘選。
 
+use std::path::Path;
 use std::time::Duration;
 
 use gpui_kit::{App, Entity, TestAppContext};
-use taskbarpop_core::config::{Group, Item};
+use taskbarpop_core::config::{Group, Item, Target};
 use taskbarpop_core::document::GroupDocument;
 use taskbarpop_core::safe_file;
 use taskbarpop_core::testing::TempFolder;
@@ -1103,4 +1104,90 @@ fn search_that_ends_after_closing_changes_nothing(cx: &mut TestAppContext) {
     test.pass(1000);
     assert_eq!(test.see(Session::pin), PinState::NotPinned);
     assert!(test.bench.events.borrow().is_empty());
+}
+
+/* ---------- 找不到的項目 ---------- */
+
+fn file(path: &str) -> Target {
+    Target::Path(path.into())
+}
+
+/// 每一組有沒有找不到的項目。
+fn marks(test: &mut Test) -> Vec<bool> {
+    test.see(|session| session.groups().iter().map(|group| session.has_missing(group)).collect())
+}
+
+#[gpui_kit::test]
+fn missing_items_are_marked_once_the_check_comes_back(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(PIN_GROUPS));
+    let presence = test.bench.presence.clone();
+    let (a, b) = (file(r"D:\x\a.exe"), file(r"D:\x\b.exe"));
+    // 檢查還沒回來：清單已經在，沒有標記，照常可以改和存。
+    assert_eq!(*presence.asked.borrow(), [vec![a.clone(), b.clone()]]);
+    assert_eq!(test.group_names(), ["開發", "通訊", "空的"]);
+    assert_eq!(marks(&mut test), [false, false, false]);
+    test.rename("工作");
+    test.save();
+    assert_eq!(test.on_disk()[0].name, "工作");
+    // 改名不會動到目標，不必再查。
+    assert_eq!(presence.asked.borrow().len(), 1);
+
+    presence.answer(0, std::slice::from_ref(&a));
+    test.bench.cx.run_until_parked();
+    assert_eq!(marks(&mut test), [true, false, false]);
+    assert_eq!(test.see(|s| (s.is_missing(&s.groups()[0].items[0]), s.is_missing(&s.groups()[1].items[0]))), (true, false));
+    assert_eq!(test.bench.events.borrow().iter().filter(|e| matches!(e, Event::PresenceChanged)).count(), 1);
+
+    // 回到視窗時群組沒變也會再查一次；查完之前標記維持原樣。
+    test.act(Session::check_file);
+    assert_eq!(*presence.asked.borrow(), [vec![a.clone(), b.clone()], vec![a.clone(), b.clone()]]);
+    assert_eq!(marks(&mut test), [true, false, false]);
+    presence.answer(1, &[]);
+    test.bench.cx.run_until_parked();
+    assert_eq!(marks(&mut test), [false, false, false]);
+
+    // 群組檔案在別處改過後，照新的內容重新檢查。
+    test.write(&PIN_GROUPS.replace("b.exe", "c.exe"));
+    test.act(Session::check_file);
+    assert_eq!(presence.asked.borrow().len(), 3);
+    assert_eq!(presence.asked.borrow()[2], [a.clone(), file(r"D:\x\c.exe")]);
+    // 又查了一次的話，比較早的那一次晚回來也不算。
+    test.act(Session::check_file);
+    presence.answer(3, &[file(r"D:\x\c.exe")]);
+    presence.answer(2, std::slice::from_ref(&a));
+    test.bench.cx.run_until_parked();
+    assert_eq!(marks(&mut test), [false, true, false]);
+}
+
+#[gpui_kit::test]
+fn relocated_item_keeps_everything_but_its_path(cx: &mut TestAppContext) {
+    let groups = r#"{ "groups": [ { "id": "dev", "name": "開發", "items": [
+        { "name": "甲", "path": "D:\\x\\a.exe", "admin": true, "note": "留著" },
+        { "name": "乙", "path": "D:\\x\\b.exe" } ] } ] }"#;
+    let mut test = Test::new(cx, Some(groups));
+    let presence = test.bench.presence.clone();
+    let old = test.see(|session| session.groups()[0].items.clone());
+    presence.answer(0, std::slice::from_ref(&old[0].target));
+    test.bench.cx.run_until_parked();
+    assert_eq!(test.see(|s| (s.is_missing(&old[0]), s.is_missing(&old[1]))), (true, false));
+
+    // 選到群組裡已經有的：不改並提示，也不必再查。
+    test.act(|s, cx| s.relocate_item("dev", &old[0], 0, Path::new(r"d:\X\B.exe"), cx));
+    assert_eq!(test.bench.texts(), ["這些已經在群組裡了。"]);
+    assert_eq!(test.see(|session| session.groups()[0].items.clone()), old);
+    assert_eq!(presence.asked.borrow().len(), 1);
+
+    // 選檔案時那一項被移到別的位置，還是改到它。
+    assert!(test.act(|s, cx| s.move_item(0, 1, cx)));
+    test.act(|s, cx| s.relocate_item("dev", &old[0], 0, Path::new(r"D:\new\b.exe"), cx));
+    test.save();
+    let moved = Item { target: file(r"D:\new\b.exe"), ..old[0].clone() };
+    assert_eq!((moved.name.as_str(), moved.admin), ("甲", true));
+    assert_eq!(test.on_disk()[0].items, [old[1].clone(), moved.clone()]);
+    let content = test.content();
+    assert!(content.contains(r#""path": "D:\\new\\b.exe""#) && content.contains(r#""note": "留著""#) && !content.contains("a.exe"), "{content}");
+    // 新的位置還沒查過，先不標記，並且馬上去查。
+    assert!(!test.see(|s| s.is_missing(&moved)));
+    assert_eq!(presence.asked.borrow()[1], [old[1].target.clone(), moved.target.clone()]);
+    assert_eq!(test.bench.texts().len(), 1);
 }

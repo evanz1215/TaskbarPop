@@ -5,20 +5,23 @@ use std::rc::Rc;
 
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Task, Window};
-use taskbarpop_core::config::Item;
+use taskbarpop_core::config::{Item, Target};
 use taskbarpop_core::request::Request;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::com::{Sta, take_text, to_io};
+use taskbarpop_shell::presence::{self, Presence};
 use taskbarpop_shell::{app_catalog, custom_icons, error_log};
+use taskbarpop_update::web::WinHttp;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows_core::{HSTRING, PCWSTR};
 
+use crate::diagnostics::System;
 use crate::files::Files;
 use crate::worker::Worker;
-use crate::{open_target, update_look, window_handle};
+use crate::{open_target, site_icon, update_look, window_handle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choose {
@@ -26,12 +29,16 @@ pub enum Choose {
     Files,
     /// 圖示要用的一個圖片或程式。
     Image,
+    /// 找不到的項目要改用的一個檔案。
+    Target,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Open {
     GroupsFile,
     ShortcutsFolder,
+    /// error.log。
+    ErrorLog,
     /// 連結的文字與網址。
     Page(String, String),
 }
@@ -49,6 +56,12 @@ pub struct Outside {
     /// 讀不到時是空的：仍然可以瀏覽檔案或自己建立群組。
     pub list_apps: Rc<dyn Fn(&App) -> Later<Vec<Item>>>,
     pub start_background: Rc<dyn Fn()>,
+    /// 向網站要它的圖示，參數是網站的網址。結果是存成的暫存檔，拿到的人用完要刪掉；抓不到時是 None。
+    pub fetch_site_icon: Rc<dyn Fn(String, &App) -> Later<Option<PathBuf>>>,
+    /// 檢查這些目標還在不在，結果照同樣的順序。
+    pub check_presence: Rc<dyn Fn(Vec<Target>, &App) -> Later<Vec<Presence>>>,
+    /// 診斷資訊裡要向 Windows 與磁碟問的部分。
+    pub describe_system: Rc<dyn Fn(&App) -> Later<System>>,
 }
 
 impl Outside {
@@ -64,6 +77,7 @@ impl Outside {
                 in_sta_thread(cx, move || match what {
                     Open::GroupsFile => open_target::groups_file(&files),
                     Open::ShortcutsFolder => open_target::shortcuts_folder(&files),
+                    Open::ErrorLog => open_target::error_log(),
                     Open::Page(name, address) => open_target::page(&name, &address),
                 })
             }),
@@ -89,6 +103,12 @@ impl Outside {
                     error_log::write(error);
                 }
             }),
+            // 和更新功能用同一種連線：不帶 cookie，轉址由 site_icon 自己決定跟不跟。
+            fetch_site_icon: Rc::new(|address, cx| in_sta_thread(cx, move || site_icon::fetch_to_file(&WinHttp, &address))),
+            // 磁碟剛喚醒時會等一下，所以用自己的執行緒，不占用取圖示的那一個。
+            check_presence: Rc::new(|targets, cx| in_sta_thread(cx, move || presence::check_all(&targets))),
+            // 記錄檔可能很大，不在畫面的執行緒讀。
+            describe_system: Rc::new(|cx| in_sta_thread(cx, System::read)),
         }
     }
 }

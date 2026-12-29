@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 //! 設定視窗，和常駐程式是不同的程式：它要載入的畫面元件很大，不能讓常駐程式也載入。
 
+mod diagnostics;
 mod dropped_files;
 mod files;
 mod general_page;
@@ -20,6 +21,9 @@ mod session;
 #[cfg(test)]
 mod session_tests;
 mod shortcut_updater;
+mod site;
+mod site_box;
+mod site_icon;
 mod style;
 mod taskbar;
 #[cfg(test)]

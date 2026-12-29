@@ -53,13 +53,15 @@ pwsh scripts\pack.ps1
 
 `verify-update.ps1` 檢查自動更新：真的把測試版從 9.0.0 更新到 9.0.1，也檢查取消、安裝檔被改過、裝不了、斷電、舊檔案被占用與解除安裝。包含打包兩個測試版約需四分鐘。它在看不見的桌面執行，只連 127.0.0.1，執行時可以照常用電腦。要用 PowerShell 7.3 以上；使用計量付費的網路時，自動更新的檢查會失敗。加上 `-Packages <資料夾>` 會把兩個測試版留在那裡，下次不用再打包；改了程式之後要換一個資料夾。
 
+`measure.ps1` 不是檢查，而是量 README「大小與資源」要寫的數字：常駐程式的記憶體、閒置時的 CPU、安裝檔大小與安裝後大小，並列出硬體與 Windows 版本。它只讀已經安裝、正在背景執行的那一份：不啟動也不結束任何程式，不開視窗，不改任何檔案。量 CPU 的 60 秒可以照常用電腦，但是不要點群組，也不要開設定視窗。要用 PowerShell 7.3 以上。加上 `-Seconds <秒數>` 可以改量 CPU 的時間；加上 `-Installer <檔案>` 指定要量的安裝檔，不填就在 `artifacts` 找和已安裝的版本相同的安裝檔，找不到時結束代碼是 1。
+
 規格：[程式](spec.md)、[設定視窗](settings-spec.md)、[多國語言](i18n-spec.md)。規格、程式註解與提交訊息都是繁體中文，程式裡的名稱用英文。
 
 - 環境變數 `TASKBARPOP_HOME`：改用別的資料夾，不碰正式的設定與開始功能表，所以也不能勾選「顯示在工作列」，右下角不放圖示，也沒有更新功能。
 - 環境變數 `TASKBARPOP_TRAY=1`：用別的資料夾執行時也放右下角的圖示。
 - 環境變數 `TASKBARPOP_TRACE=1`：把每次動畫的畫面間隔與反應時間記到資料夾裡的 `trace.log`。
 - 程式出錯時，內容會寫在資料夾裡的 `error.log`。更新沒有裝好時，安裝檔的記錄是 `updates\install.log`。
-- 只有裝在 `%USERPROFILE%\.taskbarpop\app` 的那一份才會更新。從 `target` 執行時完全不連網路，一般頁也不顯示更新的設定。`pack.ps1 -Test` 做的測試版另外會讀 `TASKBARPOP_UPDATE_` 開頭的環境變數，見 `crates/update/src` 的 `addresses.rs` 與 `conditions.rs`。
+- 只有裝在 `%USERPROFILE%\.taskbarpop\app` 的那一份才會更新。從 `target` 執行時不會檢查更新，一般頁也不顯示更新的設定；但是加入網站而沒選圖示時，仍會向那個網站要圖示。`pack.ps1 -Test` 做的測試版另外會讀 `TASKBARPOP_UPDATE_` 開頭的環境變數，見 `crates/update/src` 的 `addresses.rs` 與 `conditions.rs`。
 
 ## 改翻譯與加語言
 

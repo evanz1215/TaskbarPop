@@ -2,17 +2,18 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use gpui_kit::{App, Context, EventEmitter, Task};
 use taskbarpop_core::config::{Group, Item, Target};
-use taskbarpop_core::document::{AddResult, GroupDocument, RemovedGroup, RemovedItem, SaveResult};
+use taskbarpop_core::document::{AddResult, GroupDocument, RemovedGroup, RemovedItem, SaveResult, SetResult};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{safe_file, suggestions};
 use taskbarpop_shell::error_log;
+use taskbarpop_shell::presence::Presence;
 use taskbarpop_shell::taskbar::PinState;
 
 use crate::dropped_files::{self, to_item};
@@ -34,6 +35,9 @@ const FOLLOW_TIME: Duration = Duration::from_secs(2);
 const FOLLOW_INTERVAL: Duration = Duration::from_millis(300);
 /// 歡迎畫面查不到釘選狀態時，不能讓使用者一直等。
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 在背景檢查這些目標還在不在，結果照同樣的順序；少給的當成沒有檢查。
+pub type PresenceCheck = Rc<dyn Fn(Vec<Target>, &App) -> Task<Vec<Presence>>>;
 
 /// 畫面下方的提示。
 #[derive(Clone, Debug)]
@@ -65,6 +69,8 @@ pub enum Event {
     IconsChanged,
     /// 釘選的狀態，或能不能改它，可能變了。
     PinChanged,
+    /// 找不到的項目變了；各列都還在，不必重畫。
+    PresenceChanged,
     Noticed(Notice),
     /// 已經不等之後才釘選成功的群組。
     PinnedLate(String),
@@ -85,6 +91,16 @@ struct IconChange {
     item: Option<Item>,
     index: usize,
     import: Import,
+    /// 抓回來的網站圖示存成的暫存檔，用完要刪掉；這種圖示不能用時不提示。
+    fetched: Option<PathBuf>,
+}
+
+impl IconChange {
+    fn remove_fetched_file(&self) {
+        if let Some(file) = &self.fetched {
+            let _ = std::fs::remove_file(file);
+        }
+    }
 }
 
 pub struct Session {
@@ -99,6 +115,12 @@ pub struct Session {
     pin: PinState,
     built: Option<ShortcutContent>,
     has_shortcut: bool,
+    presence: Option<PresenceCheck>,
+    /// 最近一次檢查查到找不到的目標；還沒查完時是上一次的。
+    missing: HashSet<Target>,
+    /// 最近一次送去檢查的目標。
+    checked: Vec<Target>,
+    presence_checks: usize,
     icon_changes: Vec<IconChange>,
     icon_number: usize,
     icon_wait: Duration,
@@ -131,6 +153,10 @@ impl Session {
             pin: PinState::Unknown,
             built: None,
             has_shortcut: false,
+            presence: None,
+            missing: HashSet::new(),
+            checked: Vec::new(),
+            presence_checks: 0,
             icon_changes: Vec::new(),
             icon_number: 0,
             icon_wait: Duration::ZERO,
@@ -168,6 +194,70 @@ impl Session {
 
     fn find(&self, group: &str) -> Option<&Group> {
         self.groups.iter().find(|g| g.id == group)
+    }
+
+    /// 指定怎麼檢查項目還在不在；沒有指定時不檢查，也就沒有標記。已經載入群組的話馬上查一次。
+    pub fn use_presence_check(&mut self, check: PresenceCheck, cx: &mut Context<Self>) {
+        self.presence = Some(check);
+        if self.document.is_some() {
+            self.check_presence(cx);
+        }
+    }
+
+    /// 這個項目指到的檔案或 App 找不到了。還沒查完的不算。
+    pub fn is_missing(&self, item: &Item) -> bool {
+        self.missing.contains(&item.target)
+    }
+
+    pub fn has_missing(&self, group: &Group) -> bool {
+        group.items.iter().any(|item| self.is_missing(item))
+    }
+
+    /// 所有群組的目標，照順序，重複的只留一個。
+    fn targets(&self) -> Vec<Target> {
+        let mut seen = HashSet::new();
+        let all = self.groups.iter().flat_map(|group| &group.items).map(|item| &item.target);
+        all.filter(|target| seen.insert(*target)).cloned().collect()
+    }
+
+    /// 在背景重新檢查每個項目還在不在；查完之前標記維持原樣，畫面照常可以操作。
+    pub fn check_presence(&mut self, cx: &mut Context<Self>) {
+        let Some(check) = self.presence.clone().filter(|_| !self.closed) else { return };
+        // 等待時又查了一次的話，只用最後那一次的結果。
+        self.presence_checks += 1;
+        let (number, targets) = (self.presence_checks, self.targets());
+        self.checked = targets.clone();
+        let found = check(targets.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |session, cx| {
+                if session.closed || number != session.presence_checks {
+                    return;
+                }
+                let missing: HashSet<Target> =
+                    targets.into_iter().zip(found).filter(|(_, found)| *found == Presence::Missing).map(|(target, _)| target).collect();
+                if missing != session.missing {
+                    session.missing = missing;
+                    cx.emit(Event::PresenceChanged);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 找不到的項目改成使用者選的檔案 file；名稱、圖示、管理員設定與位置都不變。群組裡已經有這個檔案時不改並提示。
+    /// 選檔案時群組可能又改了，所以再找一次位置；已經不在就不改。item 與 index 是選檔案之前的。
+    pub fn relocate_item(&mut self, group: &str, item: &Item, index: usize, file: &Path, cx: &mut Context<Self>) {
+        let Some(at) = self.find(group).and_then(|now| place_of(now, item, index)) else { return };
+        let Some(document) = &mut self.document else { return };
+        match document.set_target(group, at, &Target::Path(file.to_string_lossy().into_owned())) {
+            SetResult::Changed => {
+                self.edited(cx);
+                cx.emit(Event::Changed);
+            }
+            SetResult::AlreadyThere => self.notify(Texts::current().already_in_group(), cx),
+            SetResult::NoItem => {}
+        }
     }
 
     /// 選到的群組是否釘選在工作列上；還在查的時候也是不知道。
@@ -364,6 +454,14 @@ impl Session {
         }
     }
 
+    /// 把網站加到指定的群組。有加進去時回它的位置與存下來的樣子；已經有了、放滿了或群組不在時是 None，原因已經通知。
+    pub fn add_site(&mut self, group: &str, site: &Item, cx: &mut Context<Self>) -> Option<(usize, Item)> {
+        let before = self.find(group)?.items.len();
+        self.add_to(group, std::slice::from_ref(site), cx);
+        let items = &self.find(group)?.items;
+        (items.len() > before).then(|| (before, items[before].clone()))
+    }
+
     pub fn rename_item(&mut self, index: usize, name: &str, cx: &mut Context<Self>) {
         if self.edit(|document, group| document.rename_item(group, index, name)) {
             self.edited(cx);
@@ -383,9 +481,27 @@ impl Session {
     /// 複製圖片時群組可能又改了，所以複製完再找一次位置；已經不在就不換。
     /// item 是 None 時換群組的圖示；index 是選檔案時 App 的位置。
     pub fn change_icon(&mut self, group: &str, item: Option<Item>, index: usize, file: &Path, cx: &mut Context<Self>) {
+        self.import_icon(group, item, index, file, false, cx);
+    }
+
+    /// 網站的圖示抓回來了：file 是暫存檔，這裡用完會刪掉。和使用者自己選圖片走同一條路，但不能用時不提示。
+    /// 等待時使用者已經自己選了圖片，或那一項已經不在，就不換。
+    pub fn use_site_icon(&mut self, group: &str, item: Item, index: usize, file: &Path, cx: &mut Context<Self>) {
+        let now = self.find(group).and_then(|group| group.items.iter().find(|now| now.target == item.target));
+        let has_none = now.is_some_and(|now| now.icon.is_none());
+        let is_changing = self.icon_changes.iter().any(|c| c.group == group && c.item.as_ref().is_some_and(|i| i.target == item.target));
+        if self.closed || !has_none || is_changing {
+            let _ = std::fs::remove_file(file);
+            return;
+        }
+        self.import_icon(group, Some(item), index, file, true, cx);
+    }
+
+    fn import_icon(&mut self, group: &str, item: Option<Item>, index: usize, file: &Path, fetched: bool, cx: &mut Context<Self>) {
         self.icon_number += 1;
         let (number, (import, copied)) = (self.icon_number, self.shortcuts.import_icon(file));
-        self.icon_changes.push(IconChange { number, group: group.into(), item, index, import });
+        let fetched = fetched.then(|| file.to_path_buf());
+        self.icon_changes.push(IconChange { number, group: group.into(), item, index, import, fetched });
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         cx.spawn(async move |this, cx| {
             let _ = copied.await;
@@ -393,6 +509,7 @@ impl Session {
                 // 關閉視窗時已經先換好，或是後來按了恢復，就不在清單裡了。
                 let Some(at) = session.icon_changes.iter().position(|change| change.number == number) else { return };
                 let change = session.icon_changes.remove(at);
+                change.remove_fetched_file();
                 if session.closed {
                     return;
                 }
@@ -402,7 +519,9 @@ impl Session {
                         if let Some(Err(error)) = result {
                             error_log::write(error);
                         }
-                        session.notify(Texts::current().icon_not_changed(&name), cx);
+                        if change.fetched.is_none() {
+                            session.notify(Texts::current().icon_not_changed(&name), cx);
+                        }
                     }
                 }
             });
@@ -414,7 +533,11 @@ impl Session {
     pub fn finish_icon_changes(&mut self, cx: &mut Context<Self>) {
         let started = Instant::now();
         for change in std::mem::take(&mut self.icon_changes) {
-            match change.import.take(left(ICON_TIMEOUT, started)) {
+            let result = change.import.take(left(ICON_TIMEOUT, started));
+            if result.is_some() {
+                change.remove_fetched_file();
+            }
+            match result {
                 Some(Ok(icon)) => self.set_icon(&change.group, change.item.as_ref(), change.index, Some(&icon), cx),
                 Some(Err(error)) => error_log::write(error),
                 // 視窗可能因為沒有存成而留著，複製好時再換。
@@ -427,17 +550,15 @@ impl Session {
     /// 恢復原本的圖示；參數和 change_icon 相同。
     pub fn restore_icon(&mut self, group: &str, item: Option<&Item>, index: usize, cx: &mut Context<Self>) {
         // 還在複製的圖片不能在恢復之後又換上。
-        self.icon_changes.retain(|c| c.group != group || c.item.as_ref().map(|i| &i.target) != item.map(|i| &i.target));
+        let is_other = |c: &IconChange| c.group != group || c.item.as_ref().map(|i| &i.target) != item.map(|i| &i.target);
+        self.icon_changes.iter().filter(|c| !is_other(c)).for_each(IconChange::remove_fetched_file);
+        self.icon_changes.retain(is_other);
         self.set_icon(group, item, index, None, cx);
     }
 
     fn set_icon(&mut self, group: &str, item: Option<&Item>, index: usize, icon: Option<&str>, cx: &mut Context<Self>) {
         let Some(now) = self.find(group) else { return };
-        let at = item.map(|item| {
-            // 手寫的設定檔可以有重複的 App，先看原本的位置。
-            let same = |i: &usize| now.items.get(*i).is_some_and(|now| now.target == item.target);
-            std::iter::once(index).chain(0..now.items.len()).find(same)
-        });
+        let at = item.map(|item| place_of(now, item, index));
         let Some(document) = &mut self.document else { return };
         let changed = match at {
             None => document.set_group_icon(group, icon),
@@ -518,7 +639,8 @@ impl Session {
         let Some(document) = &self.document else { return };
         let Ok(now) = safe_file::read_or_none(&self.files.groups) else { return self.try_again_later() };
         if document.is_up_to_date(now.as_deref()) {
-            return;
+            // 群組沒變，但檔案可能剛放回去或剛被刪掉。
+            return self.check_presence(cx);
         }
         let editing = self.save_timer.is_some();
         self.load(cx);
@@ -812,10 +934,15 @@ impl Session {
         }
         cx.emit(Event::Changed);
         self.check_pin(cx);
+        self.check_presence(cx);
     }
 
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.groups = Rc::new(self.document.as_ref().map(GroupDocument::groups).unwrap_or_default());
+        // 有還沒查過的目標才查，也就是加了項目或重新指定之後；改名、調整順序與移除都不必。
+        if self.targets().iter().any(|target| !self.checked.contains(target)) {
+            self.check_presence(cx);
+        }
         self.save_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
             let _ = this.update(cx, |session, cx| session.save_now(cx));
@@ -897,6 +1024,12 @@ impl Session {
     fn notify(&self, text: String, cx: &mut Context<Self>) {
         cx.emit(Event::Noticed(Notice::new(text)));
     }
+}
+
+/// item 現在在群組裡的位置。手寫的設定檔可以有重複的 App，所以先看原本的位置 index。
+fn place_of(now: &Group, item: &Item, index: usize) -> Option<usize> {
+    let same = |i: &usize| now.items.get(*i).is_some_and(|now| now.target == item.target);
+    std::iter::once(index).chain(0..now.items.len()).find(same)
 }
 
 /// 會影響捷徑與群組圖示的內容：群組名稱、前四個 App 與自訂的圖示。空群組的捷徑只會留著或刪掉，所以只看 id。

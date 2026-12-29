@@ -38,7 +38,7 @@ TaskbarPop sigue funcionando en segundo plano y muestra un icono azul con tres p
 
 TaskbarPop se conecta a GitHub una vez al día para buscar una versión nueva. La descarga y la instala cuando llevas 5 minutos sin usar el PC y no hay ninguna aplicación a pantalla completa. Tus grupos, tu configuración y los iconos anclados se conservan. En una conexión de uso medido, no busca ni descarga nada por su cuenta.
 
-- **Para desactivarlo:** abre la ventana de configuración, elige “General” y desactiva “Actualizar automáticamente”. A partir de entonces, TaskbarPop no se conecta por su cuenta.
+- **Para desactivarlo:** abre la ventana de configuración, elige “General” y desactiva “Actualizar automáticamente”. A partir de entonces, TaskbarPop no busca actualizaciones por su cuenta. Para saber a qué se conecta, consulta [Privacidad y conexiones](#privacidad-y-conexiones).
 - **Para actualizar ahora mismo:** elige “Buscar actualizaciones” en la misma página y luego “Actualizar ahora”. También funciona con las actualizaciones automáticas desactivadas.
 - **Para actualizar a mano:** descarga el instalador de la [última versión](../../../../releases/latest) y ejecútalo. Hazlo una vez si tienes la versión 1.0.0, que no se actualiza sola. También sirve para reparar TaskbarPop si se fue la luz durante una actualización.
 
@@ -71,9 +71,9 @@ Un pequeño punto debajo de una aplicación indica que tiene una ventana abierta
 
 Los cambios se guardan solos y se aplican la próxima vez que abras un grupo.
 
-- **Grupos:** crea, renombra y elimina grupos. Agrega, quita y reordena aplicaciones. También puedes arrastrar archivos y accesos directos a un grupo. Haz clic en el icono de un grupo o de una aplicación para usar tu propia imagen: PNG, JPG, BMP, ICO o el icono de un programa o acceso directo.
+- **Grupos:** crea, renombra y elimina grupos. Agrega, quita y reordena aplicaciones. También puedes arrastrar archivos y accesos directos a un grupo. Haz clic en el icono de un grupo o de una aplicación para usar tu propia imagen: PNG, JPG, BMP, ICO o el icono de un programa o acceso directo. Elige “Agregar sitio web…” para agregar un sitio web: el nombre y el icono son opcionales, y si no eliges un icono, TaskbarPop intenta usar el del sitio. Los elementos que no se encuentran aparecen marcados, y con “Ubicar…” puedes indicar su nueva ubicación.
 - **Apariencia:** elige el estilo, la animación y el tema, con vista previa.
-- **General:** elige el idioma, si TaskbarPop se inicia con Windows, si al hacer clic en una aplicación abierta se cambia a su ventana y si TaskbarPop se actualiza automáticamente.
+- **General:** elige el idioma, si TaskbarPop se inicia con Windows, si al hacer clic en una aplicación abierta se cambia a su ventana y si TaskbarPop se actualiza automáticamente. En “Informes de problemas” puedes abrir el archivo de registro, copiar la información de diagnóstico e informar de un problema.
 
 Si cambias el nombre de un grupo ya anclado, desánclalo y vuelve a anclarlo para que el nombre se actualice en la barra de tareas.
 
@@ -127,6 +127,26 @@ El estilo, la animación, el tema, el idioma, lo que ocurre al hacer clic en una
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
 | `autoUpdate` | `on`, `off` |
+
+## Tamaño y recursos
+
+| Elemento | Medición |
+|---|---|
+| Memoria en segundo plano | 2,2 MB en la columna “Memoria” del Administrador de tareas (14,8 MB de bytes privados) |
+| CPU en reposo | 0 % (0 ms de tiempo de procesador en 60 segundos) |
+| Instalador | 6,9 MB |
+| Instalado | 26,9 MB, incluido el desinstalador |
+
+Medido con la versión 2.0.0 tras 13 horas en segundo plano, en Windows 11 26H2 (compilación 26300.10251) con un Intel Core i9-10900KF y 64 GB de memoria. En tu PC los valores pueden ser distintos. La ventana de configuración es un programa aparte que solo se ejecuta mientras está abierta, así que no se incluye. Para medirlo en tu PC, ejecuta `pwsh scripts\measure.ps1` desde el código fuente.
+
+## Privacidad y conexiones
+
+TaskbarPop no recopila ningún dato: no hay cuentas, estadísticas de uso ni anuncios. Solo se conecta a Internet en dos casos:
+
+- **Actualizaciones:** se conecta a GitHub una vez al día para buscar una versión nueva, y también cuando eliges “Buscar actualizaciones”. Para que no lo haga cada día, abre la ventana de configuración, elige “General” y desactiva “Actualizar automáticamente”.
+- **Iconos de sitios web:** cuando agregas un sitio web con “Agregar sitio web…” y no eliges un icono, le pide una vez su icono (`/favicon.ico`) a ese sitio. Si el sitio redirige, sigue la redirección hasta donde apunta, 3 veces como máximo. No envía cookies ni lee la página. Si eliges tu propio icono, no se conecta.
+
+Tus grupos, tu configuración y tus iconos solo se guardan en tu PC, en `%USERPROFILE%\.taskbarpop`. “Copiar información de diagnóstico” solo copia texto al Portapapeles; no se envía a ningún sitio a menos que lo pegues tú.
 
 ## Desinstalación
 
