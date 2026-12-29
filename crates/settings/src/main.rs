@@ -20,6 +20,9 @@ mod session;
 #[cfg(test)]
 mod session_tests;
 mod shortcut_updater;
+mod site;
+mod site_box;
+mod site_icon;
 mod style;
 mod taskbar;
 #[cfg(test)]

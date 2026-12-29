@@ -22,7 +22,7 @@ use taskbarpop_shell::taskbar::PinState;
 
 use crate::name_box::NameBox;
 use crate::outside::{Choose, Open, Outside};
-use crate::testing::{Bench, hold, write_shortcut};
+use crate::testing::{Bench, hold, names_in, red_png, write_shortcut};
 use crate::welcome::PinStage;
 use crate::window::{Keys, Page, SettingsWindow, Setup};
 use crate::worker::Worker;
@@ -48,6 +48,10 @@ struct Calls {
     answers: RefCell<VecDeque<Task<bool>>>,
     apps: RefCell<Vec<Item>>,
     started: Cell<usize>,
+    /// 向哪些網站要過圖示。
+    fetched: RefCell<Vec<String>>,
+    /// 還沒回來的網站圖示；沒有準備時是馬上回答抓不到。
+    site_icons: RefCell<VecDeque<futures::channel::oneshot::Receiver<Option<PathBuf>>>>,
 }
 
 struct Ui {
@@ -205,6 +209,30 @@ impl Ui {
         self.settle();
     }
 
+    /// 打開加入網站的面板並輸入網址。
+    fn type_site(&mut self, address: &str) {
+        self.click("add-site");
+        self.input(address);
+    }
+
+    /// 之後要求抓網站圖示時先不回答，等測試送出結果。
+    fn hold_site_icon(&mut self) -> futures::channel::oneshot::Sender<Option<PathBuf>> {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        self.calls.site_icons.borrow_mut().push_back(receiver);
+        sender
+    }
+
+    /// 第一組最後一項的自訂圖示，還沒存檔的也算。
+    fn last_icon(&mut self) -> Option<String> {
+        self.see(|view, cx| view.session.read(cx).groups()[0].items.last().unwrap().icon.clone())
+    }
+
+    fn red_picture(&mut self, name: &str) -> PathBuf {
+        let file = self.bench.home.0.file(name);
+        std::fs::write(&file, red_png()).unwrap();
+        file
+    }
+
     fn preview(&mut self) -> Option<(Option<String>, Settings, bool)> {
         self.see(|view, cx| view.look_page.read(cx).preview.read(cx).shown())
     }
@@ -219,7 +247,7 @@ impl Ui {
 }
 
 fn outside(calls: &Rc<Calls>) -> Outside {
-    let [a, b, c, d, e] = std::array::from_fn(|_| calls.clone());
+    let [a, b, c, d, e, f] = std::array::from_fn(|_| calls.clone());
     Outside {
         choose: Rc::new(move |what, _, cx| {
             a.asked.borrow_mut().push(what);
@@ -238,6 +266,13 @@ fn outside(calls: &Rc<Calls>) -> Outside {
         }),
         list_apps: Rc::new(move |_| Task::ready(d.apps.borrow().clone())),
         start_background: Rc::new(move || e.started.set(e.started.get() + 1)),
+        fetch_site_icon: Rc::new(move |address, cx| {
+            f.fetched.borrow_mut().push(address);
+            match f.site_icons.borrow_mut().pop_front() {
+                Some(answer) => cx.background_spawn(async move { answer.await.ok().flatten() }),
+                None => Task::ready(None),
+            }
+        }),
     }
 }
 
@@ -429,8 +464,10 @@ fn full_group_cannot_take_more(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx, Some(&groups));
     assert_eq!(ui.find("add-apps").disabled(), Some(true));
     assert_eq!(ui.find("browse").disabled(), Some(true));
+    assert_eq!(ui.find("add-site").disabled(), Some(true));
     ui.click(("remove", 0usize));
     assert_ne!(ui.find("add-apps").disabled(), Some(true));
+    assert_ne!(ui.find("add-site").disabled(), Some(true));
 }
 
 #[gpui_kit::test]
@@ -533,6 +570,178 @@ fn picker_list_is_one_tab_stop_and_works_with_the_keyboard(cx: &mut TestAppConte
     assert_eq!(ui.find("cancel").focused(), Some(true));
     ui.click("add");
     assert_eq!(ui.items(), ["甲", "乙", "丙", "App 00", "App 59"]);
+}
+
+/* ---------- 加入網站 ---------- */
+
+#[gpui_kit::test]
+fn site_box_has_three_fields_and_says_which_are_optional(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.click("add-site");
+    let read = |ui: &mut Ui, id: &'static str| ui.find(id).value().map(str::to_string).unwrap_or_default();
+    assert_eq!(read(&mut ui, "site-title"), "加入網站到「開發」");
+    assert_eq!(read(&mut ui, "site-address-label"), "網址");
+    assert_eq!(read(&mut ui, "site-name-label"), "名稱（選填）");
+    assert_eq!(read(&mut ui, "site-name-hint"), "留空的話，會用網站的名稱。");
+    assert_eq!(read(&mut ui, "site-icon-label"), "圖示（選填）");
+    assert_eq!(read(&mut ui, "site-icon-hint"), "沒選的話，會試著使用網站的圖示。");
+    assert!(ui.has("site-address") && ui.has("site-name") && ui.has("site-icon"));
+    // 焦點一開始在網址欄，按 Tab 只會在面板裡繞。有自己識別碼的輸入欄，tab_order 列出的是識別碼。
+    ui.input("github.com");
+    assert_eq!(tab_order(&mut ui), [r#"Name("site-name")"#, "選擇圖片…", "取消", "加入", r#"Name("site-address")"#]);
+}
+
+#[gpui_kit::test]
+fn site_is_added_with_the_host_as_its_name_once_the_address_is_fine(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.click("add-site");
+    let problem = |ui: &mut Ui| ui.has("site-problem").then(|| ui.find("site-problem").value().unwrap_or_default().to_string());
+    assert_eq!((ui.find("site-add").disabled(), problem(&mut ui)), (Some(true), None));
+    for (address, reason) in [("steam://run/1", "只能加入 http 或 https 開頭的網址。"), ("a b.com", "這不是可以用的網址。"), ("https://", "這不是可以用的網址。")] {
+        ui.input(address);
+        assert_eq!((ui.find("site-add").disabled(), problem(&mut ui)), (Some(true), Some(reason.to_string())), "{address}");
+        // 不能按的時候按 Enter 也不會加入。
+        ui.press("enter");
+        assert!(ui.has("site-add"), "{address}");
+        ui.press("ctrl-a");
+        ui.press("backspace");
+    }
+    ui.input("github.com");
+    assert_ne!(ui.find("site-add").disabled(), Some(true));
+    assert_eq!(problem(&mut ui), None);
+    ui.click("site-add");
+
+    assert!(!ui.has("site-add"));
+    assert_eq!(ui.find(("grip", 3usize)).label(), Some("調整「github.com」的順序"));
+    assert_eq!(ui.find("add-site").focused(), Some(true));
+    assert_eq!(ui.saved()[0].items[3], Item::path("github.com", "https://github.com"));
+    let content = std::fs::read_to_string(&ui.bench.files.groups).unwrap();
+    assert_eq!(content.matches(r#""https://github.com""#).count(), 1, "{content}");
+    // 沒選圖片：向網站要過一次圖示，要不到也不提示。
+    assert_eq!(*ui.calls.fetched.borrow(), ["https://github.com"]);
+    assert_eq!((ui.last_icon(), ui.notice()), (None, None));
+}
+
+#[gpui_kit::test]
+fn typed_site_name_is_kept_and_enter_adds(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.type_site(" HTTP://www.Example.com/a?b=c ");
+    ui.click("site-name");
+    ui.input(" 範例 ");
+    ui.press("enter");
+    assert!(!ui.has("site-add"));
+    assert_eq!(ui.saved()[0].items[3], Item::path("範例", "HTTP://www.Example.com/a?b=c"));
+    // 名稱留空時用主機名稱，去掉開頭的 www.。
+    ui.type_site("https://www.github.com/x");
+    ui.press("enter");
+    assert_eq!(ui.saved()[0].items[4], Item::path("github.com", "https://www.github.com/x"));
+}
+
+#[gpui_kit::test]
+fn cancelled_site_box_adds_nothing(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.type_site("github.com");
+    ui.press("escape");
+    assert!(!ui.has("site-add"));
+    assert_eq!(ui.find("add-site").focused(), Some(true));
+    ui.type_site("github.com");
+    ui.click("site-cancel");
+    assert!(!ui.has("site-add"));
+    // 選到的群組變了就關掉。
+    ui.type_site("github.com");
+    let view = ui.view.clone();
+    ui.act(|window, cx| view.update(cx, |view, cx| view.show_group(Some("dev"), window, cx)));
+    ui.settle();
+    assert!(ui.has("site-add"));
+    ui.act(|window, cx| view.update(cx, |view, cx| view.show_group(Some("chat"), window, cx)));
+    ui.settle();
+    assert!(!ui.has("site-add"));
+    assert_eq!(ui.shown_group_name(), "通訊");
+    let counts: Vec<_> = ui.saved().iter().map(|group| group.items.len()).collect();
+    assert_eq!(counts, [3, 1, 0]);
+    assert_eq!(*ui.calls.fetched.borrow(), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn same_site_twice_says_it_is_already_in_the_group(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.type_site("github.com");
+    ui.click("site-add");
+    assert_eq!(ui.notice(), None);
+    ui.type_site("https://github.com");
+    ui.click("site-add");
+    assert_eq!(ui.notice(), Some("這些已經在群組裡了。".to_string()));
+    assert_eq!(ui.items(), ["甲", "乙", "丙", "github.com"]);
+    // 沒有加進去的就不抓圖示。
+    assert_eq!(*ui.calls.fetched.borrow(), ["https://github.com"]);
+}
+
+#[gpui_kit::test]
+fn site_is_listed_before_its_icon_arrives(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    let answer = ui.hold_site_icon();
+    ui.type_site("github.com");
+    ui.click("site-add");
+    // 圖示還沒回來：那一列已經在，可以改名，也存好了。
+    assert_eq!(ui.find(("grip", 3usize)).label(), Some("調整「github.com」的順序"));
+    assert_eq!(ui.saved()[0].items[3], Item::path("github.com", "https://github.com"));
+    assert_eq!(*ui.calls.fetched.borrow(), ["https://github.com"]);
+
+    let file = ui.red_picture("抓到的.ico");
+    answer.send(Some(file.clone())).unwrap();
+    ui.settle();
+    let icon = ui.last_icon().expect("抓到的圖示要換上");
+    assert_eq!(ui.saved()[0].items[3].icon, Some(icon.clone()));
+    assert_eq!(names_in(&ui.bench.home.0.file("custom-icons")), [icon]);
+    assert!(!file.exists());
+    assert_eq!(ui.notice(), None);
+}
+
+#[gpui_kit::test]
+fn site_icon_that_takes_over_ten_seconds_is_not_used(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    let (late, in_time) = (ui.hold_site_icon(), ui.hold_site_icon());
+    ui.type_site("github.com");
+    ui.click("site-add");
+    ui.bench.advance(10_000);
+    let file = ui.red_picture("太晚.ico");
+    late.send(Some(file.clone())).unwrap();
+    ui.settle();
+    assert_eq!((ui.last_icon(), ui.notice(), file.exists()), (None, None, false));
+    assert_eq!(names_in(&ui.bench.home.0.file("custom-icons")), [""; 0]);
+    assert_eq!(ui.items(), ["甲", "乙", "丙", "github.com"]);
+    // 差一點的還來得及。
+    ui.type_site("example.com");
+    ui.click("site-add");
+    ui.bench.advance(9_900);
+    let file = ui.red_picture("剛好.ico");
+    in_time.send(Some(file)).unwrap();
+    ui.settle();
+    assert!(ui.last_icon().is_some());
+}
+
+#[gpui_kit::test]
+fn chosen_picture_is_used_for_the_site_without_going_online(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    let (first, second) = (ui.red_picture("第一張.png"), ui.red_picture("第二張.png"));
+    ui.calls.chosen.borrow_mut().extend([vec![first], vec![second.clone()]]);
+    ui.type_site("github.com");
+    ui.click("site-icon");
+    assert_eq!(ui.find("site-icon-file").value(), Some("第一張.png"));
+    ui.click("site-icon-remove");
+    assert!(!ui.has("site-icon-file"));
+    ui.click("site-icon");
+    assert_eq!(ui.find("site-icon-file").value(), Some("第二張.png"));
+    assert_eq!(*ui.calls.asked.borrow(), [Choose::Image, Choose::Image]);
+    ui.click("site-add");
+
+    let icon = ui.last_icon().expect("選的圖片要換上");
+    assert_eq!(ui.saved()[0].items[3], Item { icon: Some(icon.clone()), ..Item::path("github.com", "https://github.com") });
+    assert_eq!(names_in(&ui.bench.home.0.file("custom-icons")), [icon]);
+    // 完全不連線，選的圖片也還在原地。
+    assert_eq!(*ui.calls.fetched.borrow(), [""; 0]);
+    assert!(second.exists());
+    assert_eq!(ui.notice(), None);
 }
 
 /* ---------- 外觀頁 ---------- */
@@ -704,6 +913,7 @@ fn every_language_translates_every_page(cx: &mut TestAppContext) {
         ui.go_to(Page::Groups);
         has(&mut ui, texts.new_group());
         has(&mut ui, texts.display_name());
+        has(&mut ui, texts.add_site());
     }
 }
 
@@ -742,10 +952,10 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
     let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
     ui.act(|window, cx| window.blur(cx));
     let order = tab_order(&mut ui);
-    assert_eq!(order.len(), 23, "{order:?}");
+    assert_eq!(order.len(), 24, "{order:?}");
     assert_eq!(order[..4], ["群組", "開發", "新增群組", "更換群組圖示"]);
     assert_eq!(order[7..9], ["調整「甲」的順序", "更換「甲」的圖示"]);
-    assert_eq!(order[21..], ["加入 App", "瀏覽檔案…"]);
+    assert_eq!(order[21..], ["加入 App", "瀏覽檔案…", "加入網站…"]);
     ui.go_to(Page::Look);
     assert_eq!(tab_order(&mut ui), ["外觀", "圓形底", "絲滑微彈", "跟隨系統", "再播一次"]);
     ui.go_to(Page::General);

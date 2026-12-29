@@ -13,8 +13,9 @@ use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Entity, Task, TestAppContext};
 use taskbarpop_core::language::{Language, LanguageChoice};
 use taskbarpop_core::texts::Texts;
+use taskbarpop_pop::raster::Bitmap;
 use taskbarpop_shell::com::in_sta;
-use taskbarpop_shell::shortcuts;
+use taskbarpop_shell::{image_file, shortcuts};
 use taskbarpop_shell::taskbar::PinState;
 use taskbarpop_shell::testing::TestHome;
 
@@ -250,6 +251,13 @@ pub fn names_in(folder: &Path) -> Vec<String> {
 pub fn write_shortcut(folder: &Path, id: &str, name: &str, exe: &Path) {
     std::fs::create_dir_all(folder).unwrap();
     in_sta(|| shortcuts::write(&folder.join(format!("{name}.lnk")), id, exe, Path::new("")).unwrap());
+}
+
+/// 64×64、整張紅色的 PNG。
+pub fn red_png() -> Vec<u8> {
+    let mut picture = Bitmap::new(64, 64);
+    picture.pixels.fill(0xFFFF0000);
+    in_sta(|| image_file::encode_png(&picture)).unwrap()
 }
 
 /// 丟掉之前，別人都不能讀寫。

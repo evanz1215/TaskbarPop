@@ -1,5 +1,6 @@
-//! 設定視窗：左側導覽、目前的頁面、加入 App 的面板與下方的提示。
+//! 設定視窗：左側導覽、目前的頁面、加入 App 與加入網站的面板，還有下方的提示。
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -7,6 +8,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use taskbarpop_core::config::Target;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::auto_start::AutoStart;
 use taskbarpop_shell::error_log;
@@ -20,6 +22,8 @@ use crate::look_settings::{LookChanged, LookSettings};
 use crate::outside::{Open, Outside};
 use crate::picker::{Picked, Picker};
 use crate::session::{Event, Notice, Session};
+use crate::site_box::{Site, SiteBox, SiteClosed};
+use crate::site_icon;
 use crate::style::{self, Colors, glyph};
 use crate::taskbar::Taskbar;
 use crate::watch::Watch;
@@ -84,6 +88,9 @@ pub struct SettingsWindow {
     pub welcome: Option<Entity<Welcome>>,
     is_foreground: Rc<dyn Fn(&App) -> bool>,
     picker: Option<Entity<Picker>>,
+    site_box: Option<Entity<SiteBox>>,
+    /// 加入網站的面板正在選圖片。
+    site_browsing: Rc<Cell<bool>>,
     pub notice: Option<Notice>,
     notice_timer: Option<Task<()>>,
     watches: Vec<Watch>,
@@ -115,6 +122,7 @@ impl SettingsWindow {
         let groups_page = cx.new(|cx| GroupsPage::new(session.clone(), icons.clone(), setup.outside.clone(), window, cx));
         cx.subscribe_in(&groups_page, window, |this, _, event, window, cx| match event {
             PageEvent::PickRequested => this.open_picker(window, cx),
+            PageEvent::SiteRequested => this.open_site_box(window, cx),
             PageEvent::Noticed(notice) => this.show_notice(notice.clone(), cx),
         })
         .detach();
@@ -137,6 +145,8 @@ impl SettingsWindow {
             welcome: None,
             is_foreground,
             picker: None,
+            site_box: None,
+            site_browsing: Rc::default(),
             notice: None,
             notice_timer: None,
             watches,
@@ -193,7 +203,7 @@ impl SettingsWindow {
 
     /// 正在選檔案；這個對話框關掉之前，程式不會自己結束。
     pub fn is_browsing(&self, cx: &App) -> bool {
-        self.groups_page.read(cx).is_browsing()
+        self.groups_page.read(cx).is_browsing() || self.site_browsing.get()
     }
 
     /// 把視窗帶到最前面；有指定群組就選到那一組，沒有就維持原本的選擇。
@@ -223,6 +233,9 @@ impl SettingsWindow {
         self.session.update(cx, |session, cx| session.check_file(cx));
         if self.picker.as_ref().is_some_and(|picker| picker.read(cx).group_id() != group) {
             self.close_picker(cx);
+        }
+        if self.site_box.as_ref().is_some_and(|site_box| site_box.read(cx).group_id() != group) {
+            self.close_site_box(cx);
         }
         self.go_to(Page::Groups, window, cx);
         self.session.update(cx, |session, cx| session.select(group, cx));
@@ -289,6 +302,9 @@ impl SettingsWindow {
                 if self.picker.as_ref().is_some_and(|picker| selected.as_deref() != Some(picker.read(cx).group_id())) {
                     self.close_picker(cx);
                 }
+                if self.site_box.as_ref().is_some_and(|site_box| selected.as_deref() != Some(site_box.read(cx).group_id())) {
+                    self.close_site_box(cx);
+                }
                 if broken && self.notice.as_ref().is_some_and(|notice| notice.undo.is_some()) {
                     self.hide_notice(cx);
                 }
@@ -317,7 +333,7 @@ impl SettingsWindow {
     /* ---------- 加入 App 的面板 ---------- */
 
     fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (None, Some(group)) = (&self.picker, self.session.read(cx).selected().cloned()) else { return };
+        let (None, None, Some(group)) = (&self.picker, &self.site_box, self.session.read(cx).selected().cloned()) else { return };
         let picker = cx.new(|cx| Picker::new(group, self.icons.clone(), window, cx));
         cx.subscribe_in(&picker, window, |this, _, Picked(apps), window, cx| {
             this.close_picker(cx);
@@ -347,6 +363,63 @@ impl SettingsWindow {
     fn close_picker(&mut self, cx: &mut Context<Self>) {
         self.picker = None;
         cx.notify();
+    }
+
+    /* ---------- 加入網站的面板 ---------- */
+
+    fn open_site_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (None, None, Some(group)) = (&self.picker, &self.site_box, self.session.read(cx).selected().cloned()) else { return };
+        let (outside, browsing) = (self.outside.clone(), self.site_browsing.clone());
+        let site_box = cx.new(|cx| SiteBox::new(group, outside, browsing, window, cx));
+        cx.subscribe_in(&site_box, window, |this, site_box, SiteClosed(site), window, cx| {
+            let group = site_box.read(cx).group_id().to_string();
+            this.close_site_box(cx);
+            if let Some(site) = site {
+                this.add_site(&group, site, cx);
+            }
+            this.groups_page.update(cx, |page, cx| page.focus_after_adding_site(window, cx));
+        })
+        .detach();
+        self.site_box = Some(site_box);
+        cx.notify();
+    }
+
+    fn close_site_box(&mut self, cx: &mut Context<Self>) {
+        self.site_box = None;
+        cx.notify();
+    }
+
+    /// 先加入，圖示之後才換上：使用者選了圖片就用它，完全不連線；沒選就在背景向網站要，要不到或太慢就維持原樣，不提示。
+    fn add_site(&mut self, group: &str, site: &Site, cx: &mut Context<Self>) {
+        let Some((index, item)) = self.session.update(cx, |session, cx| session.add_site(group, &site.item, cx)) else { return };
+        if let Some(file) = &site.icon {
+            self.session.update(cx, |session, cx| session.change_icon(group, Some(item), index, file, cx));
+            return;
+        }
+        let Target::Path(address) = &site.item.target else { return };
+        let fetched = (self.outside.fetch_site_icon)(address.clone(), cx);
+        let timer = cx.background_executor().timer(site_icon::TIME_LIMIT);
+        let (session, group) = (self.session.downgrade(), group.to_string());
+        cx.spawn(async move |_, cx| {
+            let file = match futures::future::select(fetched, timer).await {
+                futures::future::Either::Left((file, _)) => file,
+                futures::future::Either::Right((_, fetched)) => {
+                    // 不等了；之後才抓到的暫存檔沒有人用，要刪掉。
+                    let late = cx.background_spawn(async move {
+                        if let Some(file) = fetched.await {
+                            let _ = std::fs::remove_file(file);
+                        }
+                    });
+                    late.detach();
+                    None
+                }
+            };
+            let Some(file) = file else { return };
+            if session.update(cx, |session, cx| session.use_site_icon(&group, item, index, &file, cx)).is_err() {
+                let _ = std::fs::remove_file(file);
+            }
+        })
+        .detach();
     }
 
     /* ---------- 下方的提示 ---------- */
@@ -478,7 +551,7 @@ impl Render for SettingsWindow {
             Page::Look => self.look_page.clone().into_any_element(),
             Page::General => self.general_page.clone().into_any_element(),
         };
-        let is_covered = self.picker.is_some() || self.welcome.is_some();
+        let is_covered = self.picker.is_some() || self.site_box.is_some() || self.welcome.is_some();
         self.groups_page.update(cx, |page, _| page.is_covered = is_covered);
         // 上面蓋著面板時，輔助工具也不能讀到或按到後面的東西。
         let behind = div()
@@ -498,6 +571,7 @@ impl Render for SettingsWindow {
             .line_height(px(21.))
             .child(behind)
             .children(self.picker.clone())
+            .children(self.site_box.clone())
             .children(self.welcome.clone())
             .child(self.notice_bar(cx))
     }

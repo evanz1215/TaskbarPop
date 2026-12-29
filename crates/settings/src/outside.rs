@@ -10,6 +10,7 @@ use taskbarpop_core::request::Request;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::com::{Sta, take_text, to_io};
 use taskbarpop_shell::{app_catalog, custom_icons, error_log};
+use taskbarpop_update::web::WinHttp;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -18,7 +19,7 @@ use windows_core::{HSTRING, PCWSTR};
 
 use crate::files::Files;
 use crate::worker::Worker;
-use crate::{open_target, update_look, window_handle};
+use crate::{open_target, site_icon, update_look, window_handle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choose {
@@ -49,6 +50,8 @@ pub struct Outside {
     /// 讀不到時是空的：仍然可以瀏覽檔案或自己建立群組。
     pub list_apps: Rc<dyn Fn(&App) -> Later<Vec<Item>>>,
     pub start_background: Rc<dyn Fn()>,
+    /// 向網站要它的圖示，參數是網站的網址。結果是存成的暫存檔，拿到的人用完要刪掉；抓不到時是 None。
+    pub fetch_site_icon: Rc<dyn Fn(String, &App) -> Later<Option<PathBuf>>>,
 }
 
 impl Outside {
@@ -89,6 +92,8 @@ impl Outside {
                     error_log::write(error);
                 }
             }),
+            // 和更新功能用同一種連線：不帶 cookie，轉址由 site_icon 自己決定跟不跟。
+            fetch_site_icon: Rc::new(|address, cx| in_sta_thread(cx, move || site_icon::fetch_to_file(&WinHttp, &address))),
         }
     }
 }

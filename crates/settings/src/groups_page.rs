@@ -33,6 +33,8 @@ const SCROLL_STEP: f32 = 16.;
 pub enum PageEvent {
     /// 按了「加入 App」。
     PickRequested,
+    /// 按了「加入網站」。
+    SiteRequested,
     Noticed(Notice),
 }
 
@@ -64,6 +66,7 @@ pub struct GroupsPage {
     shown_group: Option<String>,
     rows: Vec<Row>,
     add_app: FocusHandle,
+    add_site: FocusHandle,
     item_scroll: ScrollHandle,
     /// 拖曳中：從第幾列、要放到哪個空隙。
     pub drag: Option<(usize, usize)>,
@@ -98,6 +101,7 @@ impl GroupsPage {
             shown_group: None,
             rows: Vec::new(),
             add_app: cx.focus_handle(),
+            add_site: cx.focus_handle(),
             item_scroll: ScrollHandle::new(),
             drag: None,
             pointer: Point::default(),
@@ -120,6 +124,16 @@ impl GroupsPage {
         self.redraw(window, cx);
         if self.rows.len() < MAX_ITEMS {
             self.add_app.focus(window, cx);
+        } else {
+            self.focus_selected_group(window, cx);
+        }
+    }
+
+    /// 加入網站的面板關閉後也一樣，回到打開它的按鈕。
+    pub fn focus_after_adding_site(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.redraw(window, cx);
+        if self.rows.len() < MAX_ITEMS {
+            self.add_site.focus(window, cx);
         } else {
             self.focus_selected_group(window, cx);
         }
@@ -614,6 +628,14 @@ impl GroupsPage {
                     .label(texts.browse_files())
                     .disabled(full)
                     .on_click(cx.listener(|page, _, window, cx| page.browse(window, cx))),
+            )
+            .child(
+                Button::new("add-site")
+                    .outline()
+                    .track_focus(&self.add_site)
+                    .label(texts.add_site())
+                    .disabled(full)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::SiteRequested))),
             )
             .child(div().ml_auto().child(style::small_readable("app-count", note, cx)))
     }

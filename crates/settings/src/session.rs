@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -85,6 +85,16 @@ struct IconChange {
     item: Option<Item>,
     index: usize,
     import: Import,
+    /// 抓回來的網站圖示存成的暫存檔，用完要刪掉；這種圖示不能用時不提示。
+    fetched: Option<PathBuf>,
+}
+
+impl IconChange {
+    fn remove_fetched_file(&self) {
+        if let Some(file) = &self.fetched {
+            let _ = std::fs::remove_file(file);
+        }
+    }
 }
 
 pub struct Session {
@@ -364,6 +374,14 @@ impl Session {
         }
     }
 
+    /// 把網站加到指定的群組。有加進去時回它的位置與存下來的樣子；已經有了、放滿了或群組不在時是 None，原因已經通知。
+    pub fn add_site(&mut self, group: &str, site: &Item, cx: &mut Context<Self>) -> Option<(usize, Item)> {
+        let before = self.find(group)?.items.len();
+        self.add_to(group, std::slice::from_ref(site), cx);
+        let items = &self.find(group)?.items;
+        (items.len() > before).then(|| (before, items[before].clone()))
+    }
+
     pub fn rename_item(&mut self, index: usize, name: &str, cx: &mut Context<Self>) {
         if self.edit(|document, group| document.rename_item(group, index, name)) {
             self.edited(cx);
@@ -383,9 +401,27 @@ impl Session {
     /// 複製圖片時群組可能又改了，所以複製完再找一次位置；已經不在就不換。
     /// item 是 None 時換群組的圖示；index 是選檔案時 App 的位置。
     pub fn change_icon(&mut self, group: &str, item: Option<Item>, index: usize, file: &Path, cx: &mut Context<Self>) {
+        self.import_icon(group, item, index, file, false, cx);
+    }
+
+    /// 網站的圖示抓回來了：file 是暫存檔，這裡用完會刪掉。和使用者自己選圖片走同一條路，但不能用時不提示。
+    /// 等待時使用者已經自己選了圖片，或那一項已經不在，就不換。
+    pub fn use_site_icon(&mut self, group: &str, item: Item, index: usize, file: &Path, cx: &mut Context<Self>) {
+        let now = self.find(group).and_then(|group| group.items.iter().find(|now| now.target == item.target));
+        let has_none = now.is_some_and(|now| now.icon.is_none());
+        let is_changing = self.icon_changes.iter().any(|c| c.group == group && c.item.as_ref().is_some_and(|i| i.target == item.target));
+        if self.closed || !has_none || is_changing {
+            let _ = std::fs::remove_file(file);
+            return;
+        }
+        self.import_icon(group, Some(item), index, file, true, cx);
+    }
+
+    fn import_icon(&mut self, group: &str, item: Option<Item>, index: usize, file: &Path, fetched: bool, cx: &mut Context<Self>) {
         self.icon_number += 1;
         let (number, (import, copied)) = (self.icon_number, self.shortcuts.import_icon(file));
-        self.icon_changes.push(IconChange { number, group: group.into(), item, index, import });
+        let fetched = fetched.then(|| file.to_path_buf());
+        self.icon_changes.push(IconChange { number, group: group.into(), item, index, import, fetched });
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         cx.spawn(async move |this, cx| {
             let _ = copied.await;
@@ -393,6 +429,7 @@ impl Session {
                 // 關閉視窗時已經先換好，或是後來按了恢復，就不在清單裡了。
                 let Some(at) = session.icon_changes.iter().position(|change| change.number == number) else { return };
                 let change = session.icon_changes.remove(at);
+                change.remove_fetched_file();
                 if session.closed {
                     return;
                 }
@@ -402,7 +439,9 @@ impl Session {
                         if let Some(Err(error)) = result {
                             error_log::write(error);
                         }
-                        session.notify(Texts::current().icon_not_changed(&name), cx);
+                        if change.fetched.is_none() {
+                            session.notify(Texts::current().icon_not_changed(&name), cx);
+                        }
                     }
                 }
             });
@@ -414,7 +453,11 @@ impl Session {
     pub fn finish_icon_changes(&mut self, cx: &mut Context<Self>) {
         let started = Instant::now();
         for change in std::mem::take(&mut self.icon_changes) {
-            match change.import.take(left(ICON_TIMEOUT, started)) {
+            let result = change.import.take(left(ICON_TIMEOUT, started));
+            if result.is_some() {
+                change.remove_fetched_file();
+            }
+            match result {
                 Some(Ok(icon)) => self.set_icon(&change.group, change.item.as_ref(), change.index, Some(&icon), cx),
                 Some(Err(error)) => error_log::write(error),
                 // 視窗可能因為沒有存成而留著，複製好時再換。
@@ -427,7 +470,9 @@ impl Session {
     /// 恢復原本的圖示；參數和 change_icon 相同。
     pub fn restore_icon(&mut self, group: &str, item: Option<&Item>, index: usize, cx: &mut Context<Self>) {
         // 還在複製的圖片不能在恢復之後又換上。
-        self.icon_changes.retain(|c| c.group != group || c.item.as_ref().map(|i| &i.target) != item.map(|i| &i.target));
+        let is_other = |c: &IconChange| c.group != group || c.item.as_ref().map(|i| &i.target) != item.map(|i| &i.target);
+        self.icon_changes.iter().filter(|c| !is_other(c)).for_each(IconChange::remove_fetched_file);
+        self.icon_changes.retain(is_other);
         self.set_icon(group, item, index, None, cx);
     }
 
