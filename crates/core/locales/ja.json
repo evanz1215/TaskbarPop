@@ -167,6 +167,7 @@
   "shortcutNameTaken": "「{path}」には既に別のショートカットがあるため、置き換えませんでした。",
   "backupFailed": "バックアップに失敗しました。{reason}",
   "running": "実行中",
+  "runningWindows": "実行中、ウィンドウ {count} 個",
   "openNewWindow": "新しいウィンドウを開く",
   "openNewWindowKeys": "Shift + クリック",
   "openNewWindowHint": "Shift + クリックで新しいウィンドウ",

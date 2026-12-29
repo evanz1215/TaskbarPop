@@ -167,6 +167,7 @@
   "shortcutNameTaken": "Ya existe otro acceso directo en “{path}”, así que no se reemplazó.",
   "backupFailed": "No se pudo hacer la copia de seguridad. {reason}",
   "running": "En ejecución",
+  "runningWindows": "En ejecución, {count} ventana | En ejecución, {count} ventanas",
   "openNewWindow": "Abrir ventana nueva",
   "openNewWindowKeys": "Mayús + clic",
   "openNewWindowHint": "Mayús + clic: ventana nueva",

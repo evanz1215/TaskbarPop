@@ -19,6 +19,10 @@ const HOVER_ZOOM: f64 = 1.12;
 const ZOOM_SECONDS: f64 = 0.12;
 const HINT_DELAY: f64 = 0.5;
 const DOT_RADIUS: f64 = 2.0;
+/// 相鄰兩個小點的中心相隔多遠。
+const DOT_SPACING: f64 = 6.0;
+/// 視窗再多也只畫這麼多個小點。
+const MOST_DOTS: usize = 3;
 const RING_WIDTH: f64 = 2.0;
 /// 名稱和項目之間的距離。
 const TAG_GAP: f64 = 4.0;
@@ -45,7 +49,8 @@ struct Sprite {
     palette: Palette,
     icon: Bitmap,
     back: Arc<Back>,
-    running: bool,
+    /// 開著幾個視窗；0 是沒有開著。
+    windows: usize,
     hovered: bool,
     zoom: f64,
     zoom_from: f64,
@@ -97,7 +102,7 @@ impl View {
             palette: theme.palette_for(icon.pale),
             icon: parts::icon(&icon.image, style, scale),
             back: backs[icon.pale as usize].clone().expect("made for every tone in use"),
-            running: false,
+            windows: 0,
             hovered: false,
             zoom: 1.0,
             zoom_from: 1.0,
@@ -140,7 +145,12 @@ impl View {
     }
 
     pub fn is_running(&self, index: usize) -> bool {
-        self.sprites[index].running
+        self.sprites[index].windows > 0
+    }
+
+    /// 這個項目開著幾個視窗。
+    pub fn windows(&self, index: usize) -> usize {
+        self.sprites[index].windows
     }
 
     /// 用鍵盤操作時才顯示焦點框。
@@ -243,11 +253,12 @@ impl View {
         self.update_name();
     }
 
-    /// 開著的 App 下方畫小點，輔助工具也讀得到。展開後才知道結果，所以隨時可以改。
-    pub fn set_running(&mut self, running: &[bool], now: f64) {
-        for (sprite, &running) in self.sprites.iter_mut().zip(running) {
-            if sprite.running != running {
-                sprite.running = running;
+    /// 開著的 App 下方畫小點，幾個視窗就幾個，最多 MOST_DOTS 個；輔助工具也讀得到。windows 是每個項目的視窗數量，0 是沒有開著。
+    /// 展開後才知道結果，所以隨時可以改。
+    pub fn set_running(&mut self, windows: &[usize], now: f64) {
+        for (sprite, &windows) in self.sprites.iter_mut().zip(windows) {
+            if sprite.windows != windows {
+                sprite.windows = windows;
                 sprite.drawn = None;
             }
         }
@@ -259,7 +270,7 @@ impl View {
         let shown = self.hint.image.is_some();
         let wanted = self.click_switches
             && now - self.hovered_since >= HINT_DELAY
-            && self.hovered.is_some_and(|i| self.sprites[i].running);
+            && self.hovered.is_some_and(|i| self.sprites[i].windows > 0);
         if wanted == shown {
             return false;
         }
@@ -370,8 +381,11 @@ impl Sprite {
             }
             let corner = middle - self.icon.width as f64 * self.zoom / 2.0;
             canvas.draw(&self.icon, corner, corner, self.zoom, 1.0);
-            if self.running {
-                canvas.disc(middle, middle + (self.back.dot * scale).round(), DOT_RADIUS * scale, accent);
+            // 多個小點以一個小點的位置為中心左右排開。
+            let dots = self.windows.min(MOST_DOTS);
+            for dot in 0..dots {
+                let aside = ((dot as f64 - (dots - 1) as f64 / 2.0) * DOT_SPACING * scale).round();
+                canvas.disc(middle + aside, middle + (self.back.dot * scale).round(), DOT_RADIUS * scale, accent);
             }
             if ring {
                 canvas.ring(middle, middle, self.back.ring * scale, RING_WIDTH * scale, accent);
@@ -523,8 +537,8 @@ pub(crate) mod tests {
                 let offset = if style == Style::Bare { 26 } else { 21 };
                 let before = draw(&mut view);
                 for i in 0..3 {
-                    let mut running = [false; 3];
-                    running[i] = true;
+                    let mut running = [0; 3];
+                    running[i] = 1;
                     view.set_running(&running, 0.0);
                     let after = draw(&mut view);
                     assert_color!(at(&view, &after, i, 0, offset), ACCENT);
@@ -539,9 +553,44 @@ pub(crate) mod tests {
                         let plate = if light && i != 1 { LIGHT } else { DARK };
                         changed.iter().for_each(|&(x, y)| { assert_color!(at(&view, &before, i, x, y), plate); });
                     }
-                    view.set_running(&[false; 3], 0.0);
+                    view.set_running(&[0; 3], 0.0);
                     assert!(draw(&mut view) == before);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn apps_with_more_windows_get_up_to_three_dots_side_by_side() {
+        for &style in Style::ALL {
+            for light in [false, true] {
+                let mut view = create(style, light);
+                let offset = if style == Style::Bare { 26 } else { 21 };
+                let before = draw(&mut view);
+                // 視窗數量與每個小點的中心離原本的位置多遠。
+                for (windows, centers) in [(0, vec![]), (1, vec![0]), (2, vec![-3, 3]), (3, vec![-6, 0, 6]), (5, vec![-6, 0, 6])] {
+                    for i in 0..3 {
+                        let mut running = [0; 3];
+                        running[i] = windows;
+                        view.set_running(&running, 0.0);
+                        assert_eq!(view.windows(i), windows);
+                        let after = draw(&mut view);
+                        let center = view.frame.centers[i];
+                        let changed: Vec<(i32, i32)> = (0..before.pixels.len())
+                            .filter(|&p| before.pixels[p] != after.pixels[p])
+                            .map(|p| ((p % before.width) as i32 - center.x as i32, (p / before.width) as i32 - center.y as i32))
+                            .collect();
+                        let dots: Vec<(i32, i32)> = (offset - 2..offset + 2)
+                            .flat_map(|y| centers.iter().flat_map(move |&middle| (middle - 2..middle + 2).map(move |x| (x, y))))
+                            .collect();
+                        assert_eq!(changed, dots, "{style:?} {light} {windows} {i}");
+                        for &middle in &centers {
+                            assert_color!(at(&view, &after, i, middle, offset), ACCENT);
+                        }
+                    }
+                }
+                view.set_running(&[0; 3], 0.0);
+                assert!(draw(&mut view) == before);
             }
         }
     }
@@ -651,7 +700,7 @@ pub(crate) mod tests {
         let items: Vec<Item> = (0..count).map(|i| Item::app(if i == 0 { LONG_NAME } else { "App" }, "x")).collect();
         let icons = vec![icon(RED); count];
         let mut view = View::new(&items, &icons, &Settings::default(), Theme { light: false, accent: ACCENT }, frame, false);
-        view.set_running(&vec![true; count], 0.0);
+        view.set_running(&vec![1; count], 0.0);
         view
     }
 
@@ -703,7 +752,7 @@ pub(crate) mod tests {
         view.hover(Some(0), 1.0);
         assert!(!view.update_hint(2.0));
         // 小點可能比停留還晚到。
-        view.set_running(&[true, false, false], 2.0);
+        view.set_running(&[1, 0, 0], 2.0);
         assert!(view.tags()[1].is_some());
         view.hover(Some(1), 3.0);
         assert!(view.tags()[1].is_none() && !view.update_hint(4.0));
@@ -714,7 +763,7 @@ pub(crate) mod tests {
 
         let mut view = create(Style::Circle, false);
         view.click_switches = false;
-        view.set_running(&[true; 3], 0.0);
+        view.set_running(&[1; 3], 0.0);
         view.hover(Some(0), 1.0);
         assert!(!view.update_hint(2.0));
     }
@@ -744,7 +793,7 @@ pub(crate) mod tests {
                     let icons: Vec<_> = (0..count).map(|i| icon(colors[i % 5])).collect();
                     let settings = Settings { style, ..Default::default() };
                     let mut view = View::new(&items, &icons, &settings, Theme { light, accent: ACCENT }, &frame, false);
-                    view.set_running(&(0..count).map(|i| i % 2 == 0).collect::<Vec<_>>(), 0.0);
+                    view.set_running(&(0..count).map(|i| usize::from(i % 2 == 0)).collect::<Vec<_>>(), 0.0);
                     view.hover(Some(2), 0.0);
                     view.update_hint(1.0);
                     let mut image = Bitmap::new(frame.pixels.width as usize, frame.pixels.height as usize);

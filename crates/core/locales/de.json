@@ -167,6 +167,7 @@
   "shortcutNameTaken": "Unter „{path}“ ist bereits eine andere Verknüpfung vorhanden, daher wurde sie nicht ersetzt.",
   "backupFailed": "Sicherung fehlgeschlagen. {reason}",
   "running": "Wird ausgeführt",
+  "runningWindows": "Wird ausgeführt, {count} Fenster",
   "openNewWindow": "Neues Fenster öffnen",
   "openNewWindowKeys": "Umschalt + Klick",
   "openNewWindowHint": "Umschalt + Klick: neues Fenster",

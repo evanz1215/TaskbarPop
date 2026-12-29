@@ -229,11 +229,11 @@ impl FanWindow {
     fn state(&self) -> automation::State {
         let pixels = self.fan.frame.pixels;
         let (left, top) = (pixels.x as f64, pixels.y as f64);
-        let running = Texts::current().running();
+        let texts = Texts::current();
         let view = &self.fan.view;
         let items = self.fan.group.items.iter().enumerate().map(|(index, item)| {
             let (x, y, side) = view.area(index);
-            let status = if view.is_running(index) { running.clone() } else { String::new() };
+            let status = status(texts, view.windows(index));
             automation::Item { name: item.name.clone(), area: [left + x, top + y, side, side], status }
         });
         let hint = view.hint_text().zip(view.tags()[1]).map(|(text, (x, y, width, height))| automation::Hint {
@@ -435,5 +435,35 @@ impl Drop for FanWindow {
     fn drop(&mut self) {
         self.save_traces();
         let _ = unsafe { DestroyWindow(self.window) };
+    }
+}
+
+/// 給輔助工具讀的狀態：沒有開著是空的，兩個以上的視窗連數量一起說。
+fn status(texts: Texts, windows: usize) -> String {
+    match windows {
+        0 => String::new(),
+        1 => texts.running(),
+        more => texts.running_windows(more.min(i32::MAX as usize) as i32),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taskbarpop_core::language::Language;
+
+    #[test]
+    fn status_tells_how_many_windows_are_open() {
+        let texts = Texts(Language::ZhHant);
+        let said = [0, 1, 2, 3, 12].map(|windows| status(texts, windows));
+        assert_eq!(said, ["", "執行中", "執行中，2 個視窗", "執行中，3 個視窗", "執行中，12 個視窗"]);
+        assert_eq!(status(Texts(Language::En), 3), "Running, 3 windows");
+        // 每種語言都有自己的這一句：以「執行中」開頭，後面帶數量。
+        for language in Language::ALL {
+            let texts = Texts(language);
+            let (one, three) = (status(texts, 1), status(texts, 3));
+            assert!(three.starts_with(&one) && three[one.len()..].contains('3'), "{language:?}：{three}");
+            assert!(language == Language::En || three != status(Texts(Language::En), 3), "{language:?}：{three}");
+        }
     }
 }

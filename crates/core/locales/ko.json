@@ -167,6 +167,7 @@
   "shortcutNameTaken": "“{path}”에 이미 다른 바로 가기가 있어서 덮어쓰지 않았습니다.",
   "backupFailed": "백업하지 못했습니다. {reason}",
   "running": "실행 중",
+  "runningWindows": "실행 중, 창 {count}개",
   "openNewWindow": "새 창 열기",
   "openNewWindowKeys": "Shift + 클릭",
   "openNewWindowHint": "Shift + 클릭: 새 창 열기",

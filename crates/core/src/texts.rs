@@ -562,6 +562,10 @@ impl Texts {
     pub fn running(self) -> String {
         self.say("running", &[], None)
     }
+    /// 兩個以上的視窗才用這一句。
+    pub fn running_windows(self, count: i32) -> String {
+        self.say("runningWindows", &[("count", &count)], Some(count))
+    }
 
     // 再開一個開著的 App
     pub fn open_new_window(self) -> String {

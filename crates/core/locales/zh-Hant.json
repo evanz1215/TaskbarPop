@@ -167,6 +167,7 @@
   "shortcutNameTaken": "「{path}」已經有別的捷徑，沒有覆寫。",
   "backupFailed": "備份失敗，{reason}",
   "running": "執行中",
+  "runningWindows": "執行中，{count} 個視窗",
   "openNewWindow": "開新視窗",
   "openNewWindowKeys": "Shift + 點選",
   "openNewWindowHint": "按住 Shift 點可開新視窗",
