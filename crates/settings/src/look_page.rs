@@ -36,9 +36,18 @@ pub struct LookPage {
 
 impl EventEmitter<Notice> for LookPage {}
 
-/// 只有這一頁會用到的設定；換語言或改了點開著的 App 時要做什麼都不會變，預覽才不會重畫或重播。
+/// 只有這一頁會用到的設定；換語言、改了點開著的 App 時要做什麼或展開後的顯示選項都不會變，預覽才不會重畫或重播。
 fn only_look(settings: Settings) -> Settings {
-    Settings { language: LanguageChoice::System, when_running: WhenRunning::Switch, auto_update: Default::default(), ..settings }
+    Settings {
+        language: LanguageChoice::System,
+        when_running: WhenRunning::Switch,
+        auto_update: Default::default(),
+        collapse_on_leave: Default::default(),
+        show_names: Default::default(),
+        show_dots: Default::default(),
+        show_hint: Default::default(),
+        ..settings
+    }
 }
 
 impl LookPage {

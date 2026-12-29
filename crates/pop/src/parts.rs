@@ -71,13 +71,13 @@ pub fn plate(frame: &Frame, palette: &Palette) -> Bitmap {
         _ => None,
     };
     // 先畫完所有的邊再畫底，兩圈才會連成一片。
-    for (color, more) in [(palette.edge, 1.0), (palette.plate, 0.0)] {
+    for (color, more) in [(palette.edge, PLATE_EDGE), (palette.plate, 0.0)] {
         for arc in &frame.arcs {
             draw_arc(&mut canvas, arc, color, PLATE_WIDTH + 2.0 * more, scale, true);
         }
         if let Some(arc) = between {
-            // 平頭沒有往外多出來的部分，兩端各縮 1 才看得到邊。
-            let cut = (1.0 - more) / arc.radius;
+            // 平頭沒有往外多出來的部分，兩端各縮一個邊寬才看得到邊。
+            let cut = (PLATE_EDGE - more) / arc.radius;
             let arc = Arc { start: arc.start + cut, end: arc.end - cut, ..arc };
             draw_arc(&mut canvas, &arc, color, BETWEEN_WIDTH + 2.0 * more, scale, false);
         }

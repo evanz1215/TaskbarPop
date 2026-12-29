@@ -426,6 +426,30 @@ impl Texts {
     pub fn switch_to_open_windows_hint(self) -> String {
         self.say("switchToOpenWindowsHint", &[], None)
     }
+    pub fn collapse_on_leave(self) -> String {
+        self.say("collapseOnLeave", &[], None)
+    }
+    pub fn collapse_on_leave_hint(self) -> String {
+        self.say("collapseOnLeaveHint", &[], None)
+    }
+    pub fn show_names(self) -> String {
+        self.say("showNames", &[], None)
+    }
+    pub fn show_names_hint(self) -> String {
+        self.say("showNamesHint", &[], None)
+    }
+    pub fn show_dots(self) -> String {
+        self.say("showDots", &[], None)
+    }
+    pub fn show_dots_hint(self) -> String {
+        self.say("showDotsHint", &[], None)
+    }
+    pub fn show_hint(self) -> String {
+        self.say("showHint", &[], None)
+    }
+    pub fn show_hint_hint(self) -> String {
+        self.say("showHintHint", &[], None)
+    }
     pub fn on(self) -> String {
         self.say("on", &[], None)
     }

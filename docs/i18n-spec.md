@@ -58,7 +58,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 
 這些詞不能換成別的。
 
-整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、Undo、Cancel、SettingsCommand、ExitCommand、布局與它的兩個選項、三種風格、三種手感、ThemeLight、ThemeDark、Running、OpenNewWindow、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar 依文法變化或組成複合字，由翻譯審查確認。
+整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、Undo、Cancel、SettingsCommand、ExitCommand、布局與它的兩個選項、三種風格、三種手感、ThemeLight、ThemeDark、Running、OpenNewWindow、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar、dot 依文法變化或組成複合字，由翻譯審查確認。
 
 | 英文 | 简体中文 | 日本語 | 한국어 | Español | Português (Brasil) | Français | Deutsch |
 |---|---|---|---|---|---|---|---|
@@ -68,6 +68,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 | group / app | 分组／应用 | グループ／アプリ | 그룹／앱 | grupo／aplicación | grupo／aplicativo | groupe／application | Gruppe／App |
 | Groups／Appearance／General | 分组／外观／常规 | グループ／外観／全般 | 그룹／모양／일반 | Grupos／Apariencia／General | Grupos／Aparência／Geral | Groupes／Apparence／Général | Gruppen／Darstellung／Allgemein |
 | shortcut | 快捷方式 | ショートカット | 바로 가기 | acceso directo | atalho | raccourci | Verknüpfung |
+| dot（執行中的 App 下方） | 小圆点 | 点 | 점 | punto | ponto | point | Punkt |
 | taskbar | 任务栏 | タスク バー | 작업 표시줄 | barra de tareas | barra de tarefas | barre des tâches | Taskleiste |
 | Pin to taskbar | 固定到任务栏 | タスク バーにピン留めする | 작업 표시줄에 고정 | Anclar a la barra de tareas | Fixar na barra de tarefas | Épingler à la barre des tâches | An Taskleiste anheften |
 | Unpin from taskbar | 从任务栏取消固定 | タスク バーからピン留めを外す | （不引用） | Desanclar de la barra de tareas | Desafixar da barra de tarefas | （不引用） | Von Taskleiste lösen |
@@ -89,7 +90,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 - 引號：简体中文 “ ”、日本語 「 」、한국어 “ ”、Español “ ”、Português “ ”、Français « »（內側用不換行空格 U+00A0）、Deutsch „ “。法文的 : ; ? ! % 前面也用 U+00A0；Español 與 Deutsch 的 % 前面用一般空格，其他語言不空格。省略號一律 …。中文與日文的冒號用全形。
 - 語氣：简体中文不用「您」；日本語句子用です・ます，按鈕與標題用名詞或動詞原形；한국어句子用 합니다 體；Español 用 tú 的命令式；Português 用 você 的命令式；Français 用 vous，按鈕用原形動詞；Deutsch 句子用 Sie，按鈕用原形動詞。
 - 數量：西、葡、法、德的 1 用單數（aplicación、aplicativo、application、App），其他數字用複數；法文的 0 也用單數。中、日、韓不分。相關的動詞與形容詞也要一致。
-- 提到別的按鈕時，要和那個按鈕的文字完全相同（例如 AppNotFound 裡的 BrowseFiles、EmptyGroupHint 裡的 AddApps、NoGroups 裡的 NewGroup、NoGroupsInstalled 裡的 SettingsTitle）。
+- 提到別的按鈕時，要和那個按鈕的文字完全相同（例如 AppNotFound 裡的 BrowseFiles、EmptyGroupHint 裡的 AddApps、NoGroups 裡的 NewGroup、NoGroupsInstalled 裡的 SettingsTitle、ShowDotsHint 裡的 SwitchToOpenWindows）。
 - groups.json、appId、path、id、UTF-8、\\u、TaskbarPop、Windows 不翻譯。Shift 鍵照當地鍵盤的寫法：Español 用 Mayús、Français 用 Maj、Deutsch 用 Umschalt，其他用 Shift。Deutsch 說明文字裡的 id 寫成 ID。
 - 說明群組 id 的規則時，西、葡、法、德要寫明不含重音字母（a-z）。
 - English：引號用 “ ”，省略號用 …，數量 1 用單數（`1 app`、`1 app wasn’t added`），Windows 的指令名稱用 Pin to taskbar、Unpin from taskbar。CannotOpenShortcutsFolder 裡的捷徑資料夾不加引號：Couldn’t open the shortcuts folder。

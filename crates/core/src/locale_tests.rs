@@ -176,6 +176,7 @@ fn buttons_are_mentioned_by_their_own_text() {
             ("next", "putOnTaskbarDirectlyHint"),
             ("putOnTaskbar", "putOnTaskbarDirectlyHint"),
             ("openFolder", "notPinnedOpenFolder"),
+            ("switchToOpenWindows", "showDotsHint"),
         ] {
             assert!(texts[sentence].contains(&quoted(language, &texts[button])), "{language:?} {sentence}：{}", texts[sentence]);
         }
@@ -185,7 +186,7 @@ fn buttons_are_mentioned_by_their_own_text() {
             Language::De => "Umschalt",
             _ => "Shift",
         };
-        for sentence in ["groupShortcutsHint", "pinFromFolderHint", "switchToOpenWindowsHint", "openNewWindowKeys", "openNewWindowHint"] {
+        for sentence in ["groupShortcutsHint", "pinFromFolderHint", "switchToOpenWindowsHint", "showHintHint", "openNewWindowKeys", "openNewWindowHint"] {
             assert!(texts[sentence].contains(key), "{language:?} {sentence}");
             assert!(key == "Shift" || !texts[sentence].contains("Shift"), "{language:?} {sentence}");
         }

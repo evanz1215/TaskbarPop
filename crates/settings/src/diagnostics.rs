@@ -213,6 +213,7 @@ mod tests {
             language: LanguageChoice::System,
             when_running: WhenRunning::Switch,
             auto_update: AutoUpdate::Off,
+            ..Default::default()
         }
     }
 
