@@ -194,6 +194,21 @@ impl Texts {
     pub fn not_all_added(self, max: i32, left: i32) -> String {
         self.say("notAllAdded", &[("max", &max), ("left", &left)], Some(left))
     }
+    pub fn not_found(self) -> String {
+        self.say("notFound", &[], None)
+    }
+    pub fn original_location(self, path: &str) -> String {
+        self.say("originalLocation", &[("path", &path)], None)
+    }
+    pub fn relocate(self) -> String {
+        self.say("relocate", &[], None)
+    }
+    pub fn relocate_item(self, app: &str) -> String {
+        self.say("relocateItem", &[("app", &app)], None)
+    }
+    pub fn has_missing_items(self) -> String {
+        self.say("hasMissingItems", &[], None)
+    }
 
     // 加入 App 的面板
     pub fn add_apps_to(self, group: &str) -> String {

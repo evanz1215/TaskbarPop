@@ -18,6 +18,8 @@ use taskbarpop_core::request::Request;
 use taskbarpop_core::settings::{self, Settings, Style, Theme, WhenRunning};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::auto_start::AutoStart;
+use taskbarpop_shell::com::in_sta;
+use taskbarpop_shell::presence::{self, Presence};
 use taskbarpop_shell::taskbar::PinState;
 
 use crate::name_box::NameBox;
@@ -52,6 +54,8 @@ struct Calls {
     fetched: RefCell<Vec<String>>,
     /// 還沒回來的網站圖示；沒有準備時是馬上回答抓不到。
     site_icons: RefCell<VecDeque<futures::channel::oneshot::Receiver<Option<PathBuf>>>>,
+    /// 真的去看項目的檔案在不在；平常當成都在。
+    checks_presence: Cell<bool>,
 }
 
 struct Ui {
@@ -237,6 +241,13 @@ impl Ui {
         self.see(|view, cx| view.look_page.read(cx).preview.read(cx).shown())
     }
 
+    /// 視窗回到前面時做的事：看群組檔案有沒有變，再查一次項目還在不在。
+    fn come_back(&mut self) {
+        let session = self.see(|view, _| view.session.clone());
+        self.act(|_, cx| session.update(cx, |session, cx| session.check_file(cx)));
+        self.settle();
+    }
+
     fn stages(&mut self) -> Vec<PinStage> {
         self.see(|view, cx| view.welcome.as_ref().unwrap().read(cx).entries.iter().map(|entry| entry.stage).collect())
     }
@@ -247,7 +258,7 @@ impl Ui {
 }
 
 fn outside(calls: &Rc<Calls>) -> Outside {
-    let [a, b, c, d, e, f] = std::array::from_fn(|_| calls.clone());
+    let [a, b, c, d, e, f, g] = std::array::from_fn(|_| calls.clone());
     Outside {
         choose: Rc::new(move |what, _, cx| {
             a.asked.borrow_mut().push(what);
@@ -272,6 +283,10 @@ fn outside(calls: &Rc<Calls>) -> Outside {
                 Some(answer) => cx.background_spawn(async move { answer.await.ok().flatten() }),
                 None => Task::ready(None),
             }
+        }),
+        check_presence: Rc::new(move |targets, _| {
+            let real = g.checks_presence.get();
+            Task::ready(if real { in_sta(|| presence::check_all(&targets)) } else { vec![Presence::Present; targets.len()] })
         }),
     }
 }
@@ -742,6 +757,74 @@ fn chosen_picture_is_used_for_the_site_without_going_online(cx: &mut TestAppCont
     assert_eq!(*ui.calls.fetched.borrow(), [""; 0]);
     assert!(second.exists());
     assert_eq!(ui.notice(), None);
+}
+
+/// 項目指到暫存資料夾裡真的檔案，存在檢查也用真的：「開發」有甲、乙，「通訊」有丁，檔案都在。回傳甲、乙的檔案。
+fn ui_with_real_files(cx: &mut TestAppContext) -> (Ui, PathBuf, PathBuf) {
+    let mut files = Vec::new();
+    let ui = Ui::with(cx, None, false, |bench, calls| {
+        calls.checks_presence.set(true);
+        files = ["a.exe", "b.exe", "d.exe"].map(|name| bench.home.0.file(name)).to_vec();
+        files.iter().for_each(|file| std::fs::write(file, "").unwrap());
+        let path = |at: usize| files[at].to_str().unwrap().replace('\\', "\\\\");
+        let groups = format!(
+            r#"{{ "groups": [
+              {{ "id": "dev", "name": "開發", "items": [ {{ "name": "甲", "path": "{}" }}, {{ "name": "乙", "path": "{}" }} ] }},
+              {{ "id": "chat", "name": "通訊", "items": [ {{ "name": "丁", "path": "{}" }} ] }} ] }}"#,
+            path(0),
+            path(1),
+            path(2)
+        );
+        std::fs::write(&bench.files.groups, groups).unwrap();
+    });
+    (ui, files[0].clone(), files[1].clone())
+}
+
+#[gpui_kit::test]
+fn missing_items_are_marked_until_the_file_is_back(cx: &mut TestAppContext) {
+    let (mut ui, a, _) = ui_with_real_files(cx);
+    assert!(!ui.has(("missing", 0usize)) && !ui.has(("relocate", 0usize)) && !ui.has(("group-missing", 0usize)));
+    assert_eq!(ui.find(("group", 0usize)).description(), Some("2 個 App"));
+
+    std::fs::remove_file(&a).unwrap();
+    ui.come_back();
+    let mark = ui.find(("missing", 0usize));
+    assert_eq!(mark.value(), Some("找不到"));
+    assert_eq!(mark.description(), Some(format!("原本的位置：{}", a.to_str().unwrap()).as_str()));
+    assert_eq!(ui.find(("relocate", 0usize)).label(), Some("重新指定「甲」的位置"));
+    assert!(!ui.has(("missing", 1usize)) && !ui.has(("relocate", 1usize)));
+    // 左邊的清單只有那一組有標記。
+    assert_eq!(ui.find(("group-missing", 0usize)).value(), Some("有找不到的項目"));
+    assert_eq!(ui.find(("group", 0usize)).description(), Some("2 個 App, 有找不到的項目"));
+    assert!(!ui.has(("group-missing", 1usize)));
+    assert_eq!(ui.find(("group", 1usize)).description(), Some("1 個 App"));
+
+    std::fs::write(&a, "").unwrap();
+    ui.come_back();
+    assert!(!ui.has(("missing", 0usize)) && !ui.has(("relocate", 0usize)) && !ui.has(("group-missing", 0usize)));
+    assert_eq!(ui.find(("group", 0usize)).description(), Some("2 個 App"));
+    assert_eq!(ui.notice(), None);
+}
+
+#[gpui_kit::test]
+fn missing_item_can_be_pointed_at_another_file(cx: &mut TestAppContext) {
+    let (mut ui, a, b) = ui_with_real_files(cx);
+    std::fs::remove_file(&a).unwrap();
+    ui.come_back();
+    let new = ui.bench.home.0.file("新的.exe");
+    std::fs::write(&new, "").unwrap();
+    // 群組裡已經有的不能選。
+    ui.calls.chosen.borrow_mut().extend([vec![b.clone()], vec![new.clone()]]);
+    ui.click(("relocate", 0usize));
+    assert_eq!(ui.notice(), Some("這些已經在群組裡了。".to_string()));
+    assert_eq!(ui.saved()[0].items[0], Item::path("甲", a.to_str().unwrap()));
+    assert!(ui.has(("missing", 0usize)));
+
+    ui.click(("relocate", 0usize));
+    let items = ui.saved()[0].items.clone();
+    assert_eq!(items, [Item::path("甲", new.to_str().unwrap()), Item::path("乙", b.to_str().unwrap())]);
+    assert!(!ui.has(("missing", 0usize)) && !ui.has(("relocate", 0usize)) && !ui.has(("group-missing", 0usize)));
+    assert_eq!(*ui.calls.asked.borrow(), [Choose::Target, Choose::Target]);
 }
 
 /* ---------- 外觀頁 ---------- */

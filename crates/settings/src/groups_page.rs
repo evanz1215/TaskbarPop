@@ -10,10 +10,11 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use taskbarpop_core::config::{Group, Item};
+use taskbarpop_core::config::{Group, Item, Target};
 use taskbarpop_core::document::MAX_GROUP_NAME_LENGTH;
 use taskbarpop_core::layout::MAX_ITEMS;
 use taskbarpop_core::texts::Texts;
@@ -29,6 +30,8 @@ use crate::style::{self, Colors, glyph, glyph_text, icon_button, small};
 const ROW_HEIGHT: f32 = 42.;
 const SCROLL_EDGE: f32 = 24.;
 const SCROLL_STEP: f32 = 16.;
+/// 三角形裡有驚嘆號。
+const WARNING: char = '\u{E7BA}';
 
 pub enum PageEvent {
     /// 按了「加入 App」。
@@ -92,6 +95,9 @@ impl GroupsPage {
         })
         .detach();
         cx.observe(&icons, |_, _, cx| cx.notify()).detach();
+        // 找不到的項目由 Session 記著，怎麼檢查則和其他對外的事一樣由 outside 決定。
+        let check = outside.check_presence.clone();
+        session.update(cx, |session, cx| session.use_presence_check(check, cx));
         let mut page = Self {
             session,
             icons,
@@ -294,6 +300,11 @@ impl GroupsPage {
         self.choose(Choose::Image, window, cx, move |session, files, cx| session.change_icon(&group, item, at, &files[0], cx));
     }
 
+    /// 請使用者選一個檔案，讓找不到的那一項改指到它。
+    fn relocate(&mut self, group: String, item: Item, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose(Choose::Target, window, cx, move |session, files, cx| session.relocate_item(&group, &item, at, &files[0], cx));
+    }
+
     /* ---------- 調整順序 ---------- */
 
     fn move_item(&mut self, from: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -400,6 +411,7 @@ impl GroupsPage {
         let texts = Texts::current();
         let session = self.session.read(cx);
         let (groups, selected) = (session.groups().clone(), session.selected_id().map(str::to_string));
+        let missing: Vec<bool> = groups.iter().map(|group| session.has_missing(group)).collect();
         let count = groups.len();
         // 資料變了到收到通知之間也可能重畫。
         let focus: Vec<_> = groups
@@ -415,8 +427,22 @@ impl GroupsPage {
                 let (id, groups) = (group.id.clone(), groups.clone());
                 let colors = Colors::of(cx);
                 let row = style::option(("group", at), group.name.clone(), at, count, is_selected, &focus[at], cx);
+                let note = texts.has_missing_items();
+                let description = if missing[at] { format!("{apps}, {note}") } else { apps.clone() };
+                let mark = missing[at].then(|| {
+                    let tip = note.clone();
+                    div()
+                        .id(("group-missing", at))
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_value(note)
+                        .flex_none()
+                        .text_color(cx.theme().danger)
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                        .child(glyph(WARNING))
+                });
                 style::on_press(row, cx.listener(move |page, _, window, cx| page.select_group(&id, window, cx)))
-                    .aria_description(apps.clone())
+                    .aria_description(description)
                     .relative()
                     .flex()
                     .items_center()
@@ -442,6 +468,7 @@ impl GroupsPage {
                             .child(div().font_weight(FontWeight::SEMIBOLD).line_height(px(21.)).truncate().child(group.name.clone()))
                             .child(small(apps, cx)),
                     )
+                    .children(mark)
             })
             .collect();
         let list = div().id("groups").role(Role::ListBox).aria_label(texts.groups_page()).children(rows);
@@ -527,7 +554,7 @@ impl GroupsPage {
             .hover(move |style| style.bg(colors.hover).text_color(colors.text))
             .tooltip({
                 let text = texts.drag_to_reorder();
-                move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+                move |window, cx| Tooltip::new(text.clone()).build(window, cx)
             })
             .on_key_down(cx.listener(move |page, event, window, cx| page.on_grip_key(at, event, window, cx)))
             .on_drag(DraggedRow(at), |row, _, _, cx| cx.new(|_| row.clone()))
@@ -547,6 +574,37 @@ impl GroupsPage {
                 }));
             this.child(if on { button.primary() } else { button })
         });
+        let is_missing = self.session.read(cx).is_missing(item);
+        let missing = is_missing.then(|| {
+            let (Target::AppId(place) | Target::Path(place)) = &item.target;
+            let place = texts.original_location(place);
+            let tip = place.clone();
+            let mark = div()
+                .id(("missing", at))
+                .test_support()
+                .role(Role::Label)
+                .aria_value(texts.not_found())
+                .aria_description(place)
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .ml(px(8.))
+                .text_size(px(12.))
+                .text_color(cx.theme().danger)
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(glyph(WARNING))
+                .child(texts.not_found());
+            let (group_id, item) = (group.id.clone(), item.clone());
+            let relocate = Button::new(("relocate", at))
+                .outline()
+                .flex_none()
+                .ml(px(8.))
+                .accessibility_label(texts.relocate_item(&item.name))
+                .child(texts.relocate())
+                .on_click(cx.listener(move |page, _, window, cx| page.relocate(group_id.clone(), item.clone(), at, window, cx)));
+            div().flex_none().flex().items_center().child(mark).child(relocate)
+        });
         let remove = icon_button(("remove", at), texts.remove(&item.name), texts.remove_from_group(), glyph('\u{E711}'))
             .track_focus(&row.remove)
             .on_click(cx.listener(move |page, _, window, cx| page.remove_item(at, window, cx)));
@@ -564,6 +622,7 @@ impl GroupsPage {
             .child(grip)
             .child(div().mx(px(4.)).child(icon))
             .child(div().flex_1().min_w_0().child(row.name.clone()))
+            .children(missing)
             .child(admin)
             .child(remove)
     }

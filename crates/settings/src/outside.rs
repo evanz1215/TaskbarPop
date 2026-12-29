@@ -5,10 +5,11 @@ use std::rc::Rc;
 
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Task, Window};
-use taskbarpop_core::config::Item;
+use taskbarpop_core::config::{Item, Target};
 use taskbarpop_core::request::Request;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::com::{Sta, take_text, to_io};
+use taskbarpop_shell::presence::{self, Presence};
 use taskbarpop_shell::{app_catalog, custom_icons, error_log};
 use taskbarpop_update::web::WinHttp;
 use windows::Win32::Foundation::HWND;
@@ -27,6 +28,8 @@ pub enum Choose {
     Files,
     /// 圖示要用的一個圖片或程式。
     Image,
+    /// 找不到的項目要改用的一個檔案。
+    Target,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +55,8 @@ pub struct Outside {
     pub start_background: Rc<dyn Fn()>,
     /// 向網站要它的圖示，參數是網站的網址。結果是存成的暫存檔，拿到的人用完要刪掉；抓不到時是 None。
     pub fetch_site_icon: Rc<dyn Fn(String, &App) -> Later<Option<PathBuf>>>,
+    /// 檢查這些目標還在不在，結果照同樣的順序。
+    pub check_presence: Rc<dyn Fn(Vec<Target>, &App) -> Later<Vec<Presence>>>,
 }
 
 impl Outside {
@@ -94,6 +99,8 @@ impl Outside {
             }),
             // 和更新功能用同一種連線：不帶 cookie，轉址由 site_icon 自己決定跟不跟。
             fetch_site_icon: Rc::new(|address, cx| in_sta_thread(cx, move || site_icon::fetch_to_file(&WinHttp, &address))),
+            // 磁碟剛喚醒時會等一下，所以用自己的執行緒，不占用取圖示的那一個。
+            check_presence: Rc::new(|targets, cx| in_sta_thread(cx, move || presence::check_all(&targets))),
         }
     }
 }

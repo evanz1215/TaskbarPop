@@ -11,10 +11,12 @@ use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Entity, Task, TestAppContext};
+use taskbarpop_core::config::Target;
 use taskbarpop_core::language::{Language, LanguageChoice};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_pop::raster::Bitmap;
 use taskbarpop_shell::com::in_sta;
+use taskbarpop_shell::presence::Presence;
 use taskbarpop_shell::{image_file, shortcuts};
 use taskbarpop_shell::taskbar::PinState;
 use taskbarpop_shell::testing::TestHome;
@@ -127,10 +129,35 @@ impl Taskbar for FakeTaskbar {
     }
 }
 
+/// 記下每次要檢查哪些目標，不碰磁碟；結果由測試決定什麼時候回來。
+#[derive(Default)]
+pub struct FakePresence {
+    pub asked: RefCell<Vec<Vec<Target>>>,
+    answers: RefCell<Vec<Option<oneshot::Sender<Vec<Presence>>>>>,
+}
+
+impl FakePresence {
+    fn check(&self, targets: Vec<Target>, cx: &App) -> Task<Vec<Presence>> {
+        let (sender, receiver) = oneshot::channel();
+        self.asked.borrow_mut().push(targets);
+        self.answers.borrow_mut().push(Some(sender));
+        cx.background_spawn(async move { receiver.await.unwrap_or_default() })
+    }
+
+    /// 回答第幾次檢查：missing 裡的找不到，其他的都在。
+    pub fn answer(&self, request: usize, missing: &[Target]) {
+        let found = |target: &Target| if missing.contains(target) { Presence::Missing } else { Presence::Present };
+        let result = self.asked.borrow()[request].iter().map(found).collect();
+        let sender = self.answers.borrow_mut()[request].take().expect("還沒回答過");
+        let _ = sender.send(result);
+    }
+}
+
 pub struct Bench {
     pub cx: TestAppContext,
     pub files: Files,
     pub taskbar: Rc<FakeTaskbar>,
+    pub presence: Rc<FakePresence>,
     pub foreground: Rc<Cell<bool>>,
     pub notices: Rc<RefCell<Vec<Notice>>>,
     pub events: Rc<RefCell<Vec<Event>>>,
@@ -162,6 +189,7 @@ impl Bench {
             cx: cx.clone(),
             files,
             taskbar: FakeTaskbar::new(),
+            presence: Rc::default(),
             foreground: Rc::new(Cell::new(true)),
             notices: Default::default(),
             events: Default::default(),
@@ -173,8 +201,9 @@ impl Bench {
         let foreground = self.foreground.clone();
         let (files, taskbar) = (self.files.clone(), self.taskbar.clone());
         let session = self.cx.new(|_| Session::new(files, taskbar, Rc::new(move |_| foreground.get())));
-        let (notices, events) = (self.notices.clone(), self.events.clone());
+        let (notices, events, presence) = (self.notices.clone(), self.events.clone(), self.presence.clone());
         self.cx.update(|cx| {
+            session.update(cx, |session, cx| session.use_presence_check(Rc::new(move |targets, cx| presence.check(targets, cx)), cx));
             cx.subscribe(&session, move |_, event: &Event, _| {
                 if let Event::Noticed(notice) = event {
                     notices.borrow_mut().push(notice.clone());

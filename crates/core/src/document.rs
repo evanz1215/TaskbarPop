@@ -37,6 +37,14 @@ pub enum AddResult {
     NoGroup,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetResult {
+    Changed,
+    /// 群組裡別的項目已經是這個 App 或路徑，沒有改。
+    AlreadyThere,
+    NoItem,
+}
+
 /// 復原用；content 是檔案裡原本的內容，包含不認得的屬性。
 #[derive(Clone, Debug)]
 pub struct RemovedGroup {
@@ -195,6 +203,37 @@ impl GroupDocument {
         }
         rename(self.item(group, index).unwrap(), &shown, name);
         true
+    }
+
+    /// 讓項目改指到別的 App 或路徑；位置、圖示與其他屬性都不變。
+    /// 顯示的名稱原本取自舊的目標時把它寫下來，才不會跟著變。
+    pub fn set_target(&mut self, group: &str, index: usize, target: &Target) -> SetResult {
+        let Some(shown) = self.group(group).and_then(|g| Some(g.items.get(index)?.name.clone())) else { return SetResult::NoItem };
+        let (field, other, text) = match target {
+            Target::AppId(id) => ("appId", "path", id.as_str()),
+            Target::Path(path) => ("path", "appId", path.as_str()),
+        };
+        let Some(items) = self.items(group).filter(|items| index < items.len()) else { return SetResult::NoItem };
+        let (app_id, path) = if field == "appId" { (Some(text), None) } else { (None, Some(text)) };
+        let others: Vec<Value> = items.iter().enumerate().filter(|(at, _)| *at != index).map(|(_, item)| item.clone()).collect();
+        if count_same(&others, app_id, path) > 0 {
+            return SetResult::AlreadyThere;
+        }
+        let node = &mut items[index];
+        // 從 App 換成路徑（或反過來）時，新的屬性放在舊的那個位置。
+        if node.get(field).is_none()
+            && let Value::Object(members) = &mut *node
+            && let Some(member) = members.iter_mut().find(|(key, _)| key.as_deref().is_some_and(|key| same_text(key, other)))
+        {
+            member.0 = Some(field.to_string());
+        }
+        node.set(field, Value::text(text));
+        // 兩個都寫時會用 appId，所以舊的不能留著。
+        node.remove(other);
+        if trimmed_text(node, "name").is_none() {
+            node.set("name", Value::text(shown));
+        }
+        SetResult::Changed
     }
 
     /// 設定要不要永遠以系統管理員身分啟動；找不到項目時回 false。
@@ -463,6 +502,37 @@ mod tests {
         }
         assert_eq!(document.add_item("dev", &Item::app("x", "last")), AddResult::Full);
         assert_eq!(names(&document, "dev").len(), 12);
+    }
+
+    #[test]
+    fn new_target_changes_only_where_the_item_points() {
+        let content = r#"{ "groups": [ { "id": "dev", "items": [
+            { "name": "A", "path": "D:\\old\\a.exe", "admin": true, "icon": "i.png", "note": "留著" },
+            { "appId": "b" }, { "name": "C", "path": "D:\\old\\c.exe" } ] } ] }"#;
+        let (temp, mut document) = open(content);
+        assert_eq!(document.errors, [""; 0]);
+        assert_eq!(document.set_target("dev", 0, &Target::Path(r"D:\new\b.exe".into())), SetResult::Changed);
+        // 原本沒寫名稱的，名稱照舊；appId 換成 path 時留在原位。
+        assert_eq!(document.set_target("dev", 1, &Target::Path(r"D:\new\x.exe".into())), SetResult::Changed);
+        // 群組裡已經有的不改，不分大小寫；指回自己現在的位置不算重複。
+        assert_eq!(document.set_target("dev", 2, &Target::Path(r"d:\NEW\B.exe".into())), SetResult::AlreadyThere);
+        assert_eq!(document.set_target("dev", 2, &Target::Path(r"D:\old\c.exe".into())), SetResult::Changed);
+        assert_eq!(document.set_target("dev", 3, &Target::Path(r"D:\new\z.exe".into())), SetResult::NoItem);
+        assert_eq!(document.set_target("no", 0, &Target::Path(r"D:\new\z.exe".into())), SetResult::NoItem);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(
+            text(&temp),
+            "{\n  \"groups\": [\n    {\n      \"id\": \"dev\",\n      \"items\": [\n        {\n          \"name\": \"A\",\n          \"path\": \"D:\\\\new\\\\b.exe\",\n          \"admin\": true,\n          \"icon\": \"i.png\",\n          \"note\": \"留著\"\n        },\n        {\n          \"path\": \"D:\\\\new\\\\x.exe\",\n          \"name\": \"b\"\n        },\n        {\n          \"name\": \"C\",\n          \"path\": \"D:\\\\old\\\\c.exe\"\n        }\n      ]\n    }\n  ]\n}\n"
+        );
+        let items = document.group("dev").unwrap().items;
+        let first = Item { admin: true, icon: Some("i.png".into()), ..Item::path("A", r"D:\new\b.exe") };
+        assert_eq!(items, [first, Item::path("b", r"D:\new\x.exe"), Item::path("C", r"D:\old\c.exe")]);
+
+        // 路徑換成 App 也一樣。
+        assert_eq!(document.set_target("dev", 2, &Target::AppId("b".into())), SetResult::Changed);
+        assert_eq!(document.group("dev").unwrap().items[2], Item::app("C", "b"));
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert!(text(&temp).ends_with("{\n          \"name\": \"C\",\n          \"appId\": \"b\"\n        }\n      ]\n    }\n  ]\n}\n"), "{}", text(&temp));
     }
 
     #[test]
