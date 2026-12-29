@@ -210,7 +210,7 @@ impl Texts {
         self.say("hasMissingItems", &[], None)
     }
 
-    // 群組的快捷鍵：群組頁的那一列與錄製用的欄位
+    // 群組的快捷鍵：群組頁的小按鈕與彈窗
     pub fn hotkey(self) -> String {
         self.say("hotkey", &[], None)
     }
@@ -258,6 +258,15 @@ impl Texts {
     }
     pub fn hotkey_cannot_record(self) -> String {
         self.say("hotkeyCannotRecord", &[], None)
+    }
+    pub fn hotkey_enable(self) -> String {
+        self.say("hotkeyEnable", &[], None)
+    }
+    pub fn hotkey_turned_off(self, hotkey: &str) -> String {
+        self.say("hotkeyTurnedOff", &[("hotkey", &hotkey)], None)
+    }
+    pub fn hotkey_for(self, group: &str) -> String {
+        self.say("hotkeyFor", &[("group", &group)], None)
     }
 
     // 加入 App 的面板

@@ -264,6 +264,15 @@ impl Session {
         self.document.as_ref().is_none_or(|document| document.is_hotkey_enabled(group))
     }
 
+    /// 啟用中、但是存著的快捷鍵已經被前面的群組有效使用而沒有作用時，那個群組的名稱。
+    pub fn hotkey_taken_by(&self, group: &str) -> Option<String> {
+        if !self.is_hotkey_enabled(group) || self.hotkey(group).is_some() {
+            return None;
+        }
+        let stored = self.stored_hotkey(group)?;
+        self.hotkeys_of_others(group).into_iter().find(|(used, _)| *used == stored).map(|(_, name)| name)
+    }
+
     /// 設定群組的快捷鍵並啟用，None 是清除，不影響有沒有啟用；有改到就馬上存檔，常駐程式才會跟著換。別的群組已經用了同一組時不改。
     pub fn set_hotkey(&mut self, group: &str, hotkey: Option<Hotkey>, cx: &mut Context<Self>) -> HotkeyResult {
         self.change_hotkey(|document| document.set_hotkey(group, hotkey), cx)
