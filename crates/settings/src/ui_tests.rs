@@ -1024,6 +1024,10 @@ fn problem_reports_open_the_log_copy_diagnostics_and_open_the_issue_page(cx: &mu
     ui.click("copy-diagnostics");
     assert_eq!(ui.calls.described.get(), 1);
     assert_eq!(ui.notice(), Some("已複製".to_string()));
+    // 朗讀用的那一份（測試工具量不到它本身）不占版面：占了的話提示框會被它往右擠，不在正中間。
+    let (bar, whole) = (ui.find("notice-bar").bounds(), ui.act(|window, _| window.viewport_size()));
+    let off = f32::from(bar.center().x - whole.width / 2.).abs();
+    assert!(off <= 1., "提示框偏離中間 {off}px：{bar:?}，視窗 {whole:?}");
     let expected = format!(
         "TaskbarPop {}\n\
          Windows: Windows 11 24H2 (build 26100.4061)\n\

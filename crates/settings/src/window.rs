@@ -471,8 +471,12 @@ impl SettingsWindow {
 
     fn notice_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let texts = Texts::current();
-        // 一直都在，內容改變時輔助工具才會唸。
-        let live = LiveRegion::new("notice", self.notice.as_ref().map(|n| n.text.clone()).unwrap_or_default());
+        // 一直都在，內容改變時輔助工具才會唸。它自己也會把字畫出來，所以藏起來、不占版面，畫面上只留提示框那一份。
+        let live = LiveRegion::new("notice", self.notice.as_ref().map(|n| n.text.clone()).unwrap_or_default())
+            .absolute()
+            .size(px(1.))
+            .overflow_hidden()
+            .opacity(0.);
         let bar = self.notice.as_ref().map(|notice| {
             let button = if notice.offers_folder {
                 texts.open_folder()
@@ -492,6 +496,9 @@ impl SettingsWindow {
                 .py(px(8.))
                 .child(div().min_w_0().child(notice.text.clone()))
                 .child(Button::new("notice-button").outline().label(button).on_click(cx.listener(|this, _, _, cx| this.on_notice_button(cx))))
+                // 識別碼只給測試量位置用。
+                .id("notice-bar")
+                .test_support()
         });
         div().absolute().bottom_0().left_0().right_0().p(px(16.)).flex().justify_center().child(live).children(bar)
     }
