@@ -42,6 +42,12 @@ impl Anchor {
         let button = Rect { left: cursor.x - half, top, right: cursor.x + half, bottom: screen.bounds.bottom };
         Self { icon: Point::new(cursor.x, top + half), taskbar_top: top, button, screen }
     }
+
+    /// 用快捷鍵展開而找不到按鈕時，從這個螢幕的底部中央展開，其餘和 from_cursor 相同。
+    pub fn from_screen(screen: Screen) -> Self {
+        let centre = (screen.bounds.left + screen.bounds.right) / 2.0;
+        Self::from_cursor(Point::new(centre, screen.bounds.bottom), screen)
+    }
 }
 
 pub fn middle(area: Rect) -> Point {
@@ -193,6 +199,30 @@ mod tests {
         let hidden = Screen { bounds, work: bounds, scale: 1.5, refresh_ms: 16.67 };
         let found = Anchor::from_cursor(Point::new(1000.0, 2100.0), hidden);
         assert_eq!((found.icon, found.taskbar_top), (Point::new(1000.0, 2124.0), 2088.0));
+    }
+
+    #[test]
+    fn hotkey_without_a_button_opens_from_the_bottom_centre_of_the_screen() {
+        let bounds = rect(0.0, 0.0, 1920.0, 1080.0);
+        let shown = Screen { bounds, work: rect(0.0, 0.0, 1920.0, 1032.0), scale: 1.0, refresh_ms: 16.67 };
+        // 工作列自動隱藏：工作區延伸到螢幕底部。
+        let hidden = Screen { work: bounds, ..shown };
+        for screen in [shown, hidden] {
+            let found = Anchor::from_screen(screen);
+            assert_eq!((found.icon, found.taskbar_top), (Point::new(960.0, 1056.0), 1032.0));
+            assert_eq!((found.button, found.screen), (rect(936.0, 1032.0, 48.0, 48.0), screen));
+            // 和滑鼠點工作列而找不到按鈕時一致，只是不看滑鼠在哪裡。
+            assert_eq!(found, Anchor::from_cursor(Point::new(960.0, 500.0), screen));
+            assert_eq!(Frame::compute(1, &found).pixels, PixelRect { x: 860, y: 804, width: 200, height: 228 });
+        }
+        // 螢幕不是從 0 開始時，中央照它自己的範圍算。
+        let left = Screen { bounds: rect(-2560.0, 0.0, 2560.0, 1440.0), work: rect(-2560.0, 0.0, 2560.0, 1392.0), ..shown };
+        let found = Anchor::from_screen(left);
+        assert_eq!((found.icon, found.taskbar_top), (Point::new(-1280.0, 1416.0), 1392.0));
+        // 找得到按鈕時和點工作列一樣用按鈕的位置。
+        let button = rect(300.0, 1034.0, 44.0, 44.0);
+        let found = Anchor::from_button(button, shown);
+        assert_eq!((found.icon, found.taskbar_top, found.button), (Point::new(322.0, 1056.0), 1032.0, button));
     }
 
     #[test]
