@@ -128,6 +128,26 @@ O estilo, a animação, o tema, o idioma, o que acontece ao clicar em um aplicat
 | `whenRunning` | `switch`, `launch` |
 | `autoUpdate` | `on`, `off` |
 
+## Tamanho e recursos
+
+| Item | Medição |
+|---|---|
+| Memória em segundo plano | 2,2 MB na coluna “Memória” do Gerenciador de Tarefas (14,8 MB de bytes particulares) |
+| CPU em repouso | 0% (0 ms de tempo de processador em 60 segundos) |
+| Instalador | 6,9 MB |
+| Instalado | 26,9 MB, incluindo o desinstalador |
+
+Medido com a versão 2.0.0 após 13 horas em segundo plano, no Windows 11 26H2 (compilação 26300.10251) com um Intel Core i9-10900KF e 64 GB de memória. No seu PC, os valores podem ser diferentes. A janela de configurações é um programa separado que só é executado enquanto está aberta, por isso não entra na conta. Para medir no seu PC, execute `pwsh scripts\measure.ps1` a partir do código-fonte.
+
+## Privacidade e conexões
+
+O TaskbarPop não coleta nenhum dado: não há contas, estatísticas de uso nem anúncios. Ele só se conecta à Internet em dois casos:
+
+- **Atualizações:** ele se conecta ao GitHub uma vez por dia para procurar uma versão nova, e também quando você escolhe “Verificar atualizações”. Para que ele não faça isso todos os dias, abra a janela de configurações, escolha “Geral” e desative “Atualizar automaticamente”.
+- **Ícones de sites:** quando você adiciona um site com “Adicionar site…” e não escolhe um ícone, ele pede uma vez a esse site o ícone dele (`/favicon.ico`). Ele não envia cookies nem lê a página. Se você escolher seu próprio ícone, ele não se conecta.
+
+Seus grupos, configurações e ícones ficam somente no seu PC, em `%USERPROFILE%\.taskbarpop`. “Copiar informações de diagnóstico” apenas copia um texto para a área de transferência; nada é enviado a menos que você mesmo o cole em algum lugar.
+
 ## Desinstalação
 
 1. Clique com o botão direito em cada grupo na barra de tarefas e escolha “Desafixar da barra de tarefas”.

@@ -128,6 +128,26 @@ El estilo, la animación, el tema, el idioma, lo que ocurre al hacer clic en una
 | `whenRunning` | `switch`, `launch` |
 | `autoUpdate` | `on`, `off` |
 
+## Tamaño y recursos
+
+| Elemento | Medición |
+|---|---|
+| Memoria en segundo plano | 2,2 MB en la columna “Memoria” del Administrador de tareas (14,8 MB de bytes privados) |
+| CPU en reposo | 0 % (0 ms de tiempo de procesador en 60 segundos) |
+| Instalador | 6,9 MB |
+| Instalado | 26,9 MB, incluido el desinstalador |
+
+Medido con la versión 2.0.0 tras 13 horas en segundo plano, en Windows 11 26H2 (compilación 26300.10251) con un Intel Core i9-10900KF y 64 GB de memoria. En tu PC los valores pueden ser distintos. La ventana de configuración es un programa aparte que solo se ejecuta mientras está abierta, así que no se incluye. Para medirlo en tu PC, ejecuta `pwsh scripts\measure.ps1` desde el código fuente.
+
+## Privacidad y conexiones
+
+TaskbarPop no recopila ningún dato: no hay cuentas, estadísticas de uso ni anuncios. Solo se conecta a Internet en dos casos:
+
+- **Actualizaciones:** se conecta a GitHub una vez al día para buscar una versión nueva, y también cuando eliges “Buscar actualizaciones”. Para que no lo haga cada día, abre la ventana de configuración, elige “General” y desactiva “Actualizar automáticamente”.
+- **Iconos de sitios web:** cuando agregas un sitio web con “Agregar sitio web…” y no eliges un icono, le pide una vez su icono (`/favicon.ico`) a ese sitio. No envía cookies ni lee la página. Si eliges tu propio icono, no se conecta.
+
+Tus grupos, tu configuración y tus iconos solo se guardan en tu PC, en `%USERPROFILE%\.taskbarpop`. “Copiar información de diagnóstico” solo copia texto al Portapapeles; no se envía a ningún sitio a menos que lo pegues tú.
+
 ## Desinstalación
 
 1. Haz clic con el botón derecho en cada grupo de la barra de tareas y elige “Desanclar de la barra de tareas”.

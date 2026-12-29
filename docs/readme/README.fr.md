@@ -128,6 +128,26 @@ Le style, l’animation, le thème, la langue, l’effet d’un clic sur une app
 | `whenRunning` | `switch`, `launch` |
 | `autoUpdate` | `on`, `off` |
 
+## Taille et ressources
+
+| Élément | Mesure |
+|---|---|
+| Mémoire en arrière-plan | 2,2 Mo dans la colonne « Mémoire » du Gestionnaire des tâches (14,8 Mo d’octets privés) |
+| Processeur au repos | 0 % (0 ms de temps processeur en 60 secondes) |
+| Programme d’installation | 6,9 Mo |
+| Une fois installé | 26,9 Mo, programme de désinstallation compris |
+
+Mesuré avec la version 2.0.0 après 13 heures en arrière-plan, sous Windows 11 26H2 (build 26300.10251), avec un Intel Core i9-10900KF et 64 Go de mémoire. Les valeurs peuvent être différentes sur votre PC. La fenêtre des paramètres est un programme distinct qui ne s’exécute que lorsqu’elle est ouverte ; elle n’est donc pas comptée. Pour mesurer sur votre PC, exécutez `pwsh scripts\measure.ps1` depuis le code source.
+
+## Confidentialité et connexions
+
+TaskbarPop ne collecte aucune donnée : pas de compte, pas de statistiques d’utilisation, pas de publicité. Il ne se connecte à Internet que dans deux cas :
+
+- **Mises à jour :** il se connecte à GitHub une fois par jour pour rechercher une nouvelle version, ainsi que lorsque vous choisissez « Rechercher les mises à jour ». Pour qu’il ne le fasse plus chaque jour, ouvrez la fenêtre des paramètres, choisissez « Général » et désactivez « Mettre à jour automatiquement ».
+- **Icônes des sites web :** quand vous ajoutez un site web avec « Ajouter un site web… » sans choisir d’icône, il demande une fois son icône (`/favicon.ico`) à ce site. Il n’envoie aucun cookie et ne lit pas la page. Si vous choisissez votre propre icône, il ne se connecte pas.
+
+Vos groupes, vos paramètres et vos icônes sont stockés uniquement sur votre PC, dans `%USERPROFILE%\.taskbarpop`. « Copier les informations de diagnostic » copie seulement du texte dans le Presse-papiers ; rien n’est envoyé tant que vous ne le collez pas vous-même quelque part.
+
 ## Désinstallation
 
 1. Faites un clic droit sur chaque groupe de la barre des tâches et désépinglez-le.

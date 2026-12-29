@@ -128,6 +128,26 @@ Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine geöffnete A
 | `whenRunning` | `switch`, `launch` |
 | `autoUpdate` | `on`, `off` |
 
+## Größe und Ressourcen
+
+| Wert | Messung |
+|---|---|
+| Arbeitsspeicher im Hintergrund | 2,2 MB in der Spalte „Arbeitsspeicher“ des Task-Managers (14,8 MB private Bytes) |
+| CPU im Leerlauf | 0 % (0 ms Prozessorzeit in 60 Sekunden) |
+| Installationsprogramm | 6,9 MB |
+| Installiert | 26,9 MB einschließlich Deinstallationsprogramm |
+
+Gemessen mit Version 2.0.0 nach 13 Stunden im Hintergrund, unter Windows 11 26H2 (Build 26300.10251) mit einem Intel Core i9-10900KF und 64 GB Arbeitsspeicher. Auf Ihrem PC können die Werte abweichen. Das Einstellungsfenster ist ein eigenes Programm, das nur läuft, solange es geöffnet ist, und wird deshalb nicht mitgezählt. Um auf Ihrem PC zu messen, führen Sie `pwsh scripts\measure.ps1` aus dem Quellcode aus.
+
+## Datenschutz und Verbindungen
+
+TaskbarPop sammelt keine Daten: Es gibt keine Konten, keine Nutzungsstatistiken und keine Werbung. Nur in zwei Fällen wird eine Internetverbindung hergestellt:
+
+- **Updates:** TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach einer neuen Version. Dasselbe geschieht, wenn Sie „Nach Updates suchen“ wählen. Um die tägliche Suche abzuschalten, öffnen Sie das Einstellungsfenster, wählen Sie „Allgemein“ und schalten Sie „Automatisch aktualisieren“ aus.
+- **Website-Symbole:** Wenn Sie mit „Website hinzufügen…“ eine Website hinzufügen und kein Symbol auswählen, fragt TaskbarPop diese Website einmal nach ihrem Symbol (`/favicon.ico`). Dabei werden keine Cookies gesendet, und die Seite wird nicht gelesen. Wenn Sie ein eigenes Symbol auswählen, wird keine Verbindung hergestellt.
+
+Ihre Gruppen, Einstellungen und Symbole werden nur auf Ihrem PC gespeichert, in `%USERPROFILE%\.taskbarpop`. „Diagnoseinformationen kopieren“ kopiert lediglich Text in die Zwischenablage. Es wird nichts gesendet, solange Sie ihn nicht selbst irgendwo einfügen.
+
 ## Deinstallation
 
 1. Klicken Sie mit der rechten Maustaste auf jede Gruppe in der Taskleiste und wählen Sie „Von Taskleiste lösen“.

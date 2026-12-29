@@ -128,6 +128,26 @@ Style, animation, theme, language, what clicking an open app does and automatic 
 | `whenRunning` | `switch`, `launch` |
 | `autoUpdate` | `on`, `off` |
 
+## Size and resources
+
+| Item | Measured |
+|---|---|
+| Memory in the background | 2.2 MB in the “Memory” column of Task Manager (14.8 MB of private bytes) |
+| CPU when idle | 0% (0 ms of processor time in 60 seconds) |
+| Installer | 6.9 MB |
+| Installed | 26.9 MB, including the uninstaller |
+
+Measured with version 2.0.0 after 13 hours in the background, on Windows 11 26H2 (build 26300.10251) with an Intel Core i9-10900KF and 64 GB of memory. Your numbers may differ. The settings window is a separate program that only runs while it's open, so it isn't counted. To measure on your own PC, run `pwsh scripts\measure.ps1` from the source code.
+
+## Privacy and connections
+
+TaskbarPop doesn't collect any data. There are no accounts, no usage statistics and no ads. It goes online in only two cases:
+
+- **Updates.** It connects to GitHub once a day to look for a new version, and also when you choose “Check for updates”. To stop the daily check, open the settings window, choose “General” and turn off “Update automatically”.
+- **Website icons.** When you add a website with “Add website…” and don't choose an icon, it asks that website once for its icon (`/favicon.ico`). It sends no cookies and doesn't read the page. If you choose your own icon, it doesn't connect.
+
+Your groups, settings and icons are stored only on your PC, in `%USERPROFILE%\.taskbarpop`. “Copy diagnostic info” only copies text to the clipboard. Nothing is sent unless you paste it somewhere yourself.
+
 ## Uninstall
 
 1. Right-click each group on the taskbar and choose “Unpin from taskbar”.
