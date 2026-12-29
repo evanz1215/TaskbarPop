@@ -92,6 +92,7 @@ pub fn text(facts: &Facts) -> String {
     for (at, group) in facts.groups.iter().enumerate() {
         lines.push(format!("  {}: {}", at + 1, counted(group.items.len(), "item", "items")));
     }
+    lines.push(format!("Layout: {}", settings.layout.value()));
     lines.push(format!("Style: {}", settings.style.value()));
     lines.push(format!("Feel: {}", settings.feel.value()));
     lines.push(format!("Theme: {}", settings.theme.value()));
@@ -205,7 +206,7 @@ mod tests {
 
     fn settings() -> Settings {
         Settings {
-            layout: LayoutKind::Arc,
+            layout: LayoutKind::Grid,
             style: Style::Fan,
             feel: Feel::Bouncy,
             theme: Theme::Dark,
@@ -239,6 +240,7 @@ mod tests {
             \x20 1: 3 items\n\
             \x20 2: 1 item\n\
             \x20 3: 0 items\n\
+            Layout: grid\n\
             Style: fan\n\
             Feel: bouncy\n\
             Theme: dark\n\
@@ -268,6 +270,7 @@ mod tests {
             Screens: 0\n\
             Pinning: manual, from the shortcuts folder\n\
             Groups: 0\n\
+            Layout: arc\n\
             Style: circle\n\
             Feel: soft\n\
             Theme: system\n\
