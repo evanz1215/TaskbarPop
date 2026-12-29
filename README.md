@@ -2,19 +2,19 @@
 
 **English** · [繁體中文](docs/readme/README.zh-Hant.md) · [简体中文](docs/readme/README.zh-Hans.md) · [日本語](docs/readme/README.ja.md) · [한국어](docs/readme/README.ko.md) · [Español](docs/readme/README.es.md) · [Português (Brasil)](docs/readme/README.pt-BR.md) · [Français](docs/readme/README.fr.md) · [Deutsch](docs/readme/README.de.md)
 
-Group your taskbar apps. Click a group icon and its apps pop up above it in an arc.
+Group your taskbar apps. Click a group icon and its apps pop up above it in an arc or a grid.
 
 <img src="docs/images/demo.gif" width="720" alt="Three taskbar groups opening one after another">
 
 - **Less clutter.** One taskbar icon holds up to 12 apps, files, folders or websites.
 - **Quick to set up.** The first run finds common apps on your PC and suggests groups.
 - **Back to your windows.** Apps that are already open have a small dot below them. Click one to go back to its window.
-- **Your look.** Three styles, three animations, and light or dark theme.
+- **Your look.** Two layouts, three styles, three animations, and light or dark theme.
 - **9 languages.** It follows your Windows display language, or you can choose one.
 
-<img src="docs/images/styles.png" width="732" alt="The three styles: Circles, Arc and Icons only">
+<img src="docs/images/styles.png" width="732" alt="The three styles: Circles, Shared plate and Icons only">
 
-*Styles, left to right: Circles, Arc, Icons only.*
+*Styles, left to right: Circles, Shared plate, Icons only.*
 
 ## Install
 
@@ -57,11 +57,12 @@ Open TaskbarPop from the Start menu, select a group and turn on “Show on taskb
 |---|---|
 | Open or close a group | Click its icon. Esc or a click anywhere else also closes it. |
 | Open a group with the keyboard | Press the group's hotkey, for example Ctrl+Alt+1. The first app is selected, so you can use the Left and Right keys and Enter right away. Press the hotkey again to close the group. You set the hotkey on the “Groups” page of the settings window. |
-| Open an app | Click it, or select it with the Left and Right keys and press Enter. If the app is already open, this switches to its window. |
+| Open an app | Click it, or select it with the Left and Right keys and press Enter. In the grid layout, the Up and Down keys move between rows. If the app is already open, this switches to its window. |
 | Launch an open app again | Right-click it and choose “Open new window”, hold Shift and click it, or middle-click it. |
 | Choose one of an app's windows | Right-click the app and choose the window at the top of the menu. The windows are listed when the app has two or more, up to 9, with the one you used last first. |
 | Run an app as administrator | Right-click it and choose “Run as administrator”. To do this every time, choose “Always run as administrator”, or select the shield next to the app in settings. Windows may still ask you to confirm. Only apps that support it have these options. |
-| Change the style | Right-click an app in an open group and choose “Circles”, “Arc” or “Icons only”. |
+| Change the layout | Open the settings window, choose “Appearance”, then choose “Arc” or “Grid” under “Layout”. It applies to all groups. |
+| Change the style | Right-click an app in an open group and choose “Circles”, “Shared plate” or “Icons only”. |
 | Open settings | Click the TaskbarPop icon at the right end of the taskbar, or open TaskbarPop from the Start menu. |
 | Exit | Right-click the TaskbarPop icon at the right end of the taskbar and choose “Exit”. Clicking any group starts it again. |
 
@@ -76,7 +77,7 @@ Hotkeys work only while TaskbarPop is running, so it's best to turn on “Start 
 Changes are saved automatically and apply the next time you open a group.
 
 - **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut. Choose “Add website…” to add a website: the name and icon are optional, and without an icon TaskbarPop tries to use the website's icon. Items that can't be found are marked, and you can choose “Locate…” to point them to the new place. To give a group a hotkey, click the small “Hotkey” button below the group's name. In the box that opens, click the field and press the keys you want, for example Ctrl+Alt+1. The hotkey is saved right away; press Esc to cancel. The button then shows the hotkey. To turn the hotkey off without losing it, click the button and clear “Enable hotkey”. Letters and digits need two of Ctrl, Alt and Shift, and F1 to F12 need Ctrl or Alt. Alt+F4 and the Windows key can't be used.
-- **Appearance:** choose the style, animation and theme, with a live preview.
+- **Appearance:** choose the layout, style, animation and theme, with a live preview.
 - **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically. Under “Problem reports” you can open the log file, copy diagnostic info and report a problem.
 
 If you rename a group that is already pinned, unpin it and pin it again to update its name on the taskbar.
@@ -125,10 +126,11 @@ A hotkey you add or change here works after you open any group or restart Taskba
 
 TaskbarPop backs up `groups.json` to `%USERPROFILE%\.taskbarpop\backups` before the settings window changes it. Comments and formatting in the file are lost when the settings window changes it.
 
-Style, animation, theme, language, what clicking an open app does and automatic updates are in `settings.json` in the same folder:
+Layout, style, animation, theme, language, what clicking an open app does and automatic updates are in `settings.json` in the same folder:
 
 | Setting | Values |
 |---|---|
+| `layout` | `arc`, `grid` |
 | `style` | `circle`, `fan`, `bare` |
 | `feel` | `smooth`, `soft`, `bouncy` |
 | `theme` | `system`, `light`, `dark` |

@@ -2,19 +2,19 @@
 
 [English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Português (Brasil)** · [Français](README.fr.md) · [Deutsch](README.de.md)
 
-Agrupe os aplicativos da barra de tarefas. Clique no ícone de um grupo e os aplicativos dele aparecem logo acima, em forma de arco.
+Agrupe os aplicativos da barra de tarefas. Clique no ícone de um grupo e os aplicativos dele aparecem logo acima, em arco ou em grade.
 
 <img src="../images/demo.gif" width="720" alt="Três grupos da barra de tarefas abrindo um após o outro">
 
 - **Menos bagunça.** Um único ícone reúne até 12 aplicativos, arquivos, pastas ou sites.
 - **Rápido de configurar.** Na primeira vez, ele encontra aplicativos comuns no seu PC e sugere grupos.
 - **De volta às suas janelas.** Os aplicativos já abertos têm um pequeno ponto embaixo. Clique em um deles para voltar à janela dele.
-- **Do seu jeito.** Três estilos, três animações e tema claro ou escuro.
+- **Do seu jeito.** Duas disposições, três estilos, três animações e tema claro ou escuro.
 - **9 idiomas.** Segue o idioma do Windows, ou você escolhe outro.
 
-<img src="../images/styles.png" width="732" alt="Os três estilos: Círculos, Arco e Só ícones">
+<img src="../images/styles.png" width="732" alt="Os três estilos: Círculos, Fundo compartilhado e Só ícones">
 
-*Estilos, da esquerda para a direita: Círculos, Arco, Só ícones.*
+*Estilos, da esquerda para a direita: Círculos, Fundo compartilhado, Só ícones.*
 
 ## Instalação
 
@@ -57,11 +57,12 @@ Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na b
 |---|---|
 | Abrir ou fechar um grupo | Clique no ícone. Esc ou um clique em outro lugar também fecha. |
 | Abrir um grupo pelo teclado | Pressione a tecla de atalho do grupo, por exemplo Ctrl+Alt+1. O primeiro aplicativo já fica selecionado, então você pode usar logo as setas para a esquerda e para a direita e Enter. Pressione a tecla de atalho de novo para fechar o grupo. A tecla de atalho é definida na página “Grupos” das configurações. |
-| Abrir um aplicativo | Clique nele, ou selecione com as setas para a esquerda e para a direita e pressione Enter. Se ele já estiver aberto, a janela dele vem para a frente. |
+| Abrir um aplicativo | Clique nele, ou selecione com as setas para a esquerda e para a direita e pressione Enter. Na grade, as setas para cima e para baixo mudam de linha. Se ele já estiver aberto, a janela dele vem para a frente. |
 | Iniciar novamente um aplicativo aberto | Clique nele com o botão direito e escolha “Abrir nova janela”. Você também pode clicar nele com a tecla Shift pressionada ou com o botão do meio. |
 | Escolher uma janela de um aplicativo | Clique nele com o botão direito e escolha a janela no início do menu. As janelas aparecem quando o aplicativo tem duas ou mais, até 9, começando pela última que você usou. |
 | Executar um aplicativo como administrador | Clique nele com o botão direito e escolha “Executar como administrador”. Para fazer isso sempre, escolha “Sempre executar como administrador” ou clique no escudo ao lado do aplicativo nas configurações. O Windows ainda pode pedir confirmação. Só aparece nos aplicativos compatíveis. |
-| Mudar o estilo | Clique com o botão direito em um aplicativo de um grupo aberto e escolha “Círculos”, “Arco” ou “Só ícones”. |
+| Mudar a disposição | Abra as configurações, escolha “Aparência” e, em “Disposição”, escolha “Arco” ou “Grade”. Vale para todos os grupos. |
+| Mudar o estilo | Clique com o botão direito em um aplicativo de um grupo aberto e escolha “Círculos”, “Fundo compartilhado” ou “Só ícones”. |
 | Abrir as configurações | Clique no ícone do TaskbarPop no canto direito da barra de tarefas ou abra o TaskbarPop pelo menu Iniciar. |
 | Sair | Clique com o botão direito no ícone do TaskbarPop no canto direito da barra de tarefas e escolha “Sair”. Clicar em qualquer grupo inicia o programa de novo. |
 
@@ -76,7 +77,7 @@ As teclas de atalho só funcionam enquanto o TaskbarPop está em execução, por
 As mudanças são salvas automaticamente e valem na próxima vez que você abrir um grupo.
 
 - **Grupos:** crie, renomeie e exclua grupos. Adicione, remova e reordene aplicativos. Você também pode arrastar arquivos e atalhos para um grupo. Clique no ícone de um grupo ou aplicativo para usar sua própria imagem: PNG, JPG, BMP, ICO ou o ícone de um programa ou atalho. Escolha “Adicionar site…” para adicionar um site: o nome e o ícone são opcionais e, se você não escolher um ícone, o TaskbarPop tenta usar o do site. Os itens que não são encontrados ficam marcados, e com “Localizar…” você pode indicar o novo local. Para dar uma tecla de atalho a um grupo, clique no botão pequeno “Tecla de atalho”, abaixo do nome do grupo. Na caixa que se abre, clique no campo e pressione as teclas que quiser, por exemplo Ctrl+Alt+1. A tecla de atalho é salva na hora; pressione Esc para cancelar. Depois, o botão mostra a tecla de atalho. Para desativá-la sem perdê-la, clique no botão e desmarque “Ativar a tecla de atalho”. Letras e números precisam de duas das teclas Ctrl, Alt e Shift, e F1 a F12 precisam de Ctrl ou Alt. Alt+F4 e a tecla Windows não podem ser usadas.
-- **Aparência:** escolha o estilo, a animação e o tema, com prévia.
+- **Aparência:** escolha a disposição, o estilo, a animação e o tema, com prévia.
 - **Geral:** escolha o idioma, se o TaskbarPop inicia com o Windows, se clicar em um aplicativo aberto alterna para a janela dele e se o TaskbarPop se atualiza automaticamente. Em “Relatos de problemas”, você pode abrir o arquivo de log, copiar as informações de diagnóstico e relatar um problema.
 
 Se você renomear um grupo já fixado, desafixe e fixe de novo para atualizar o nome na barra de tarefas.
@@ -125,10 +126,11 @@ Uma tecla de atalho que você adicionar ou mudar aqui funciona depois que você 
 
 O TaskbarPop faz backup de `groups.json` em `%USERPROFILE%\.taskbarpop\backups` antes de alterá-lo pela janela de configurações. Nessa alteração, os comentários e a formatação do arquivo se perdem.
 
-O estilo, a animação, o tema, o idioma, o que acontece ao clicar em um aplicativo aberto e as atualizações automáticas ficam em `settings.json`, na mesma pasta:
+A disposição, o estilo, a animação, o tema, o idioma, o que acontece ao clicar em um aplicativo aberto e as atualizações automáticas ficam em `settings.json`, na mesma pasta:
 
 | Opção | Valores |
 |---|---|
+| `layout` | `arc`, `grid` |
 | `style` | `circle`, `fan`, `bare` |
 | `feel` | `smooth`, `soft`, `bouncy` |
 | `theme` | `system`, `light`, `dark` |

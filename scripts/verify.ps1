@@ -76,7 +76,7 @@ function Open-Menu([string]$name) {
     [PopVerify]::Key(93, 0, 3)
     Wait-Until { @(Get-MenuItems).Count -gt 0 }
 }
-function Get-Checked { $menu = Get-Menu; @('圓形底', '扇形底板', '只有圖示' | Where-Object { $menu -ne [IntPtr]::Zero -and [PopVerify]::MenuChecked($menu, $_) }) -join ',' }
+function Get-Checked { $menu = Get-Menu; @('圓形底', '共用底板', '只有圖示' | Where-Object { $menu -ne [IntPtr]::Zero -and [PopVerify]::MenuChecked($menu, $_) }) -join ',' }
 function Write-Groups([string[]]$names, [object[]]$more = @()) {
     $items = $names | ForEach-Object {
         $cmd = Join-Path $temp "$_.cmd"
@@ -229,7 +229,7 @@ try {
     $memory = (Get-Resident)[0].PrivateMemorySize64 / 1MB
     Check '閒置時的私有記憶體在 20 MB 以內' ($memory -le 20) ('{0:0.0} MB' -f $memory)
 
-    Write-Host '--- 三種手感（用畫面最多的扇形底板）'
+    Write-Host '--- 三種手感（用畫面最多的共用底板）'
     $feels = [ordered]@{ Smooth = 700; Soft = 620; Bouncy = 950 }
     foreach ($feel in $feels.Keys) {
         Write-Settings ('{ "style": "fan", "feel": "' + $feel.ToLower() + '", "language": "zh-Hant" }')
@@ -372,7 +372,7 @@ try {
         # 選單剛出現就選，收合會掉格；人的手沒這麼快，所以停一下再選。
         Start-Sleep -Milliseconds 300
         $script:menuNames = @(Get-MenuItems) -join ','
-        $script:menuWanted = (@(Get-ProbeOrder | ForEach-Object { Get-ProbeTitle $_ }) + '開新視窗,以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…') -join ','
+        $script:menuWanted = (@(Get-ProbeOrder | ForEach-Object { Get-ProbeTitle $_ }) + '開新視窗,以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,共用底板,只有圖示,設定…') -join ','
         if ($script:menuNames -cne $script:menuWanted) { return $false }
         $null = Select-MenuItem '開新視窗'
         Wait-Closed '開發'
@@ -429,7 +429,7 @@ try {
     $null = Open-Pop '開發' { $null = Start-Pop '--group', 'dev' }
     if (Open-Menu '開發') {
         $names = @(Get-MenuItems) -join ','
-        Check '選單有系統管理員身分的兩項、三種風格與設定' ($names -ceq '以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…') $names
+        Check '選單有系統管理員身分的兩項、三種風格與設定' ($names -ceq '以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,共用底板,只有圖示,設定…') $names
         $null = Select-MenuItem '圓形底'
         $menuClosed = Wait-Until { @(Get-MenuItems).Count -eq 0 }
         $checked = if (Open-Menu '開發') { Get-Checked } else { '選單沒有再打開' }
