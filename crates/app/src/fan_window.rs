@@ -303,6 +303,7 @@ impl FanWindow {
     pub fn focus(&mut self, index: usize) {
         if index < self.fan.view.len() && !self.fan.is_closing() {
             self.fan.view.focus(Some(index));
+            self.leave.wait_for_move();
             self.fan.view.set_keyboard(true);
             self.dirty = true;
         }
@@ -534,8 +535,15 @@ fn status(texts: Texts, windows: usize) -> String {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::sync::Arc;
+    use taskbarpop_core::config::{Group, Item};
     use taskbarpop_core::language::Language;
     use taskbarpop_core::layout::Point;
+    use taskbarpop_core::settings::Settings;
+    use taskbarpop_pop::frame::{Frame, Screen};
+    use taskbarpop_pop::raster::Bitmap;
+    use taskbarpop_pop::theme::Theme;
+    use taskbarpop_pop::view::Icon;
 
     #[test]
     fn arrow_keys_and_tab_move_the_focus_and_other_keys_do_not() {
@@ -568,6 +576,57 @@ mod tests {
         for shift in [false, true] {
             assert_eq!([VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_TAB].map(|key| leaves(key, shift)), [false; 5]);
             assert_eq!([VK_ESCAPE, VK_RETURN, VK_SPACE, VK_F10, VK_SHIFT, VK_A].map(|key| leaves(key, shift)), [true; 6]);
+        }
+    }
+
+    unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }
+
+    /// 兩個項目的視窗，只建立、不顯示。
+    fn hidden_window() -> FanWindow {
+        let class = WNDCLASSW { lpfnWndProc: Some(procedure), lpszClassName: CLASS, ..Default::default() };
+        // 已經註冊過時會失敗，沿用就好。
+        unsafe { RegisterClassW(&class) };
+        let bounds = Rect { left: 0.0, top: 0.0, right: 2560.0, bottom: 1440.0 };
+        let screen = Screen { bounds, work: Rect { bottom: 1392.0, ..bounds }, scale: 1.0, refresh_ms: 8.33 };
+        let anchor = Anchor::from_screen(screen);
+        let items = ["甲", "乙"].map(|name| Item::app(name, name)).to_vec();
+        let group = Group { id: "dev".into(), name: "開發".into(), items, icon: None };
+        let icon = Arc::new(Icon { image: Bitmap::new(96, 96), pale: false });
+        let settings = Settings::default();
+        let frame = Frame::compute(settings.layout, 2, &anchor);
+        let fan = Fan::new(group, vec![icon; 2], settings, Theme { light: false, accent: 0xFF0067C0 }, frame, false);
+        let poster = Poster::new(std::sync::mpsc::channel().0, HWND::default());
+        FanWindow::new(1, fan, anchor, poster, 0.0, 0.0, None).unwrap()
+    }
+
+    #[test]
+    fn focus_moved_by_assistive_technology_pauses_leaving() {
+        thread_local!(static CURSOR: Cell<Point> = const { Cell::new(Point { x: 0.0, y: 0.0 }) });
+        fn cursor() -> Point {
+            CURSOR.get()
+        }
+        let area = Rect { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 };
+        // 離開 0.25 秒時移動焦點；沒有第 2 個項目，焦點沒有移動就照常收合。
+        for (index, focused, leaves) in [(1, Some(1), false), (2, None, true)] {
+            let mut window = hidden_window();
+            window.leave = LeaveWatch::new(true, [area, area], cursor);
+            CURSOR.set(Point::new(5.0, 5.0));
+            assert!(!window.leave.poll(1.0, false));
+            CURSOR.set(Point::new(50.0, 5.0));
+            assert!(!window.leave.poll(2.0, false));
+            assert!(!window.leave.poll(2.25, false));
+            window.focus(index);
+            assert_eq!(window.fan.view.focused(), focused);
+            assert_eq!(window.leave.poll(2.5, false), leaves, "{index}");
+            if !leaves {
+                // 滑鼠動過之後重新算。
+                assert!(!window.leave.poll(12.5, false));
+                CURSOR.set(Point::new(51.0, 5.0));
+                assert!(!window.leave.poll(13.0, false));
+                assert!(window.leave.poll(13.5, false));
+            }
         }
     }
 
