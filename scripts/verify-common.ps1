@@ -123,6 +123,15 @@ public static class PopVerify {
         }, IntPtr.Zero);
         return found;
     }
+    // 這些視窗由前到後的順序；TaskbarPop 列視窗用的也是 EnumWindows。
+    public static long[] FrontToBack(long[] windows) {
+        var found = new System.Collections.Generic.List<long>();
+        EnumWindows((window, value) => {
+            if (Array.IndexOf(windows, window.ToInt64()) >= 0) found.Add(window.ToInt64());
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
     public static IntPtr TrayWindow(int process) { return Find(process, "TaskbarPop.Tray", false); }
     public static IntPtr MenuWindow(int process) { return Find(process, "#32768", true); }
     public static string[] MenuNames(IntPtr window) {

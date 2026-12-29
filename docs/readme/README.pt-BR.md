@@ -58,12 +58,13 @@ Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na b
 | Abrir ou fechar um grupo | Clique no ícone. Esc ou um clique em outro lugar também fecha. |
 | Abrir um aplicativo | Clique nele, ou selecione com as setas para a esquerda e para a direita e pressione Enter. Se ele já estiver aberto, a janela dele vem para a frente. |
 | Iniciar novamente um aplicativo aberto | Clique nele com o botão direito e escolha “Abrir nova janela”. Você também pode clicar nele com a tecla Shift pressionada ou com o botão do meio. |
+| Escolher uma janela de um aplicativo | Clique nele com o botão direito e escolha a janela no início do menu. As janelas aparecem quando o aplicativo tem duas ou mais, até 9, começando pela última que você usou. |
 | Executar um aplicativo como administrador | Clique nele com o botão direito e escolha “Executar como administrador”. Para fazer isso sempre, escolha “Sempre executar como administrador” ou clique no escudo ao lado do aplicativo nas configurações. O Windows ainda pode pedir confirmação. Só aparece nos aplicativos compatíveis. |
 | Mudar o estilo | Clique com o botão direito em um aplicativo de um grupo aberto e escolha “Círculos”, “Arco” ou “Só ícones”. |
 | Abrir as configurações | Clique no ícone do TaskbarPop no canto direito da barra de tarefas ou abra o TaskbarPop pelo menu Iniciar. |
 | Sair | Clique com o botão direito no ícone do TaskbarPop no canto direito da barra de tarefas e escolha “Sair”. Clicar em qualquer grupo inicia o programa de novo. |
 
-Um pequeno ponto embaixo de um aplicativo indica que ele tem uma janela aberta. Se houver várias, você volta à última que usou, e clicar de novo passa pelas outras, uma de cada vez. Um aplicativo que só tem um ícone no canto direito da barra de tarefas, sem nenhuma janela, não tem ponto. Clicar nele inicia o aplicativo normalmente.
+Um pequeno ponto embaixo de um aplicativo indica que ele tem uma janela aberta. Se houver várias, você volta à última que usou, e clicar de novo passa pelas outras, uma de cada vez. Com duas janelas há dois pontos, e com três ou mais, três. Um aplicativo que só tem um ícone no canto direito da barra de tarefas, sem nenhuma janela, não tem ponto. Clicar nele inicia o aplicativo normalmente.
 
 ## Configurações
 

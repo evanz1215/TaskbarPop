@@ -1,4 +1,4 @@
-//! 列出工作列上的視窗，並查出群組裡的項目用什麼認出它的視窗。只讀取，不改變任何視窗，也不讀標題。
+//! 列出工作列上的視窗，並查出群組裡的項目用什麼認出它的視窗。只讀取，不改變任何視窗。
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -153,8 +153,16 @@ impl OpenWindows {
             exe,
             topmost: extended_style(window).0 & WS_EX_TOPMOST.0 != 0,
             minimized: unsafe { IsIconic(window) }.as_bool(),
+            title: title_of(window),
         }
     }
+}
+
+/// 標題列上的文字，沒有或讀不到時是空的。不問視窗本身，沒有回應的 App 不會讓查詢卡住。
+fn title_of(window: HWND) -> String {
+    let mut buffer = [0u16; 512];
+    let length = unsafe { InternalGetWindowText(window, &mut buffer) };
+    String::from_utf16_lossy(&buffer[..length.clamp(0, buffer.len() as i32) as usize])
 }
 
 /// 能不能用系統管理員身分啟動，和開始功能表有沒有「以系統管理員身分執行」相同。
@@ -362,7 +370,11 @@ mod tests {
 
     impl Hidden {
         fn new(style: WINDOW_STYLE, extended: WINDOW_EX_STYLE, owner: Option<HWND>) -> Self {
-            Self(unsafe { CreateWindowExW(extended, w!("STATIC"), None, style, 0, 0, 100, 100, owner, None, None, None) }.unwrap())
+            Self::titled(PCWSTR::null(), style, extended, owner)
+        }
+
+        fn titled(title: PCWSTR, style: WINDOW_STYLE, extended: WINDOW_EX_STYLE, owner: Option<HWND>) -> Self {
+            Self(unsafe { CreateWindowExW(extended, w!("STATIC"), title, style, 0, 0, 100, 100, owner, None, None, None) }.unwrap())
         }
     }
 
@@ -405,6 +417,35 @@ mod tests {
             assert_eq!(traits(&Hidden::new(WS_POPUP, WS_EX_NOACTIVATE, None)), (false, false, false, true, false));
             assert_eq!(traits(&Hidden::new(WS_POPUP, none, Some(own.0))), (false, false, false, false, true));
             assert!(windows.list().iter().all(|w| w.handle != own.0.0 as isize));
+        });
+    }
+
+    #[test]
+    fn windows_are_described_with_their_titles() {
+        in_sta(|| {
+            let windows = OpenWindows::new(true);
+            let titled = Hidden::titled(w!("TaskbarPop 標題測試 &1"), WS_POPUP, WINDOW_EX_STYLE(0), None);
+            assert_eq!(windows.describe(titled.0).title, "TaskbarPop 標題測試 &1");
+            let untitled = Hidden::new(WS_POPUP, WINDOW_EX_STYLE(0), None);
+            assert_eq!(windows.describe(untitled.0).title, "");
+            // 比緩衝區長的標題只留前面，不會讀到別的東西。
+            let text = HSTRING::from("長".repeat(600));
+            let long = Hidden::titled(PCWSTR(text.as_ptr()), WS_POPUP, WINDOW_EX_STYLE(0), None);
+            assert_eq!(windows.describe(long.0).title, "長".repeat(511));
+        });
+    }
+
+    /// 人工確認用：印出目前工作列上每個視窗的類別與標題，看商店 App 的外框視窗有沒有標題。
+    /// cargo test -p taskbarpop-shell --locked listed_window_titles -- --ignored --nocapture
+    #[test]
+    #[ignore = "只印出這台電腦目前的視窗，沒有可以比對的固定答案"]
+    fn listed_window_titles() {
+        in_sta(|| {
+            for window in OpenWindows::new(true).list() {
+                let mut class = [0u16; 256];
+                let length = unsafe { GetClassNameW(HWND(window.handle as *mut _), &mut class) };
+                println!("{:>10} {:<32} {:?}", window.handle, String::from_utf16_lossy(&class[..length.max(0) as usize]), window.title);
+            }
         });
     }
 

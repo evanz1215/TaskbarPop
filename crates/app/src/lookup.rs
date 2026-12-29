@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use taskbarpop_core::config::Item;
-use taskbarpop_core::window_match::{self, AppIdentity};
+use taskbarpop_core::window_match::{self, AppIdentity, Listed};
 use taskbarpop_pop::view::Icon;
 use taskbarpop_shell::switcher::Search;
 
@@ -21,10 +21,12 @@ pub struct Plan {
     pub unknown: Vec<Item>,
 }
 
-/// 開著的 App 與點它時要切換到的視窗，以及可以用系統管理員身分啟動的 App。
+/// 開著的 App 與點它時要切換到的視窗、它的全部視窗，以及可以用系統管理員身分啟動的 App。
 #[derive(Debug, Default, PartialEq)]
 pub struct Found {
     pub running: HashMap<Item, isize>,
+    /// 開著的 App 才有，由前到後。
+    pub windows: HashMap<Item, Vec<Listed>>,
     pub elevatable: HashSet<Item>,
 }
 
@@ -56,6 +58,7 @@ impl Lookup {
         for (item, identity) in plan.known.into_iter().chain(search.identities) {
             if let Some(window) = window_match::choose(&search.windows, &identity) {
                 found.running.insert(item.clone(), window.handle);
+                found.windows.insert(item.clone(), window_match::all(&search.windows, &identity));
             }
             if identity.can_run_as_admin {
                 found.elevatable.insert(item);
@@ -83,11 +86,18 @@ mod tests {
         AppIdentity { id: Some(format!("TaskbarPop.Tests.{name}")), can_run_as_admin: name == "B", ..Default::default() }
     }
 
+    fn window(handle: isize, id: &str, title: &str) -> OpenWindow {
+        OpenWindow { handle, id: Some(id.into()), title: title.into(), ..Default::default() }
+    }
+
+    fn listed(handle: isize, title: &str) -> Listed {
+        Listed { handle, title: title.into() }
+    }
+
     /// A 開著，視窗是 11。
     fn search(identities: &[(&str, AppIdentity)]) -> Search {
-        let window = |handle, id: &str| OpenWindow { handle, id: Some(id.into()), exe: None, topmost: false, minimized: false };
         Search {
-            windows: vec![window(99, "別的"), window(11, "TaskbarPop.Tests.A")],
+            windows: vec![window(99, "別的", "別的"), window(11, "TaskbarPop.Tests.A", "甲")],
             identities: identities.iter().map(|(name, identity)| (item(name), identity.clone())).collect(),
         }
     }
@@ -103,7 +113,11 @@ mod tests {
         let mut lookup = Lookup::default();
         let plan = lookup.plan(&items, false);
         assert_eq!(plan.unknown, [a.clone(), b.clone()]);
-        let expected = Found { running: [(a.clone(), 11)].into(), elevatable: [b.clone()].into() };
+        let expected = Found {
+            running: [(a.clone(), 11)].into(),
+            windows: [(a.clone(), vec![listed(11, "甲")])].into(),
+            elevatable: [b.clone()].into(),
+        };
         assert_eq!(lookup.finish(plan, search(&[("A", known("A")), ("B", known("B"))])), expected);
         let plan = lookup.plan(&items, true);
         assert!(plan.unknown.is_empty());
@@ -127,5 +141,26 @@ mod tests {
         assert!(lookup.finish(opened, search(&[])).running.is_empty());
         assert_eq!(lookup.finish(retry, search(&[("A", known("A"))])).running, [(item("A"), 11)].into());
         assert!(lookup.plan(&items, true).unknown.is_empty());
+    }
+
+    #[test]
+    fn every_window_of_an_item_is_listed_and_the_one_to_switch_to_stays_the_same() {
+        let (a, b) = (item("A"), item("B"));
+        let find = |front_to_back: Vec<OpenWindow>| {
+            let mut lookup = Lookup::default();
+            let plan = lookup.plan(&[a.clone(), b.clone()], false);
+            let identities = [(a.clone(), known("A")), (b.clone(), known("B"))].into();
+            lookup.finish(plan, Search { windows: front_to_back, identities })
+        };
+        let (first, second) = (|| window(11, "TaskbarPop.Tests.A", "甲"), || window(12, "TaskbarPop.Tests.A", "乙"));
+        let both = HashMap::from([(a.clone(), vec![listed(11, "甲"), listed(12, "乙")])]);
+        // 別的 App 在最前面：切換到 A 最近用過的視窗。
+        let found = find(vec![window(99, "別的", "別的"), first(), second()]);
+        assert_eq!((found.running, found.windows), (HashMap::from([(a.clone(), 11)]), both.clone()));
+        // A 已經在最前面：切換到最久沒用的，清單的順序不變。
+        let found = find(vec![first(), second(), window(99, "別的", "別的")]);
+        // 沒開著的 B 沒有清單。
+        assert_eq!(found.windows.get(&b), None);
+        assert_eq!((found.running, found.windows), (HashMap::from([(a.clone(), 12)]), both));
     }
 }

@@ -7,10 +7,17 @@ use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::settings::{Settings, Style, WhenRunning};
 use taskbarpop_core::spring;
 use taskbarpop_core::texts::Texts;
+use taskbarpop_core::window_match::Listed;
 
 use crate::frame::Frame;
+use crate::raster::Bitmap;
 use crate::theme::Theme;
 use crate::view::{Icon, View};
+
+/// 選單最多列出幾個視窗。
+const LISTED_WINDOWS: usize = 9;
+/// 選單上的視窗標題最多幾個字。
+const TITLE_LENGTH: usize = 48;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -27,6 +34,8 @@ pub enum Action {
     /// 使用者選了 App，item.admin 是這一次要不要用系統管理員身分；window 是要切換到的視窗，None 代表要啟動。
     /// 視窗關掉之後 Windows 就不允許切換到別的視窗，所以要馬上做。
     Choose { item: Item, window: Option<isize> },
+    /// 從選單的視窗清單選了這個視窗；它已經關掉時什麼都不做，不啟動新的一份。
+    SwitchTo(isize),
     SaveStyle(Style),
     /// 存成之後要呼叫 admin_saved。
     SaveAdmin { item: Item, admin: bool },
@@ -35,6 +44,8 @@ pub enum Action {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
+    /// 視窗清單的第幾個，從 0 起算。
+    Window(usize),
     NewWindow,
     RunAsAdmin,
     AlwaysAsAdmin,
@@ -44,8 +55,8 @@ pub enum Command {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
-    /// checked 是 None 代表不能打勾；keys 是靠右的按鍵說明。
-    Item { command: Command, text: String, keys: Option<String>, checked: Option<bool> },
+    /// checked 是 None 代表不能打勾；keys 是靠右的按鍵說明；icon 是畫在文字前面的圖，原本的大小，由畫選單的那一邊縮小。
+    Item { command: Command, text: String, keys: Option<String>, checked: Option<bool>, icon: Option<Arc<Bitmap>> },
     Line,
 }
 
@@ -60,6 +71,8 @@ pub struct Fan {
     phase: Phase,
     started: Option<f64>,
     running: HashMap<Item, isize>,
+    /// 開著的 App 的全部視窗，由前到後。
+    windows: HashMap<Item, Vec<Listed>>,
     elevatable: HashSet<Item>,
     /// 展開之後才在選單改過的；項目本身要等下次展開才會更新。
     admin_changes: HashMap<Item, bool>,
@@ -84,6 +97,7 @@ impl Fan {
             phase,
             started: None,
             running: HashMap::new(),
+            windows: HashMap::new(),
             elevatable: HashSet::new(),
             admin_changes: HashMap::new(),
             middle_pressed: None,
@@ -156,9 +170,30 @@ impl Fan {
         self.elevatable = items;
     }
 
+    /// 開著的 App 的全部視窗，由前到後；小點的數量與選單的視窗清單用。要在 set_running 之前呼叫。
+    pub fn set_windows(&mut self, windows: HashMap<Item, Vec<Listed>>) {
+        self.windows = windows;
+    }
+
     fn mark_running(&mut self, now: f64) {
-        let running: Vec<bool> = self.group.items.iter().map(|i| self.running.contains_key(i)).collect();
-        self.view.set_running(&running, now);
+        let windows: Vec<usize> = self.group.items.iter().map(|i| self.window_count(i)).collect();
+        self.view.set_running(&windows, now);
+    }
+
+    /// 開著的 App 至少算一個視窗，沒有清單時也一樣。
+    fn window_count(&self, item: &Item) -> usize {
+        if !self.running.contains_key(item) {
+            return 0;
+        }
+        self.windows.get(item).map_or(1, |windows| windows.len().max(1))
+    }
+
+    /// 選單上列出的視窗：兩個以上才列，最多 LISTED_WINDOWS 個。
+    fn listed(&self, item: &Item) -> &[Listed] {
+        match self.windows.get(item) {
+            Some(windows) if windows.len() >= 2 => &windows[..windows.len().min(LISTED_WINDOWS)],
+            _ => &[],
+        }
     }
 
     fn is_admin(&self, item: &Item) -> bool {
@@ -208,17 +243,35 @@ impl Fan {
     }
 
     /// 最上面有哪幾項依 App 而定；直接點就會啟動的不需要「開新視窗」。
+    /// 有兩個以上視窗的 App 先列出每個視窗，選了就切換過去；每一個前面都是這個項目的圖示，和展開畫面上的同一張。
     pub fn menu(&self, index: usize) -> Vec<Entry> {
         let texts = Texts::reload();
         let item = &self.group.items[index];
-        let entry = |command, text, checked| Entry::Item { command, text, keys: None, checked };
+        let entry = |command, text, checked| Entry::Item { command, text, keys: None, checked, icon: None };
         let mut entries = Vec::new();
+        let listed = self.listed(item);
+        // 同一個 App 的視窗共用一張，只複製一次。
+        let icon = self.icons.get(index).filter(|_| !listed.is_empty()).map(|icon| Arc::new(icon.image.clone()));
+        for (number, window) in listed.iter().enumerate() {
+            entries.push(Entry::Item {
+                command: Command::Window(number),
+                text: window_label(&window.title, &item.name),
+                keys: None,
+                checked: None,
+                icon: icon.clone(),
+            });
+        }
+        if !entries.is_empty() {
+            entries.push(Entry::Line);
+        }
+        let above = entries.len();
         if self.settings.when_running == WhenRunning::Switch && self.running.contains_key(item) {
             entries.push(Entry::Item {
                 command: Command::NewWindow,
                 text: texts.open_new_window(),
                 keys: Some(texts.open_new_window_keys()),
                 checked: None,
+                icon: None,
             });
         }
         // 設定檔可以手寫，已經是「永遠」的一定要能取消；這時不需要只有這一次的那一項。
@@ -229,7 +282,7 @@ impl Fan {
             }
             entries.push(entry(Command::AlwaysAsAdmin, texts.always_run_as_admin(), Some(always)));
         }
-        if !entries.is_empty() {
+        if entries.len() > above {
             entries.push(Entry::Line);
         }
         let styles = [texts.style_circle(), texts.style_fan(), texts.style_bare()];
@@ -246,6 +299,14 @@ impl Fan {
         let item = self.group.items[index].clone();
         let admin = self.is_admin(&item);
         match command {
+            // 選單收起時可能已經開始收合，使用者選的這一下仍然算數。
+            Command::Window(number) => match self.listed(&item).get(number).map(|window| window.handle) {
+                Some(window) => {
+                    self.collapse(now);
+                    vec![Action::SwitchTo(window)]
+                }
+                None => Vec::new(),
+            },
             Command::NewWindow => self.launch(item, admin, now),
             Command::RunAsAdmin => self.launch(item, true, now),
             Command::AlwaysAsAdmin => vec![Action::SaveAdmin { item, admin: !admin }],
@@ -276,6 +337,20 @@ impl Fan {
     }
 }
 
+/// 選單上的視窗名稱：沒有標題的用項目名稱，太長的截掉。& 留給畫選單的那一邊處理。
+fn window_label(title: &str, item_name: &str) -> String {
+    // 定位字元會被選單當成靠右的按鍵說明。
+    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let title = title.trim();
+    if title.is_empty() {
+        return item_name.to_string();
+    }
+    if title.chars().count() <= TITLE_LENGTH {
+        return title.to_string();
+    }
+    title.chars().take(TITLE_LENGTH - 1).chain(['…']).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,9 +364,12 @@ mod tests {
         let group = Group { id: "dev".into(), name: "開發".into(), items: vec![first, item("乙")], icon: None };
         let settings = Settings { when_running, ..Default::default() };
         let theme = Theme { light: false, accent: 0xFF0067C0 };
-        let icons = vec![icon(0xFFFF0000); 2];
+        let icons = vec![icon(FIRST_ICON), icon(SECOND_ICON)];
         Fan::new(group, icons, settings, theme, frame(2, 1000.0, 48.0, 1.0), animate)
     }
+
+    const FIRST_ICON: u32 = 0xFFFF0000;
+    const SECOND_ICON: u32 = 0xFF00FF00;
 
     fn plain() -> Fan {
         create(WhenRunning::Switch, item("甲"), false)
@@ -359,6 +437,138 @@ mod tests {
         let mut fan = create(WhenRunning::Launch, item("甲"), false);
         fan.set_running(only_first(), 0.0);
         assert_eq!(menu(&fan, 0), with(&[]), "every click already launches");
+    }
+
+    fn listed(handle: isize, title: &str) -> Listed {
+        Listed { handle, title: title.into() }
+    }
+
+    /// 甲開著，視窗由前到後是這些標題，代號從 11 起算。
+    fn with_windows(when_running: WhenRunning, titles: &[&str]) -> Fan {
+        let mut fan = create(when_running, item("甲"), false);
+        let windows = (11..).zip(titles).map(|(handle, title)| listed(handle, title)).collect();
+        fan.set_windows(HashMap::from([(item("甲"), windows)]));
+        fan.set_running(only_first(), 0.0);
+        fan
+    }
+
+    #[test]
+    fn app_with_several_windows_lists_them_above_everything_else() {
+        let fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
+        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", NEW_WINDOW, "—", "✓圓形底", "扇形底板", "只有圖示", "—", "設定…"]);
+        let commands: Vec<Option<Command>> = fan
+            .menu(0)
+            .into_iter()
+            .take(4)
+            .map(|entry| if let Entry::Item { command, .. } = entry { Some(command) } else { None })
+            .collect();
+        assert_eq!(commands, [Some(Command::Window(0)), Some(Command::Window(1)), None, Some(Command::NewWindow)]);
+        assert_eq!(menu(&fan, 1), with(&[]), "the other app is not open");
+
+        let mut fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
+        fan.set_elevatable(HashSet::from([item("甲")]));
+        assert_eq!(menu(&fan, 0), with(&["甲.txt", "乙.txt", "—", NEW_WINDOW, ONCE, ALWAYS]));
+
+        // 只有一個視窗時和原本一模一樣。
+        let fan = with_windows(WhenRunning::Switch, &["甲.txt"]);
+        assert_eq!(menu(&fan, 0), with(&[NEW_WINDOW]));
+        let fan = with_windows(WhenRunning::Launch, &["甲.txt"]);
+        assert_eq!(menu(&fan, 0), with(&[]));
+
+        // 每次點都啟動時，清單是唯一能切換的方式。
+        let fan = with_windows(WhenRunning::Launch, &["甲.txt", "乙.txt"]);
+        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", "✓圓形底", "扇形底板", "只有圖示", "—", "設定…"]);
+    }
+
+    /// 選單每一項前面的圖示是什麼顏色；沒有圖示的與分隔線是 None。
+    fn menu_icons(fan: &Fan, index: usize) -> Vec<Option<u32>> {
+        let colour = |entry: Entry| match entry {
+            Entry::Item { icon: Some(icon), .. } => {
+                assert_eq!((icon.width, icon.height), (96, 96), "the picture is handed over at its own size");
+                assert!(icon.pixels.iter().all(|&pixel| pixel == icon.pixels[0]));
+                Some(icon.pixels[0])
+            }
+            _ => None,
+        };
+        fan.menu(index).into_iter().map(colour).collect()
+    }
+
+    #[test]
+    fn only_listed_windows_carry_the_icon_of_their_app() {
+        let mut fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
+        fan.set_elevatable(HashSet::from([item("甲")]));
+        let mut expected = vec![None; 12];
+        expected[..2].fill(Some(FIRST_ICON));
+        assert_eq!(menu(&fan, 0).len(), 12);
+        assert_eq!(menu_icons(&fan, 0), expected);
+        assert_eq!(menu_icons(&fan, 1), [None; 5], "the other app has no list");
+
+        // 是這個項目自己的那一張，不是第一個項目的。
+        let mut fan = create(WhenRunning::Launch, item("甲"), false);
+        fan.set_windows(HashMap::from([(item("乙"), vec![listed(21, "一"), listed(22, "二"), listed(23, "三")])]));
+        fan.set_running(HashMap::from([(item("乙"), 21)]), 0.0);
+        assert_eq!(menu_icons(&fan, 1), [Some(SECOND_ICON), Some(SECOND_ICON), Some(SECOND_ICON), None, None, None, None, None, None]);
+        assert_eq!(menu_icons(&fan, 0), [None; 5]);
+
+        // 只有一個視窗時沒有清單，也就沒有圖示。
+        let fan = with_windows(WhenRunning::Switch, &["甲.txt"]);
+        assert_eq!(menu_icons(&fan, 0), [None; 7]);
+    }
+
+    #[test]
+    fn choosing_a_listed_window_collapses_and_switches_to_exactly_that_one() {
+        for when_running in [WhenRunning::Switch, WhenRunning::Launch] {
+            let mut fan = with_windows(when_running, &["甲.txt", "乙.txt"]);
+            // 清單上沒有的序號什麼都不做。
+            assert_eq!(fan.command(0, Command::Window(2), 0.0), []);
+            assert_eq!(fan.command(1, Command::Window(0), 0.0), []);
+            assert_eq!(fan.phase(), Phase::Open);
+            assert_eq!(fan.command(0, Command::Window(1), 0.0), [Action::SwitchTo(12)]);
+            assert_eq!(fan.phase(), Phase::Closed);
+        }
+        // 只有一個視窗時沒有清單。
+        let mut fan = with_windows(WhenRunning::Switch, &["甲.txt"]);
+        assert_eq!(fan.command(0, Command::Window(0), 0.0), []);
+        assert_eq!(fan.phase(), Phase::Open);
+        // 選單收起時剛好開始收合，選的這一下仍然算數。
+        let mut fan = create(WhenRunning::Switch, item("甲"), true);
+        fan.set_windows(HashMap::from([(item("甲"), vec![listed(11, "甲.txt"), listed(12, "乙.txt")])]));
+        fan.set_running(only_first(), 0.0);
+        fan.collapse(0.0);
+        assert_eq!(fan.command(0, Command::Window(0), 0.0), [Action::SwitchTo(11)]);
+        assert_eq!(fan.phase(), Phase::Closing);
+    }
+
+    #[test]
+    fn listed_windows_show_a_readable_title_and_at_most_nine() {
+        let exactly = "字".repeat(48);
+        let longer = "字".repeat(49);
+        let cut = format!("{}…", "字".repeat(47));
+        let fan = with_windows(WhenRunning::Launch, &["", "  ", &exactly, &longer, "A & B", "分\t頁"]);
+        assert_eq!(menu(&fan, 0)[..7], ["甲", "甲", exactly.as_str(), cut.as_str(), "A & B", "分 頁", "—"]);
+
+        let titles: Vec<String> = (1..=10).map(|number| format!("視窗 {number}")).collect();
+        let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+        let mut fan = with_windows(WhenRunning::Launch, &titles);
+        let shown = menu(&fan, 0);
+        assert_eq!(shown[..10], [&titles[..9], &["—"]].concat());
+        assert_eq!(shown.len(), 10 + PLAIN.len());
+        assert_eq!(fan.command(0, Command::Window(9), 0.0), [], "the tenth window is not on the list");
+        assert_eq!(fan.command(0, Command::Window(8), 0.0), [Action::SwitchTo(19)]);
+    }
+
+    #[test]
+    fn dots_follow_the_number_of_windows() {
+        let fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt", "丙.txt", "丁.txt", "戊.txt"]);
+        assert_eq!((fan.view.windows(0), fan.view.windows(1)), (5, 0));
+        // 開著但沒有清單的算一個。
+        let mut fan = plain();
+        fan.set_running(only_first(), 0.0);
+        assert_eq!((fan.view.windows(0), fan.view.windows(1)), (1, 0));
+        // 換風格之後數量留著。
+        let mut fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
+        fan.command(0, Command::Style(Style::Fan), 0.0);
+        assert_eq!((fan.view.windows(0), fan.view.windows(1)), (2, 0));
     }
 
     #[test]

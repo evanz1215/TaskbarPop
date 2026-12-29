@@ -15,6 +15,15 @@ pub struct OpenWindow {
     pub exe: Option<String>,
     pub topmost: bool,
     pub minimized: bool,
+    /// 標題列上的文字，沒有時是空的。
+    pub title: String,
+}
+
+/// 清單上的一個視窗：選了要切換到哪一個，以及給人看的標題。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listed {
+    pub handle: isize,
+    pub title: String,
 }
 
 /// 群組裡的項目用什麼認出它的視窗；檔案、資料夾與網址兩個都是 None，對不到任何視窗。
@@ -78,6 +87,12 @@ pub fn choose<'a>(front_to_back: &'a [OpenWindow], app: &AppIdentity) -> Option<
         Some(front) if belongs(front, app) => own.rfind(|window| !std::ptr::eq(*window, front)).or(Some(front)),
         _ => own.next(),
     }
+}
+
+/// App 的全部視窗，由前到後，也就是最近用過的在前面。視窗包含所有 App 的。
+pub fn all(front_to_back: &[OpenWindow], app: &AppIdentity) -> Vec<Listed> {
+    let own = front_to_back.iter().filter(|window| belongs(window, app));
+    own.map(|window| Listed { handle: window.handle, title: window.title.clone() }).collect()
 }
 
 fn same(a: &Option<String>, b: &Option<String>) -> bool {
@@ -186,10 +201,22 @@ mod tests {
                     exe: None,
                     topmost: name.starts_with('T'),
                     minimized: name.ends_with('-'),
+                    title: String::new(),
                 })
                 .collect();
             let chosen = choose(&windows, &app(Some(wanted), None)).map(|window| names[window.handle as usize]);
             assert_eq!(chosen, expected, "{front_to_back} {wanted}");
         }
+    }
+
+    #[test]
+    fn all_windows_of_an_app_are_listed_front_to_back() {
+        let window = |handle, id: &str, title: &str| OpenWindow { handle, id: Some(id.into()), title: title.into(), ..Default::default() };
+        let windows = [window(99, "B", "別的"), window(11, "A", "甲"), window(12, "A", "乙")];
+        let listed = |handle, title: &str| Listed { handle, title: title.into() };
+        assert_eq!(all(&windows, &app(Some("A"), None)), [listed(11, "甲"), listed(12, "乙")]);
+        assert_eq!(all(&windows, &app(Some("B"), None)), [listed(99, "別的")]);
+        assert_eq!(all(&windows, &app(Some("C"), None)), []);
+        assert_eq!(all(&windows, &AppIdentity::default()), []);
     }
 }

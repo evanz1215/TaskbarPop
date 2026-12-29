@@ -167,6 +167,7 @@
   "shortcutNameTaken": "“{path}”处已有另一个快捷方式，因此没有替换。",
   "backupFailed": "备份失败。{reason}",
   "running": "正在运行",
+  "runningWindows": "正在运行，{count} 个窗口",
   "openNewWindow": "打开新窗口",
   "openNewWindowKeys": "Shift + 点击",
   "openNewWindowHint": "按住 Shift 键点击可打开新窗口",

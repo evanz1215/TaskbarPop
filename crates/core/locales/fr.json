@@ -167,6 +167,7 @@
   "shortcutNameTaken": "Un autre raccourci existe déjà à l’emplacement «\u00A0{path}\u00A0», il n’a donc pas été remplacé.",
   "backupFailed": "Échec de la sauvegarde. {reason}",
   "running": "En cours d’exécution",
+  "runningWindows": "En cours d’exécution, {count} fenêtre | En cours d’exécution, {count} fenêtres",
   "openNewWindow": "Ouvrir une nouvelle fenêtre",
   "openNewWindowKeys": "Maj + clic",
   "openNewWindowHint": "Maj + clic\u00A0: nouvelle fenêtre",

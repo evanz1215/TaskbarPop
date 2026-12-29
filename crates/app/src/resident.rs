@@ -218,8 +218,8 @@ fn main_loop() {
             }
         }
         let next = pump();
-        if let Some((window, wanted, entries)) = with(Resident::take_menu).flatten() {
-            open_menu(window, wanted, entries);
+        if let Some((window, wanted, entries, scale)) = with(Resident::take_menu).flatten() {
+            open_menu(window, wanted, entries, scale);
             continue;
         }
         match next {
@@ -255,7 +255,8 @@ fn pump() -> Next {
 }
 
 /// 選單關閉後才回來；這段期間不能占用 RESIDENT，計時器才能繼續處理事情。
-fn open_menu(window: HWND, wanted: Menu, entries: Vec<Entry>) {
+/// scale 是展開的視窗所在螢幕的縮放比例，選單上的圖示照它決定大小。
+fn open_menu(window: HWND, wanted: Menu, entries: Vec<Entry>, scale: f64) {
     MENU_OPEN.set(true);
     let owner = with(|resident| resident.window).unwrap_or(window);
     unsafe {
@@ -273,7 +274,7 @@ fn open_menu(window: HWND, wanted: Menu, entries: Vec<Entry>) {
         with(|resident| resident.tray_chosen(chosen, escaped));
         None
     } else {
-        menu::show(window, &entries, x, y)
+        menu::show(window, &entries, scale, x, y)
     };
     let _ = unsafe { KillTimer(Some(owner), MENU_TIMER) };
     MENU_OPEN.set(false);
@@ -534,6 +535,7 @@ impl Resident {
         let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == *number) else { return };
         let (_, found) = self.found.take().expect("剛才還在");
         fan.fan.set_elevatable(found.elevatable);
+        fan.fan.set_windows(found.windows);
         fan.fan.set_running(found.running, now());
         fan.redraw();
     }
@@ -541,8 +543,8 @@ impl Resident {
     fn outcomes(&mut self, i: usize, outcomes: Vec<Outcome>) {
         for outcome in outcomes {
             match outcome {
-                Outcome::Do(Action::Choose { item, window }) => {
-                    if !window.is_some_and(switcher::switch_to) {
+                Outcome::Do(action @ (Action::Choose { .. } | Action::SwitchTo(_))) => {
+                    if let Some(item) = switch_or_launch(action, switcher::switch_to) {
                         self.launch(item);
                     }
                 }
@@ -571,19 +573,19 @@ impl Resident {
         }
     }
 
-    /// 要打開的選單，以及它屬於哪個視窗。
-    fn take_menu(&mut self) -> Option<(HWND, Menu, Vec<Entry>)> {
+    /// 要打開的選單、它屬於哪個視窗，以及那個視窗所在螢幕的縮放比例。
+    fn take_menu(&mut self) -> Option<(HWND, Menu, Vec<Entry>, f64)> {
         let wanted = self.menu.take()?;
         let choice = settings::load(&paths::settings_file()).theme;
         menu::use_theme(appearance::theme(choice).light);
         match wanted {
             Menu::Tray { .. } => {
                 Texts::reload();
-                Some((self.window, wanted, Vec::new()))
+                Some((self.window, wanted, Vec::new(), 1.0))
             }
             Menu::Fan { number, index, .. } => {
                 let fan = self.fans.iter().find(|fan| fan.number == number && !fan.fan.is_closing())?;
-                Some((fan.handle(), wanted, fan.fan.menu(index)))
+                Some((fan.handle(), wanted, fan.fan.menu(index), fan.fan.frame.scale))
             }
         }
     }
@@ -735,6 +737,19 @@ fn close_settings_window(starting: u32) {
     }
 }
 
+/// 切換到視窗，回傳接下來要啟動的項目；switch 回傳有沒有切過去。
+/// 點項目時切不過去就啟動它；從清單選的是特定的視窗，切不過去時什麼都不做。其他的動作不歸這裡管。
+fn switch_or_launch(action: Action, switch: impl FnOnce(isize) -> bool) -> Option<Item> {
+    match action {
+        Action::Choose { item, window } => (!window.is_some_and(switch)).then_some(item),
+        Action::SwitchTo(window) => {
+            switch(window);
+            None
+        }
+        _ => None,
+    }
+}
+
 fn close_menu() {
     if MENU_OPEN.get() {
         let _ = unsafe { EndMenu() };
@@ -752,4 +767,32 @@ fn load_icons(items: &[Item], stop: Option<&AtomicBool>) -> Icons {
     let _sta = Sta::enter();
     let wanted = items.iter().take_while(|_| !stop.is_some_and(|stop| stop.load(Ordering::Relaxed)));
     wanted.map(|item| (item.clone(), Arc::new(shell_icon::for_fan(item)))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 回傳要啟動的項目，以及試著切換到哪些視窗。
+    fn after(action: Action, switched: bool) -> (Option<Item>, Vec<isize>) {
+        let asked = RefCell::new(Vec::new());
+        let item = switch_or_launch(action, |window| {
+            asked.borrow_mut().push(window);
+            switched
+        });
+        (item, asked.into_inner())
+    }
+
+    #[test]
+    fn only_a_click_on_the_item_launches_when_the_window_is_gone() {
+        let item = Item::app("甲", "TaskbarPop.Tests.A");
+        let clicked = || Action::Choose { item: item.clone(), window: Some(11) };
+        assert_eq!(after(clicked(), true), (None, vec![11]));
+        assert_eq!(after(clicked(), false), (Some(item.clone()), vec![11]));
+        assert_eq!(after(Action::Choose { item: item.clone(), window: None }, true), (Some(item.clone()), vec![]));
+        // 從清單選的視窗：切得過去或已經關掉，都不啟動。
+        assert_eq!(after(Action::SwitchTo(12), true), (None, vec![12]));
+        assert_eq!(after(Action::SwitchTo(12), false), (None, vec![12]));
+        assert_eq!(after(Action::OpenSettings, false), (None, vec![]));
+    }
 }

@@ -167,6 +167,7 @@
   "shortcutNameTaken": "Já existe outro atalho em “{path}”, então ele não foi substituído.",
   "backupFailed": "Falha no backup. {reason}",
   "running": "Em execução",
+  "runningWindows": "Em execução, {count} janela | Em execução, {count} janelas",
   "openNewWindow": "Abrir nova janela",
   "openNewWindowKeys": "Shift + clique",
   "openNewWindowHint": "Shift + clique: nova janela",

@@ -167,6 +167,7 @@
   "shortcutNameTaken": "Another shortcut already exists at “{path}”, so it wasn’t replaced.",
   "backupFailed": "Backup failed. {reason}",
   "running": "Running",
+  "runningWindows": "Running, {count} window | Running, {count} windows",
   "openNewWindow": "Open new window",
   "openNewWindowKeys": "Shift + click",
   "openNewWindowHint": "Shift + click for a new window",
