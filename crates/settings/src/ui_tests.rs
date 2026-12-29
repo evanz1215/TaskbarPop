@@ -66,6 +66,9 @@ struct Calls {
     described: Cell<usize>,
     /// 開機自動啟動要看的登錄機碼；沒有指定時用大家共用、沒有人會寫的那一個。
     auto_start_key: RefCell<Option<String>>,
+    /// 每開始錄製一次快捷鍵記一筆：那時別的群組用掉的快捷鍵與群組的名稱、把結果送給畫面的那一頭（測試用它假裝按了鍵）、
+    /// 畫面要求停止了沒。
+    recordings: RefCell<Vec<(Vec<(Hotkey, String)>, futures::channel::mpsc::UnboundedSender<crate::hotkey_recorder::Report>, Rc<Cell<bool>>)>>,
 }
 
 struct Ui {
@@ -275,7 +278,7 @@ impl Ui {
 }
 
 fn outside(calls: &Rc<Calls>) -> Outside {
-    let [a, b, c, d, e, f, g, h] = std::array::from_fn(|_| calls.clone());
+    let [a, b, c, d, e, f, g, h, i] = std::array::from_fn(|_| calls.clone());
     Outside {
         choose: Rc::new(move |what, _, cx| {
             a.asked.borrow_mut().push(what);
@@ -308,6 +311,12 @@ fn outside(calls: &Rc<Calls>) -> Outside {
         describe_system: Rc::new(move |_| {
             h.described.set(h.described.get() + 1);
             Task::ready(h.system.borrow().clone())
+        }),
+        record_hotkey: Rc::new(move |taken| {
+            let (reports, received) = futures::channel::mpsc::unbounded();
+            let stopped = Rc::new(Cell::new(false));
+            i.recordings.borrow_mut().push((taken, reports, stopped.clone()));
+            (received, crate::key_hook::Stop::new(move || stopped.set(true)))
         }),
     }
 }

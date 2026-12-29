@@ -30,6 +30,15 @@ impl Key {
         }
     }
 
+    /// 從 Windows 的虛擬鍵碼讀回來；不能當快捷鍵的鍵（例如 Home、數字鍵盤的數字、F13）是 None。
+    pub fn from_virtual_key(code: u32) -> Option<Self> {
+        match code {
+            0x30..=0x39 | 0x41..=0x5A => Some(Key::Character(char::from(code as u8))),
+            0x70..=0x7B => Some(Key::Function((code - 0x6F) as u8)),
+            _ => None,
+        }
+    }
+
     fn is_valid(self) -> bool {
         match self {
             Key::Character(c) => c.is_ascii_uppercase() || c.is_ascii_digit(),
@@ -234,6 +243,26 @@ mod tests {
         }
         let code = |key: Key| key.virtual_key();
         assert_eq!((code(Key::Character('A')), code(Key::Character('0')), code(Key::Function(1)), code(Key::Function(12))), (0x41, 0x30, 0x70, 0x7B));
+    }
+
+    #[test]
+    fn keys_are_read_back_from_their_windows_codes() {
+        let read = Key::from_virtual_key;
+        assert_eq!(
+            (read(0x41), read(0x30), read(0x70), read(0x7B)),
+            (Some(Key::Character('A')), Some(Key::Character('0')), Some(Key::Function(1)), Some(Key::Function(12)))
+        );
+        // Home、數字鍵盤的 1、F13，以及緊鄰在可以用的範圍外面的鍵碼。
+        for code in [0x24, 0x61, 0x7C, 0x2F, 0x3A, 0x40, 0x5B, 0x6F, 0] {
+            assert_eq!(read(code), None, "{code:#x}");
+        }
+        let keys = Key::all();
+        assert_eq!(keys.len(), 48);
+        for key in keys {
+            assert_eq!(read(key.virtual_key()), Some(key), "{key}");
+        }
+        // 讀得回來的就只有這 48 個。
+        assert_eq!((0..=0x1FF).filter(|code| read(*code).is_some()).count(), 48);
     }
 
     #[test]
