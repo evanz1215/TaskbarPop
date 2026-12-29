@@ -20,6 +20,8 @@ pub struct Files {
     pub start_menu: Option<PathBuf>,
     /// 背景程式寫的更新狀態；None 時沒有更新功能，一般頁不顯示自動更新與版本。
     pub update_state: Option<PathBuf>,
+    /// 常駐程式寫的狀態檔：註冊不成的快捷鍵。
+    pub hotkeys: PathBuf,
 }
 
 impl Files {
@@ -32,6 +34,7 @@ impl Files {
             exe: std::env::current_exe()?.with_file_name(shortcuts::EXE_NAME),
             start_menu: folders::start_menu(),
             update_state: service::can_update().then(|| UpdateFiles::for_current_user().state()),
+            hotkeys: paths::hotkeys_file(),
         })
     }
 }

@@ -9,6 +9,8 @@ use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use taskbarpop_core::config::Target;
+use taskbarpop_core::document::HotkeyResult;
+use taskbarpop_core::hotkey::Hotkey;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::auto_start::AutoStart;
 use taskbarpop_shell::error_log;
@@ -16,6 +18,7 @@ use taskbarpop_shell::error_log;
 use crate::files::Files;
 use crate::general_page::GeneralPage;
 use crate::groups_page::{GroupsPage, PageEvent};
+use crate::hotkey_box::{HotkeyBox, HotkeyClosed};
 use crate::icons::Icons;
 use crate::look_page::LookPage;
 use crate::look_settings::{LookChanged, LookSettings};
@@ -89,6 +92,7 @@ pub struct SettingsWindow {
     is_foreground: Rc<dyn Fn(&App) -> bool>,
     picker: Option<Entity<Picker>>,
     site_box: Option<Entity<SiteBox>>,
+    pub hotkey_box: Option<Entity<HotkeyBox>>,
     /// 加入網站的面板正在選圖片。
     site_browsing: Rc<Cell<bool>>,
     pub notice: Option<Notice>,
@@ -119,10 +123,12 @@ impl SettingsWindow {
         let look_page = cx.new(|cx| LookPage::new(session.clone(), look.clone(), setup.shell.clone(), cx));
         let watches = Self::watch_registry(&setup.keys, &session, &look, &look_page, handle, cx);
         session.update(cx, |session, cx| session.open(cx));
-        let groups_page = cx.new(|cx| GroupsPage::new(session.clone(), icons.clone(), setup.outside.clone(), window, cx));
+        let (outside, auto_start) = (setup.outside.clone(), setup.auto_start.clone());
+        let groups_page = cx.new(|cx| GroupsPage::new(session.clone(), icons.clone(), outside, auto_start, window, cx));
         cx.subscribe_in(&groups_page, window, |this, _, event, window, cx| match event {
             PageEvent::PickRequested => this.open_picker(window, cx),
             PageEvent::SiteRequested => this.open_site_box(window, cx),
+            PageEvent::HotkeyRequested => this.open_hotkey_box(window, cx),
             PageEvent::Noticed(notice) => this.show_notice(notice.clone(), cx),
         })
         .detach();
@@ -146,6 +152,7 @@ impl SettingsWindow {
             is_foreground,
             picker: None,
             site_box: None,
+            hotkey_box: None,
             site_browsing: Rc::default(),
             notice: None,
             notice_timer: None,
@@ -174,6 +181,7 @@ impl SettingsWindow {
             // 剛才可能釘選了，群組頁的勾選要照現在的情況。
             this.session.update(cx, |session, cx| session.check_pin(cx));
             this.general_page.update(cx, |page, cx| page.refresh(cx));
+            this.groups_page.update(cx, |page, cx| page.refresh_auto_start(cx));
             if let Some(notice) = notice {
                 this.show_notice(notice.clone(), cx);
             }
@@ -237,6 +245,9 @@ impl SettingsWindow {
         if self.site_box.as_ref().is_some_and(|site_box| site_box.read(cx).group_id() != group) {
             self.close_site_box(cx);
         }
+        if self.hotkey_box.as_ref().is_some_and(|hotkey_box| hotkey_box.read(cx).group_id() != group) {
+            self.close_hotkey_box(cx);
+        }
         self.go_to(Page::Groups, window, cx);
         self.session.update(cx, |session, cx| session.select(group, cx));
     }
@@ -253,6 +264,7 @@ impl SettingsWindow {
         });
         if window.is_window_active() {
             self.general_page.update(cx, |page, cx| page.refresh(cx));
+            self.groups_page.update(cx, |page, cx| page.refresh_auto_start(cx));
             self.look_page.update(cx, |page, cx| page.refresh(cx));
             if let Some(welcome) = self.welcome.clone() {
                 welcome.update(cx, |welcome, cx| welcome.focus_if_due(window, cx));
@@ -272,11 +284,16 @@ impl SettingsWindow {
             error_log::write("結束前沒有存成");
         }
         self.session.read(cx).wait_for_shortcuts();
+        self.stop_watching(cx);
+        true
+    }
+
+    /// 不再看檔案與登錄；關閉視窗時呼叫，測試在刪掉暫存資料夾之前也要呼叫。
+    pub fn stop_watching(&mut self, cx: &mut Context<Self>) {
         self.watches.clear();
         self.session.update(cx, |session, _| session.close());
         self.look.update(cx, |look, _| look.close());
         self.general_page.update(cx, |page, _| page.close());
-        true
     }
 
     fn on_look_changed(&mut self, look: &Entity<LookSettings>, _: &LookChanged, window: &mut Window, cx: &mut Context<Self>) {
@@ -305,6 +322,9 @@ impl SettingsWindow {
                 if self.site_box.as_ref().is_some_and(|site_box| selected.as_deref() != Some(site_box.read(cx).group_id())) {
                     self.close_site_box(cx);
                 }
+                if self.hotkey_box.as_ref().is_some_and(|hotkey_box| selected.as_deref() != Some(hotkey_box.read(cx).group_id())) {
+                    self.close_hotkey_box(cx);
+                }
                 if broken && self.notice.as_ref().is_some_and(|notice| notice.undo.is_some()) {
                     self.hide_notice(cx);
                 }
@@ -322,7 +342,7 @@ impl SettingsWindow {
         match page {
             Page::Look => self.look_page.update(cx, |page, cx| page.enter(cx)),
             Page::General => self.general_page.update(cx, |page, cx| page.refresh(cx)),
-            Page::Groups => {}
+            Page::Groups => self.groups_page.update(cx, |page, cx| page.refresh_auto_start(cx)),
         }
         if page != Page::Look {
             self.look_page.update(cx, |page, _| page.leave());
@@ -420,6 +440,40 @@ impl SettingsWindow {
             }
         })
         .detach();
+    }
+
+    /* ---------- 快捷鍵的面板 ---------- */
+
+    fn open_hotkey_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (None, None, None) = (&self.picker, &self.site_box, &self.hotkey_box) else { return };
+        let Some(group) = self.session.read(cx).selected().cloned() else { return };
+        let (session, current) = (self.session.clone(), self.session.read(cx).hotkey(&group.id));
+        let hotkey_box = cx.new(|cx| HotkeyBox::new(group, current, session, window, cx));
+        cx.subscribe_in(&hotkey_box, window, |this, hotkey_box, HotkeyClosed(hotkey), window, cx| {
+            let group = hotkey_box.read(cx).group_id().to_string();
+            this.close_hotkey_box(cx);
+            if let Some(hotkey) = hotkey {
+                this.set_hotkey(&group, *hotkey, cx);
+            }
+            this.groups_page.update(cx, |page, cx| page.focus_after_hotkey(window, cx));
+        })
+        .detach();
+        self.hotkey_box = Some(hotkey_box);
+        cx.notify();
+    }
+
+    fn close_hotkey_box(&mut self, cx: &mut Context<Self>) {
+        self.hotkey_box = None;
+        cx.notify();
+    }
+
+    fn set_hotkey(&mut self, group: &str, hotkey: Hotkey, cx: &mut Context<Self>) {
+        let result = self.session.update(cx, |session, cx| session.set_hotkey(group, Some(hotkey), cx));
+        // 面板開著時，別處剛好把同一組給了另一個群組。
+        if let HotkeyResult::UsedBy(owner) = result {
+            let name = self.session.read(cx).groups().iter().find(|g| g.id == owner).map_or(owner.clone(), |g| g.name.clone());
+            self.show_notice(Notice::new(Texts::current().hotkey_used_by(&name)), cx);
+        }
     }
 
     /* ---------- 下方的提示 ---------- */
@@ -558,7 +612,7 @@ impl Render for SettingsWindow {
             Page::Look => self.look_page.clone().into_any_element(),
             Page::General => self.general_page.clone().into_any_element(),
         };
-        let is_covered = self.picker.is_some() || self.site_box.is_some() || self.welcome.is_some();
+        let is_covered = self.picker.is_some() || self.site_box.is_some() || self.hotkey_box.is_some() || self.welcome.is_some();
         self.groups_page.update(cx, |page, _| page.is_covered = is_covered);
         // 上面蓋著面板時，輔助工具也不能讀到或按到後面的東西。
         let behind = div()
@@ -579,6 +633,7 @@ impl Render for SettingsWindow {
             .child(behind)
             .children(self.picker.clone())
             .children(self.site_box.clone())
+            .children(self.hotkey_box.clone())
             .children(self.welcome.clone())
             .child(self.notice_bar(cx))
     }

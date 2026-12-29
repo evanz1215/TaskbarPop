@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use futures::channel::oneshot;
 use gpui_kit::{App, Context, EventEmitter, Task};
 use taskbarpop_core::config::{Group, Item, Target};
-use taskbarpop_core::document::{AddResult, GroupDocument, RemovedGroup, RemovedItem, SaveResult, SetResult};
+use taskbarpop_core::document::{AddResult, GroupDocument, HotkeyResult, RemovedGroup, RemovedItem, SaveResult, SetResult};
+use taskbarpop_core::hotkey::{self, Hotkey, Unavailable};
+use taskbarpop_core::request::Request;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{safe_file, suggestions};
 use taskbarpop_shell::error_log;
@@ -38,6 +40,9 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 在背景檢查這些目標還在不在，結果照同樣的順序；少給的當成沒有檢查。
 pub type PresenceCheck = Rc<dyn Fn(Vec<Target>, &App) -> Task<Vec<Presence>>>;
+
+/// 把要求交給常駐程式，結果是有沒有送到。
+pub type SendRequest = Rc<dyn Fn(Request, &App) -> Task<bool>>;
 
 /// 畫面下方的提示。
 #[derive(Clone, Debug)]
@@ -71,6 +76,8 @@ pub enum Event {
     PinChanged,
     /// 找不到的項目變了；各列都還在，不必重畫。
     PresenceChanged,
+    /// 快捷鍵，或它能不能用、有沒有通知到常駐程式，變了；各列都還在，不必重畫。
+    HotkeysChanged,
     Noticed(Notice),
     /// 已經不等之後才釘選成功的群組。
     PinnedLate(String),
@@ -121,6 +128,17 @@ pub struct Session {
     /// 最近一次送去檢查的目標。
     checked: Vec<Target>,
     presence_checks: usize,
+    resident: Option<SendRequest>,
+    /// 有效的快捷鍵與群組的 id，還沒存檔的也算。
+    hotkeys: Vec<(String, Hotkey)>,
+    /// 檔案裡有效的快捷鍵：載入時的，或上次存檔後的。
+    saved_hotkeys: Vec<(String, Hotkey)>,
+    /// 最近一次通知常駐程式沒有送到，它用的還是舊的快捷鍵。
+    unreached: bool,
+    refreshes: usize,
+    /// 常駐程式註冊不成的快捷鍵，照它寫的狀態檔。
+    unavailable: Vec<Unavailable>,
+    status_watch: Option<Watch>,
     icon_changes: Vec<IconChange>,
     icon_number: usize,
     icon_wait: Duration,
@@ -157,6 +175,13 @@ impl Session {
             missing: HashSet::new(),
             checked: Vec::new(),
             presence_checks: 0,
+            resident: None,
+            hotkeys: Vec::new(),
+            saved_hotkeys: Vec::new(),
+            unreached: false,
+            refreshes: 0,
+            unavailable: Vec::new(),
+            status_watch: None,
             icon_changes: Vec::new(),
             icon_number: 0,
             icon_wait: Duration::ZERO,
@@ -211,6 +236,72 @@ impl Session {
 
     pub fn has_missing(&self, group: &Group) -> bool {
         group.items.iter().any(|item| self.is_missing(item))
+    }
+
+    /// 指定怎麼通知常駐程式；沒有指定時不通知。
+    pub fn use_resident(&mut self, send: SendRequest) {
+        self.resident = Some(send);
+    }
+
+    /// 這個群組有效的快捷鍵，還沒存檔的也算。手寫重複時後面那個群組沒有。
+    pub fn hotkey(&self, group: &str) -> Option<Hotkey> {
+        self.hotkeys.iter().find(|(id, _)| id == group).map(|(_, hotkey)| *hotkey)
+    }
+
+    /// 除了 group 以外，已經用了這組快捷鍵的群組的名稱。
+    pub fn hotkey_owner(&self, group: &str, hotkey: Hotkey) -> Option<String> {
+        let (id, _) = self.hotkeys.iter().find(|(id, used)| id != group && *used == hotkey)?;
+        Some(self.find(id).map_or_else(|| id.clone(), |owner| owner.name.clone()))
+    }
+
+    /// 設定群組的快捷鍵，None 是清除；有改到就馬上存檔，常駐程式才會跟著換。別的群組已經用了同一組時不改。
+    pub fn set_hotkey(&mut self, group: &str, hotkey: Option<Hotkey>, cx: &mut Context<Self>) -> HotkeyResult {
+        let Some(document) = &mut self.document else { return HotkeyResult::NoGroup };
+        let result = document.set_hotkey(group, hotkey);
+        if result == HotkeyResult::Changed {
+            self.edited(cx);
+            cx.emit(Event::HotkeysChanged);
+            self.save_now(cx);
+        }
+        result
+    }
+
+    /// 常駐程式註冊不成這個群組現在的快捷鍵，例如別的程式先用了。狀態檔列的是另一組時不算。
+    pub fn hotkey_is_unavailable(&self, group: &str) -> bool {
+        self.hotkey(group).is_some_and(|hotkey| self.unavailable.iter().any(|one| one.group == group && one.hotkey == hotkey))
+    }
+
+    /// 快捷鍵已經存檔，但是最近一次沒有通知到常駐程式。
+    pub fn hotkeys_unreached(&self) -> bool {
+        self.unreached
+    }
+
+    fn read_hotkey_status(&mut self, cx: &mut Context<Self>) {
+        let unavailable = hotkey::read_status(&self.files.hotkeys);
+        if unavailable != self.unavailable {
+            self.unavailable = unavailable;
+            cx.emit(Event::HotkeysChanged);
+        }
+    }
+
+    /// 剛存檔之後呼叫：有效的快捷鍵和存檔前不同，或上次沒有通知到，就請常駐程式重新註冊。
+    fn tell_resident_about_hotkeys(&mut self, cx: &mut Context<Self>) {
+        let saved = self.document.as_ref().map(GroupDocument::hotkeys).unwrap_or_default();
+        let changed = std::mem::replace(&mut self.saved_hotkeys, saved.clone()) != saved;
+        let Some(send) = self.resident.clone().filter(|_| changed || self.unreached) else { return };
+        // 等待時又送了一次的話，只看最後那一次的結果。
+        self.refreshes += 1;
+        let (number, sent) = (self.refreshes, send(Request::Refresh, cx));
+        cx.spawn(async move |this, cx| {
+            let sent = sent.await;
+            let _ = this.update(cx, |session, cx| {
+                if number == session.refreshes && session.unreached == sent {
+                    session.unreached = !sent;
+                    cx.emit(Event::HotkeysChanged);
+                }
+            });
+        })
+        .detach();
     }
 
     /// 所有群組的目標，照順序，重複的只留一個。
@@ -300,6 +391,7 @@ impl Session {
 
     pub fn open(&mut self, cx: &mut Context<Self>) {
         self.start_watching(cx);
+        self.read_hotkey_status(cx);
         self.load(cx);
         self.built = Some(ShortcutContent::of(&self.groups));
         self.rename_settings_shortcut(false, cx);
@@ -311,6 +403,11 @@ impl Session {
             let _ = this.update(cx, |session, cx| session.check_file(cx));
         });
         self.watch = watch.inspect_err(|error| error_log::write(error)).ok();
+        let this = cx.weak_entity();
+        let status = Watch::file(&self.files.hotkeys, cx, move |cx| {
+            let _ = this.update(cx, |session, cx| session.read_hotkey_status(cx));
+        });
+        self.status_watch = status.inspect_err(|error| error_log::write(error)).ok();
     }
 
     /// Texts::current() 剛換成別的語言、畫面也更新了：錯誤改用新的語言，再換設定捷徑的名稱。
@@ -351,6 +448,7 @@ impl Session {
     pub fn close(&mut self) {
         self.closed = true;
         self.watch = None;
+        self.status_watch = None;
         self.next_check = None;
         self.after_pinning = None;
     }
@@ -608,7 +706,10 @@ impl Session {
     fn save(&mut self, cx: &mut Context<Self>) -> Option<bool> {
         self.save_timer = None;
         match self.document.as_mut().map_or(SaveResult::Unchanged, GroupDocument::save) {
-            SaveResult::Saved => Some(true),
+            SaveResult::Saved => {
+                self.tell_resident_about_hotkeys(cx);
+                Some(true)
+            }
             SaveResult::Unchanged | SaveResult::Locked => Some(false),
             SaveResult::ChangedElsewhere => {
                 self.load(cx);
@@ -927,6 +1028,8 @@ impl Session {
             self.try_again_later();
         }
         self.groups = Rc::new(document.groups());
+        self.hotkeys = document.hotkeys();
+        self.saved_hotkeys = self.hotkeys.clone();
         self.document = Some(document);
         // 設定檔暫時有錯時先記著，修好後才會回到同一組。
         if self.errors().is_empty() && self.selected().is_none() {
@@ -939,6 +1042,7 @@ impl Session {
 
     fn edited(&mut self, cx: &mut Context<Self>) {
         self.groups = Rc::new(self.document.as_ref().map(GroupDocument::groups).unwrap_or_default());
+        self.hotkeys = self.document.as_ref().map(GroupDocument::hotkeys).unwrap_or_default();
         // 有還沒查過的目標才查，也就是加了項目或重新指定之後；改名、調整順序與移除都不必。
         if self.targets().iter().any(|target| !self.checked.contains(target)) {
             self.check_presence(cx);

@@ -210,6 +210,50 @@ impl Texts {
         self.say("hasMissingItems", &[], None)
     }
 
+    // 群組的快捷鍵：群組頁的那一列與指定用的面板
+    pub fn hotkey(self) -> String {
+        self.say("hotkey", &[], None)
+    }
+    pub fn hotkey_not_set(self) -> String {
+        self.say("hotkeyNotSet", &[], None)
+    }
+    pub fn set_hotkey(self) -> String {
+        self.say("setHotkey", &[], None)
+    }
+    pub fn clear_hotkey(self) -> String {
+        self.say("clearHotkey", &[], None)
+    }
+    pub fn hotkey_unavailable(self) -> String {
+        self.say("hotkeyUnavailable", &[], None)
+    }
+    pub fn hotkey_not_sent(self) -> String {
+        self.say("hotkeyNotSent", &[], None)
+    }
+    pub fn hotkey_needs_auto_start(self) -> String {
+        self.say("hotkeyNeedsAutoStart", &[], None)
+    }
+    pub fn hotkey_for(self, group: &str) -> String {
+        self.say("hotkeyFor", &[("group", &group)], None)
+    }
+    pub fn hotkey_key(self) -> String {
+        self.say("hotkeyKey", &[], None)
+    }
+    pub fn save(self) -> String {
+        self.say("save", &[], None)
+    }
+    pub fn hotkey_needs_two_modifiers(self) -> String {
+        self.say("hotkeyNeedsTwoModifiers", &[], None)
+    }
+    pub fn hotkey_alt_f4(self) -> String {
+        self.say("hotkeyAltF4", &[], None)
+    }
+    pub fn hotkey_needs_ctrl_or_alt(self) -> String {
+        self.say("hotkeyNeedsCtrlOrAlt", &[], None)
+    }
+    pub fn hotkey_used_by(self, group: &str) -> String {
+        self.say("hotkeyUsedBy", &[("group", &group)], None)
+    }
+
     // 加入 App 的面板
     pub fn add_apps_to(self, group: &str) -> String {
         self.say("addAppsTo", &[("group", &group)], None)

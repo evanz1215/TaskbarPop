@@ -18,6 +18,8 @@ use taskbarpop_core::config::{Group, Item, Target};
 use taskbarpop_core::document::MAX_GROUP_NAME_LENGTH;
 use taskbarpop_core::layout::MAX_ITEMS;
 use taskbarpop_core::texts::Texts;
+use taskbarpop_shell::auto_start::AutoStart;
+use taskbarpop_shell::error_log;
 use taskbarpop_shell::taskbar::PinState;
 
 use crate::icons::{Icons, app_picture, group_tile};
@@ -38,6 +40,8 @@ pub enum PageEvent {
     PickRequested,
     /// 按了「加入網站」。
     SiteRequested,
+    /// 按了快捷鍵那一列的「設定…」。
+    HotkeyRequested,
     Noticed(Notice),
 }
 
@@ -80,12 +84,18 @@ pub struct GroupsPage {
     /// 上面蓋著面板，不能把檔案放進來。
     pub is_covered: bool,
     browsing: Rc<Cell<bool>>,
+    auto_start: AutoStart,
+    /// 「開機時自動啟動」開著；常駐程式沒在執行時快捷鍵沒有作用，關著就要提醒。
+    auto_start_on: bool,
+    set_hotkey: FocusHandle,
 }
 
 impl EventEmitter<PageEvent> for GroupsPage {}
 
 impl GroupsPage {
-    pub fn new(session: Entity<Session>, icons: Entity<Icons>, outside: Outside, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        session: Entity<Session>, icons: Entity<Icons>, outside: Outside, auto_start: AutoStart, window: &mut Window, cx: &mut Context<Self>,
+    ) -> Self {
         let group_name = cx.new(|cx| NameBox::new("", false, window, cx).max_length(MAX_GROUP_NAME_LENGTH));
         cx.subscribe_in(&group_name, window, Self::on_group_name).detach();
         cx.subscribe_in(&session, window, |page, _, event, window, cx| match event {
@@ -98,6 +108,9 @@ impl GroupsPage {
         // 找不到的項目由 Session 記著，怎麼檢查則和其他對外的事一樣由 outside 決定。
         let check = outside.check_presence.clone();
         session.update(cx, |session, cx| session.use_presence_check(check, cx));
+        // 快捷鍵變了要通知常駐程式，怎麼送也由 outside 決定。
+        let send = outside.send.clone();
+        session.update(cx, |session, _| session.use_resident(send));
         let mut page = Self {
             session,
             icons,
@@ -115,8 +128,12 @@ impl GroupsPage {
             drop_hint: false,
             is_covered: false,
             browsing: Rc::default(),
+            auto_start,
+            auto_start_on: false,
+            set_hotkey: cx.focus_handle(),
         };
         page.redraw(window, cx);
+        page.refresh_auto_start(cx);
         page
     }
 
@@ -132,6 +149,24 @@ impl GroupsPage {
             self.add_app.focus(window, cx);
         } else {
             self.focus_selected_group(window, cx);
+        }
+    }
+
+    /// 快捷鍵的面板關閉後，焦點回到打開它的按鈕。
+    pub fn focus_after_hotkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_hotkey.focus(window, cx);
+        cx.notify();
+    }
+
+    /// 重讀「開機時自動啟動」開著沒有；在一般頁、Windows 設定或工作管理員裡都能改。
+    pub fn refresh_auto_start(&mut self, cx: &mut Context<Self>) {
+        let on = self.auto_start.is_on().unwrap_or_else(|error| {
+            error_log::write(error);
+            false
+        });
+        if on != self.auto_start_on {
+            self.auto_start_on = on;
+            cx.notify();
         }
     }
 
@@ -509,6 +544,7 @@ impl GroupsPage {
         });
         let delete = icon_button("delete-group", texts.delete_group(), texts.delete_group(), glyph('\u{E74D}'))
             .on_click(cx.listener(|page, _, _, cx| page.session.update(cx, |session, cx| session.remove_group(cx))));
+        let hotkey = self.hotkey_row(group, cx);
         div()
             .border_b_1()
             .border_color(Colors::of(cx).divider)
@@ -523,10 +559,58 @@ impl GroupsPage {
                     .gap(px(8.))
                     .child(icon)
                     .child(div().flex_none().text_color(cx.theme().muted_foreground).child(texts.group_name()))
-                    .child(div().flex_1().min_w_0().child(self.group_name.clone()))
+                    .child(div().id("group-name-box").test_support().flex_1().min_w_0().child(self.group_name.clone()))
                     .child(delete),
             )
             .children(pin)
+            .child(hotkey)
+    }
+
+    /// 快捷鍵的一列：目前的組合、指定與清除，下面是常駐程式那一邊的狀況。
+    fn hotkey_row(&self, group: &Group, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let texts = Texts::current();
+        let session = self.session.read(cx);
+        let hotkey = session.hotkey(&group.id);
+        let (unavailable, unreached) = (session.hotkey_is_unavailable(&group.id), session.hotkeys_unreached());
+        let value = hotkey.map_or_else(|| texts.hotkey_not_set(), |hotkey| hotkey.to_string());
+        let set = Button::new("hotkey-set")
+            .outline()
+            .track_focus(&self.set_hotkey)
+            .label(texts.set_hotkey())
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::HotkeyRequested)));
+        let clear = hotkey.is_some().then(|| {
+            let id = group.id.clone();
+            Button::new("hotkey-clear").outline().label(texts.clear_hotkey()).on_click(cx.listener(move |page, _, window, cx| {
+                page.session.update(cx, |session, cx| session.set_hotkey(&id, None, cx));
+                // 清除後這顆按鈕就不在了，焦點交給旁邊那一顆。
+                page.set_hotkey.focus(window, cx);
+                cx.notify();
+            }))
+        });
+        let unavailable = unavailable.then(|| {
+            style::readable("hotkey-unavailable", texts.hotkey_unavailable()).text_size(px(12.)).line_height(px(18.)).text_color(cx.theme().danger)
+        });
+        let unreached = unreached.then(|| style::small_readable("hotkey-unreached", texts.hotkey_not_sent(), cx));
+        // 常駐程式沒在執行時快捷鍵沒有作用。
+        let needs_auto_start = hotkey.is_some() && !self.auto_start_on;
+        let auto_start = needs_auto_start.then(|| style::small_readable("hotkey-auto-start", texts.hotkey_needs_auto_start(), cx));
+        div()
+            .mt(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(px(12.))
+                    .gap_y(px(4.))
+                    .child(div().flex_none().text_color(cx.theme().muted_foreground).child(texts.hotkey()))
+                    .child(style::readable("hotkey-value", value))
+                    .child(set)
+                    .children(clear),
+            )
+            .children(unavailable)
+            .children(unreached)
+            .children(auto_start)
     }
 
     fn item_row(&self, at: usize, group: &Group, cx: &mut Context<Self>) -> impl IntoElement + use<> {

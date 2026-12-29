@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::component::Root;
+use gpui_kit::component::{IndexPath, Root};
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestInput, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, MouseButton,
@@ -13,14 +13,18 @@ use gpui_kit::{
 };
 use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::document::GroupDocument;
+use taskbarpop_core::hotkey::{self, Hotkey, Key, Unavailable};
 use taskbarpop_core::language::{Language, LanguageChoice};
 use taskbarpop_core::request::Request;
 use taskbarpop_core::settings::{self, Settings, Style, Theme, WhenRunning};
 use taskbarpop_core::texts::Texts;
-use taskbarpop_shell::auto_start::AutoStart;
+use taskbarpop_shell::auto_start::{AutoStart, VALUE_NAME};
 use taskbarpop_shell::com::in_sta;
 use taskbarpop_shell::presence::{self, Presence};
+use taskbarpop_shell::registry;
 use taskbarpop_shell::taskbar::PinState;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+use windows_core::{GUID, HSTRING};
 
 use crate::diagnostics::{self, LogSummary, Screen, System};
 use crate::name_box::NameBox;
@@ -60,6 +64,8 @@ struct Calls {
     /// 診斷資訊裡關於這台電腦的部分。
     system: RefCell<System>,
     described: Cell<usize>,
+    /// 開機自動啟動要看的登錄機碼；沒有指定時用大家共用、沒有人會寫的那一個。
+    auto_start_key: RefCell<Option<String>>,
 }
 
 struct Ui {
@@ -82,12 +88,13 @@ impl Ui {
         let mut bench = Bench::new(cx, groups);
         let calls = Rc::new(Calls::default());
         prepare(&mut bench, &calls);
+        let auto_start_key = calls.auto_start_key.borrow().clone().unwrap_or_else(|| r"Software\TaskbarPopTests".into());
         cx.update(gpui_kit::init);
         let foreground = bench.foreground.clone();
         let setup = Setup {
             files: bench.files.clone(),
             taskbar: bench.taskbar.clone(),
-            auto_start: AutoStart::new(r"Software\TaskbarPopTests\Run", r"Software\TaskbarPopTests\Approved", &bench.files.exe),
+            auto_start: AutoStart::new(&format!(r"{auto_start_key}\Run"), &format!(r"{auto_start_key}\Approved"), &bench.files.exe),
             keys: Keys { taskband: r"Software\TaskbarPopTests\Taskband".into(), theme: r"Software\TaskbarPopTests\Theme".into() },
             outside: outside(&calls),
             shell: Worker::start("測試的圖示"),
@@ -101,6 +108,10 @@ impl Ui {
             Root::new(content, window, cx)
         });
         let mut ui = Self { bench, calls, window: window.into(), view: view.unwrap() };
+        let opened = ui.view.downgrade();
+        ui.bench.close_at_end(move |cx| {
+            let _ = opened.update(cx, |view, cx| view.stop_watching(cx));
+        });
         ui.act(|window, _| window.activate_window());
         ui.settle();
         ui
@@ -202,6 +213,8 @@ impl Ui {
         self.input(text);
     }
 
+    /// 把檔案拖到群組那一格的中央放開。前一個動作是按鍵或打字時放不進去：gpui 在最後一次輸入是鍵盤時不把任何東西當成
+    /// 滑鼠指著的，拖放的通知又不算滑鼠輸入，要先有一次滑鼠移動或按下才收得到。
     fn drop_files(&mut self, files: &[&str]) {
         let at = self.find("detail").bounds().center();
         let paths = ExternalPaths(files.iter().map(PathBuf::from).collect());
@@ -544,6 +557,320 @@ fn notice_goes_away_after_seven_seconds(cx: &mut TestAppContext) {
     assert!(ui.notice().is_some());
     ui.bench.advance(200);
     assert_eq!(ui.notice(), None);
+}
+
+/* ---------- 快捷鍵 ---------- */
+
+const HOTKEY_GROUPS: &str = r#"{ "groups": [
+  { "id": "dev", "name": "開發", "hotkey": "Ctrl+Alt+1", "items": [ { "name": "甲", "path": "D:\\x\\a.exe" } ] },
+  { "id": "chat", "name": "聊天", "hotkey": "Ctrl+Shift+K", "items": [ { "name": "丁", "path": "D:\\x\\d.exe" } ] },
+  { "id": "empty", "name": "空的", "items": [] }
+] }"#;
+
+const UNAVAILABLE: &str = "這組快捷鍵無法使用，可能已經被別的程式用了。";
+const UNREACHED: &str = "已經存好，但是通知不到 TaskbarPop，重新啟動它之後才會生效。";
+const NEEDS_AUTO_START: &str = "TaskbarPop 沒在執行時快捷鍵沒有作用，建議開啟「開機時自動啟動」。";
+
+/// 這個測試自己的登錄機碼，在 HKEY_CURRENT_USER 底下；丟掉時刪除。
+struct TestKey(String);
+
+impl TestKey {
+    fn new() -> Self {
+        Self(format!(r"Software\TaskbarPop-settings-test-{:032x}", GUID::new().unwrap().to_u128()))
+    }
+}
+
+impl Drop for TestKey {
+    fn drop(&mut self) {
+        assert!(self.0.starts_with(r"Software\TaskbarPop-settings-test-"));
+        let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.0)) };
+    }
+}
+
+/// 等檔案的通知到了、畫面也跟著變；時鐘一起走，最多等 20 秒。
+fn wait_for(ui: &mut Ui, what: &str, mut done: impl FnMut(&mut Ui) -> bool) {
+    let started = std::time::Instant::now();
+    while !done(ui) {
+        assert!(started.elapsed().as_secs() < 20, "等不到：{what}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        ui.bench.advance(5);
+    }
+}
+
+fn unavailable(list: &[(&str, &str)]) -> Vec<Unavailable> {
+    list.iter().map(|(group, keys)| Unavailable { group: group.to_string(), hotkey: Hotkey::parse(keys).unwrap() }).collect()
+}
+
+impl Ui {
+    /// 畫面上那一段文字；沒有顯示時是 None。
+    fn text(&mut self, id: &'static str) -> Option<String> {
+        self.has(id).then(|| self.find(id).value().unwrap_or_default().to_string())
+    }
+
+    /// 在快捷鍵的面板裡把三個輔助鍵勾成這樣，再從下拉選單選按鍵。
+    fn choose_hotkey(&mut self, ctrl: bool, alt: bool, shift: bool, key: &str) {
+        for (id, wanted) in [("hotkey-ctrl", ctrl), ("hotkey-alt", alt), ("hotkey-shift", shift)] {
+            if self.find(id).checked() != Some(wanted) {
+                self.click(id);
+            }
+            assert_eq!(self.find(id).checked(), Some(wanted), "{id}");
+        }
+        let keys = self.see(|view, cx| view.hotkey_box.as_ref().expect("面板開著").read(cx).keys.clone());
+        let at = Key::all().iter().position(|one| one.to_string() == key).expect("選單裡有這個按鍵");
+        self.act(|window, cx| keys.update(cx, |keys, cx| keys.set_selected_index(Some(IndexPath::default().row(at)), window, cx)));
+        self.settle();
+    }
+
+    /// 面板裡三個輔助鍵現在勾了哪些。
+    fn ticked(&mut self) -> [Option<bool>; 3] {
+        ["hotkey-ctrl", "hotkey-alt", "hotkey-shift"].map(|id| self.find(id).checked())
+    }
+
+    fn groups_text(&self) -> String {
+        std::fs::read_to_string(&self.bench.files.groups).unwrap()
+    }
+
+    /// 存進檔案之後有效的快捷鍵，寫成「群組的 id=快捷鍵」。
+    fn saved_hotkeys(&mut self) -> Vec<String> {
+        self.saved();
+        GroupDocument::load(&self.bench.files.groups).hotkeys().into_iter().map(|(id, keys)| format!("{id}={keys}")).collect()
+    }
+
+    /// 送給常駐程式的要求。
+    fn sent(&self) -> Vec<Request> {
+        self.calls.sent.borrow().clone()
+    }
+}
+
+#[gpui_kit::test]
+fn hotkey_is_chosen_in_the_panel_saved_and_the_resident_is_told(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("未設定"));
+    assert_eq!(ui.find("hotkey-set").label(), Some("設定…"));
+    assert!(!ui.has("hotkey-clear"));
+
+    // 按「取消」或 Esc：什麼都不改，也不通知。
+    for leave in ["hotkey-cancel", "escape"] {
+        ui.click("hotkey-set");
+        assert_eq!(ui.text("hotkey-title").as_deref(), Some("「開發」的快捷鍵"));
+        // 打開時是空的：沒有勾輔助鍵、沒有選按鍵，還不能存，也沒有說明。
+        assert_eq!(ui.ticked(), [Some(false); 3], "{leave}");
+        assert_eq!((ui.find("hotkey-save").disabled(), ui.text("hotkey-problem")), (Some(true), None), "{leave}");
+        ui.choose_hotkey(true, true, false, "1");
+        assert_ne!(ui.find("hotkey-save").disabled(), Some(true), "{leave}");
+        if leave == "escape" {
+            ui.press(leave);
+        } else {
+            ui.click(leave);
+        }
+        assert!(!ui.has("hotkey-save"), "{leave}");
+        assert_eq!(ui.text("hotkey-value").as_deref(), Some("未設定"), "{leave}");
+        assert_eq!(ui.find("hotkey-set").focused(), Some(true), "{leave}");
+    }
+    assert!(ui.saved_hotkeys().is_empty());
+    assert_eq!(ui.groups_text(), GROUPS);
+    assert_eq!(ui.sent(), []);
+
+    // 勾 Ctrl 與 Alt、選 1、按「儲存」：馬上寫進檔案並通知一次。
+    ui.click("hotkey-set");
+    ui.choose_hotkey(true, true, false, "1");
+    assert_eq!(ui.text("hotkey-problem"), None);
+    ui.click("hotkey-save");
+    assert!(!ui.has("hotkey-save"));
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    assert_eq!(ui.find("hotkey-set").focused(), Some(true));
+    assert!(ui.groups_text().contains("Ctrl+Alt+1"), "{}", ui.groups_text());
+    assert_eq!(ui.sent(), [Request::Refresh]);
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1"]);
+
+    // 改名、加 App 都不影響快捷鍵，存檔後不用通知。
+    ui.type_group_name("新名字");
+    assert_eq!(ui.saved()[0].name, "新名字");
+    let file = ui.bench.home.0.file("一.txt");
+    std::fs::write(&file, "").unwrap();
+    ui.calls.chosen.borrow_mut().push_back(vec![file]);
+    ui.click("browse");
+    assert_eq!(ui.items(), ["甲", "乙", "丙", "一"]);
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1"]);
+    assert_eq!(ui.sent(), [Request::Refresh]);
+
+    // 清除：回到未設定，欄位從檔案消失，再通知一次。
+    assert_eq!(ui.find("hotkey-clear").label(), Some("清除"));
+    ui.click("hotkey-clear");
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("未設定"));
+    assert!(!ui.has("hotkey-clear"));
+    assert!(!ui.groups_text().contains("hotkey"), "{}", ui.groups_text());
+    assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
+    assert!(ui.saved_hotkeys().is_empty());
+    assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
+}
+
+#[gpui_kit::test]
+fn deleting_a_group_with_a_hotkey_and_undoing_it_both_tell_the_resident(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(HOTKEY_GROUPS));
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    ui.click("delete-group");
+    // 還沒存檔，常駐程式讀到的還是舊的，所以還不通知。
+    assert_eq!(ui.sent(), []);
+    assert_eq!(ui.saved_hotkeys(), ["chat=Ctrl+Shift+K"]);
+    assert_eq!(ui.sent(), [Request::Refresh]);
+    ui.click("notice-button");
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1", "chat=Ctrl+Shift+K"]);
+    assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    // 沒有再變就不再通知。
+    ui.saved();
+    assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
+}
+
+#[gpui_kit::test]
+fn panel_refuses_combinations_that_cannot_be_used_and_says_why(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(HOTKEY_GROUPS));
+    ui.click(("group", 2usize));
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("未設定"));
+    ui.click("hotkey-set");
+    assert_eq!(ui.text("hotkey-title").as_deref(), Some("「空的」的快捷鍵"));
+    for (ctrl, alt, shift, key, reason) in [
+        (true, false, false, "C", "字母與數字要搭配兩個輔助鍵，其中要有 Ctrl 或 Alt。"),
+        (false, true, false, "F4", "Alt+F4 是關閉視窗用的，不能當快捷鍵。"),
+        (false, false, false, "F1", "要搭配 Ctrl 或 Alt。"),
+        (true, false, true, "K", "「聊天」已經用了這組快捷鍵。"),
+    ] {
+        ui.choose_hotkey(ctrl, alt, shift, key);
+        assert_eq!((ui.find("hotkey-save").disabled(), ui.text("hotkey-problem").as_deref()), (Some(true), Some(reason)), "{key}");
+        // 不能按的時候按了也不會存。
+        ui.click("hotkey-save");
+        assert!(ui.has("hotkey-save"), "{key}");
+        assert_eq!(ui.groups_text(), HOTKEY_GROUPS, "{key}");
+    }
+    // 換成沒有人用的組合，說明就消失，可以存了。
+    ui.choose_hotkey(true, false, true, "J");
+    assert_ne!(ui.find("hotkey-save").disabled(), Some(true));
+    assert_eq!(ui.text("hotkey-problem"), None);
+    ui.click("hotkey-cancel");
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1", "chat=Ctrl+Shift+K"]);
+    assert_eq!(ui.groups_text(), HOTKEY_GROUPS);
+    assert_eq!(ui.sent(), []);
+}
+
+#[gpui_kit::test]
+fn hotkey_is_saved_even_when_the_resident_cannot_be_told(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |_, calls| calls.answers.borrow_mut().push_back(Task::ready(false)));
+    assert_eq!(ui.text("hotkey-unreached"), None);
+    ui.click("hotkey-set");
+    ui.choose_hotkey(true, true, false, "1");
+    ui.click("hotkey-save");
+    assert_eq!(ui.sent(), [Request::Refresh]);
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    assert_eq!(ui.text("hotkey-unreached").as_deref(), Some(UNREACHED));
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1"]);
+    assert_eq!(ui.sent(), [Request::Refresh]);
+
+    // 再存一次，這次送到了，說明就消失。面板打開時照現在的快捷鍵勾好。
+    ui.click("hotkey-set");
+    assert_eq!(ui.ticked(), [Some(true), Some(true), Some(false)]);
+    assert_ne!(ui.find("hotkey-save").disabled(), Some(true));
+    ui.choose_hotkey(true, true, false, "2");
+    ui.click("hotkey-save");
+    assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+2"));
+    assert_eq!(ui.text("hotkey-unreached"), None);
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+2"]);
+}
+
+#[gpui_kit::test]
+fn hotkey_that_could_not_be_registered_is_marked_while_the_status_file_lists_it(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(HOTKEY_GROUPS));
+    let status = ui.bench.files.hotkeys.clone();
+    let write = |list: &[(&str, &str)]| hotkey::write_status(&status, &unavailable(list)).unwrap();
+    assert_eq!(ui.text("hotkey-unavailable"), None);
+
+    write(&[("dev", "Ctrl+Alt+1")]);
+    wait_for(&mut ui, "標示無法使用", |ui| ui.has("hotkey-unavailable"));
+    assert_eq!(ui.text("hotkey-unavailable").as_deref(), Some(UNAVAILABLE));
+    // 只標示那一個群組。
+    ui.click(("group", 1usize));
+    assert_eq!((ui.text("hotkey-value").as_deref(), ui.text("hotkey-unavailable")), (Some("Ctrl+Shift+K"), None));
+    ui.click(("group", 0usize));
+    assert_eq!(ui.text("hotkey-unavailable").as_deref(), Some(UNAVAILABLE));
+
+    // 狀態檔列的是這個群組以前的另一組快捷鍵，和現在的無關。
+    write(&[("dev", "Ctrl+Alt+2")]);
+    wait_for(&mut ui, "舊的快捷鍵不標示", |ui| !ui.has("hotkey-unavailable"));
+    // 列的是別的群組配上這一組，也無關。
+    write(&[("chat", "Ctrl+Alt+1"), ("dev", "Ctrl+Alt+1")]);
+    wait_for(&mut ui, "又標示無法使用", |ui| ui.has("hotkey-unavailable"));
+    ui.click(("group", 1usize));
+    assert_eq!(ui.text("hotkey-unavailable"), None);
+    ui.click(("group", 0usize));
+    // 不再列出後說明就消失，不用重開視窗。
+    write(&[]);
+    wait_for(&mut ui, "說明消失", |ui| !ui.has("hotkey-unavailable"));
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+}
+
+#[gpui_kit::test]
+fn auto_start_is_suggested_only_for_a_group_with_a_hotkey_while_it_is_off(cx: &mut TestAppContext) {
+    let key = TestKey::new();
+    let mut ui = Ui::with(cx, Some(HOTKEY_GROUPS), false, |_, calls| *calls.auto_start_key.borrow_mut() = Some(key.0.clone()));
+    // 有快捷鍵，自動啟動關著。
+    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
+    // 沒有快捷鍵的群組不用提醒。
+    ui.click(("group", 2usize));
+    assert_eq!((ui.text("hotkey-value").as_deref(), ui.text("hotkey-auto-start")), (Some("未設定"), None));
+    ui.click(("group", 0usize));
+    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
+
+    // 自動啟動開著：回到群組頁時重讀，提示消失。
+    registry::write_text(HKEY_CURRENT_USER, &format!(r"{}\Run", key.0), VALUE_NAME, "x").unwrap();
+    ui.go_to(Page::General);
+    ui.go_to(Page::Groups);
+    assert_eq!((ui.text("hotkey-value").as_deref(), ui.text("hotkey-auto-start")), (Some("Ctrl+Alt+1"), None));
+    // 又關掉。
+    registry::delete(HKEY_CURRENT_USER, &format!(r"{}\Run", key.0), VALUE_NAME).unwrap();
+    ui.go_to(Page::General);
+    ui.go_to(Page::Groups);
+    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
+}
+
+#[gpui_kit::test]
+fn files_dropped_on_a_group_showing_its_hotkey_and_the_auto_start_note_are_added(cx: &mut TestAppContext) {
+    let groups = GROUPS.replace(r#""id": "dev","#, r#""id": "dev", "hotkey": "Ctrl+Alt+1","#);
+    let mut ui = Ui::new(cx, Some(&groups));
+    let file = ui.bench.home.0.file("一.txt");
+    std::fs::write(&file, "").unwrap();
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
+    assert_eq!(ui.items(), ["甲", "乙", "丙"]);
+    ui.drop_files(&[file.to_str().unwrap()]);
+    assert_eq!(ui.items(), ["甲", "乙", "丙", "一"]);
+    assert!(!ui.see(|view, cx| view.groups_page.read(cx).drop_hint));
+}
+
+#[gpui_kit::test]
+fn hotkey_row_with_both_notes_keeps_every_control_inside_the_window(cx: &mut TestAppContext) {
+    // 放滿 12 個 App：清單要自己縮短、可以捲，不能把下面的按鈕擠出視窗。
+    let items: Vec<_> = (0..12).map(|n| format!(r#"{{ "name": "{n}", "path": "D:\\x\\{n}.exe" }}"#)).collect();
+    let groups = format!(r#"{{ "groups": [ {{ "id": "dev", "name": "開發", "hotkey": "Ctrl+Alt+1", "items": [ {} ] }} ] }}"#, items.join(","));
+    let mut ui = Ui::with(cx, Some(&groups), false, |bench, _| {
+        hotkey::write_status(&bench.files.hotkeys, &unavailable(&[("dev", "Ctrl+Alt+1")])).unwrap();
+    });
+    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    assert_eq!(ui.text("hotkey-unavailable").as_deref(), Some(UNAVAILABLE));
+    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
+    let whole = ui.act(|window, _| window.viewport_size());
+    assert_eq!((f32::from(whole.width), f32::from(whole.height)), (900., 640.));
+    let ids = ["group-name-box", "pin", "delete-group", "hotkey-set", "hotkey-clear", "hotkey-unavailable", "hotkey-auto-start", "add-apps", "browse", "add-site"];
+    for id in ids {
+        let bounds = ui.find(id).bounds();
+        let (bottom, height) = (f32::from(bounds.bottom()), f32::from(bounds.size.height));
+        assert!(height > 0. && bottom <= 640., "{id} 超出視窗或沒有畫出來：{bounds:?}");
+    }
+    // 這一列在名稱與「顯示在工作列」的下面、App 清單的上面。
+    let bottom_of = |ui: &mut Ui, id: &'static str| f32::from(ui.find(id).bounds().bottom());
+    let top_of = |ui: &mut Ui, id: &'static str| f32::from(ui.find(id).bounds().top());
+    assert!(bottom_of(&mut ui, "pin") <= top_of(&mut ui, "hotkey-set"));
+    assert!(bottom_of(&mut ui, "hotkey-auto-start") <= top_of(&mut ui, "add-apps"));
 }
 
 /* ---------- 加入 App ---------- */
@@ -1124,10 +1451,10 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
     let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
     ui.act(|window, cx| window.blur(cx));
     let order = tab_order(&mut ui);
-    assert_eq!(order.len(), 24, "{order:?}");
+    assert_eq!(order.len(), 25, "{order:?}");
     assert_eq!(order[..4], ["群組", "開發", "新增群組", "更換群組圖示"]);
-    assert_eq!(order[7..9], ["調整「甲」的順序", "更換「甲」的圖示"]);
-    assert_eq!(order[21..], ["加入 App", "瀏覽檔案…", "加入網站…"]);
+    assert_eq!(order[7..10], ["設定…", "調整「甲」的順序", "更換「甲」的圖示"]);
+    assert_eq!(order[22..], ["加入 App", "瀏覽檔案…", "加入網站…"]);
     ui.go_to(Page::Look);
     assert_eq!(tab_order(&mut ui), ["外觀", "圓形底", "絲滑微彈", "跟隨系統", "再播一次"]);
     // 有記錄檔時「打開記錄檔」才能按。
