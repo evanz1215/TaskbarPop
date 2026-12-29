@@ -5,7 +5,8 @@ use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::config::{self, ADMIN_PROPERTY, Group, ICON_PROPERTY, Item, Target, trimmed_text};
+use crate::config::{self, ADMIN_PROPERTY, Group, HOTKEY_PROPERTY, ICON_PROPERTY, Item, Target, trimmed_text};
+use crate::hotkey::Hotkey;
 use crate::json::{self, Value, same_text};
 use crate::layout::MAX_ITEMS;
 use crate::paths::expand_variables;
@@ -43,6 +44,14 @@ pub enum SetResult {
     /// 群組裡別的項目已經是這個 App 或路徑，沒有改。
     AlreadyThere,
     NoItem,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HotkeyResult {
+    Changed,
+    /// 這個 id 的群組已經在用同一組，沒有改。
+    UsedBy(String),
+    NoGroup,
 }
 
 /// 復原用；content 是檔案裡原本的內容，包含不認得的屬性。
@@ -251,6 +260,29 @@ impl GroupDocument {
         set_or_remove(self.item(group, index), ICON_PROPERTY, icon.map(Value::text))
     }
 
+    /// 有效的快捷鍵與群組的 id，和常駐程式讀到的相同：兩個群組寫同一組時只有前面那個。
+    pub fn hotkeys(&self) -> Vec<(String, Hotkey)> {
+        config::read_groups(&self.root).hotkeys
+    }
+
+    /// 這個群組有效的快捷鍵。
+    pub fn hotkey(&self, group: &str) -> Option<Hotkey> {
+        config::read_groups(&self.root).hotkey(group)
+    }
+
+    /// 設定群組的快捷鍵，None 是清除。別的群組已經有效地用了同一組或找不到群組時不改任何東西。
+    pub fn set_hotkey(&mut self, group: &str, hotkey: Option<Hotkey>) -> HotkeyResult {
+        if self.index_of(group).is_none() {
+            return HotkeyResult::NoGroup;
+        }
+        let owner = |wanted: Hotkey| self.hotkeys().into_iter().find(|(id, used)| id != group && *used == wanted);
+        if let Some((id, _)) = hotkey.and_then(owner) {
+            return HotkeyResult::UsedBy(id);
+        }
+        set_or_remove(self.node(group), HOTKEY_PROPERTY, hotkey.map(|hotkey| Value::text(hotkey.to_string())));
+        HotkeyResult::Changed
+    }
+
     /// to 是移動後的位置；任何一個位置超出範圍時回 false。
     pub fn move_item(&mut self, group: &str, from: usize, to: usize) -> bool {
         let Some(items) = self.items(group).filter(|items| from.max(to) < items.len()) else { return false };
@@ -457,6 +489,58 @@ mod tests {
         assert!(matches!(document.save(), SaveResult::Saved));
         assert!(!text(&temp).contains("admin") && !text(&temp).contains("icon"));
         assert_eq!(std::fs::read_dir(temp.file("backups")).unwrap().count(), 2);
+    }
+
+    fn key(text: &str) -> Hotkey {
+        Hotkey::parse(text).unwrap()
+    }
+
+    #[test]
+    fn hotkey_is_written_where_it_was_and_removed_when_cleared() {
+        let content = r#"{"groups":[{"id":"a","hotkey":"ctrl+alt+1","name":"甲","items":[]},{"id":"b","extra":1.0,"items":[{"appId":"x"}]}]}"#;
+        let (temp, mut document) = open(content);
+        assert_eq!(document.errors, [""; 0]);
+        assert_eq!(document.hotkeys(), [("a".to_string(), key("Ctrl+Alt+1"))]);
+        assert_eq!(document.hotkeys(), config::parse(content).hotkeys);
+        assert_eq!((document.hotkey("a"), document.hotkey("b"), document.hotkey("zz")), (Some(key("Ctrl+Alt+1")), None, None));
+
+        assert_eq!(document.set_hotkey("b", Some(key("Alt+Ctrl+1"))), HotkeyResult::UsedBy("a".into()));
+        assert_eq!(document.set_hotkey("zz", Some(key("Alt+F5"))), HotkeyResult::NoGroup);
+        assert_eq!(document.set_hotkey("zz", None), HotkeyResult::NoGroup);
+        assert_eq!(document.set_hotkey("b", None), HotkeyResult::Changed);
+        assert!(matches!(document.save(), SaveResult::Unchanged));
+        assert_eq!(text(&temp), content);
+
+        assert_eq!(document.set_hotkey("b", Some(key("Ctrl+Shift+K"))), HotkeyResult::Changed);
+        assert_eq!(document.set_hotkey("a", Some(key("Alt+F5"))), HotkeyResult::Changed);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(
+            text(&temp),
+            "{\n  \"groups\": [\n    {\n      \"id\": \"a\",\n      \"hotkey\": \"Alt+F5\",\n      \"name\": \"甲\",\n      \"items\": []\n    },\n    {\n      \"id\": \"b\",\n      \"extra\": 1.0,\n      \"items\": [\n        {\n          \"appId\": \"x\"\n        }\n      ],\n      \"hotkey\": \"Ctrl+Shift+K\"\n    }\n  ]\n}\n"
+        );
+        assert_eq!(document.hotkeys(), config::load(&temp.file("groups.json")).hotkeys);
+        assert_eq!(document.hotkeys(), [("a".to_string(), key("Alt+F5")), ("b".to_string(), key("Ctrl+Shift+K"))]);
+
+        assert_eq!(document.set_hotkey("a", None), HotkeyResult::Changed);
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(
+            text(&temp),
+            "{\n  \"groups\": [\n    {\n      \"id\": \"a\",\n      \"name\": \"甲\",\n      \"items\": []\n    },\n    {\n      \"id\": \"b\",\n      \"extra\": 1.0,\n      \"items\": [\n        {\n          \"appId\": \"x\"\n        }\n      ],\n      \"hotkey\": \"Ctrl+Shift+K\"\n    }\n  ]\n}\n"
+        );
+        assert_eq!(config::load(&temp.file("groups.json")).hotkeys, [("b".to_string(), key("Ctrl+Shift+K"))]);
+    }
+
+    #[test]
+    fn hand_written_duplicate_hotkey_works_once_the_first_one_is_cleared() {
+        let content = r#"{"groups":[{"id":"a","hotkey":"Ctrl+Alt+1","items":[]},{"id":"b","hotkey":"alt+ctrl+1","items":[]}]}"#;
+        let (_temp, mut document) = open(content);
+        assert_eq!((document.hotkey("a"), document.hotkey("b")), (Some(key("Ctrl+Alt+1")), None));
+        assert_eq!(document.hotkeys(), config::parse(content).hotkeys);
+        assert_eq!(document.set_hotkey("b", Some(key("Ctrl+Alt+1"))), HotkeyResult::UsedBy("a".into()));
+        // 後面那個沒有生效，所以不擋前面的。
+        assert_eq!(document.set_hotkey("a", Some(key("Ctrl+Alt+1"))), HotkeyResult::Changed);
+        assert_eq!(document.set_hotkey("a", None), HotkeyResult::Changed);
+        assert_eq!(document.hotkeys(), [("b".to_string(), key("Ctrl+Alt+1"))]);
     }
 
     #[test]

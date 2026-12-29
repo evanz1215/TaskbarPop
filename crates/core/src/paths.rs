@@ -69,6 +69,10 @@ pub fn error_log_file() -> PathBuf {
 pub fn trace_file() -> PathBuf {
     home().join("trace.log")
 }
+/// 常駐程式註冊不成的快捷鍵；格式見 hotkey。
+pub fn hotkeys_file() -> PathBuf {
+    home().join("hotkeys.json")
+}
 
 /// 用別的資料夾執行時不放右下角圖示，測試才不會動到使用者的工作列；檢查腳本用環境變數要求照放。
 pub fn shows_tray_icon() -> bool {

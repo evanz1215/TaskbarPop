@@ -439,6 +439,7 @@ impl Resident {
             Request::CheckUpdate => return self.updates.iter().for_each(Service::check),
             Request::UpdateNow => return self.updates.iter().for_each(Service::update_now),
             Request::CancelUpdate => return self.updates.iter().for_each(Service::cancel),
+            Request::Refresh => return self.refresh(),
         };
         let launched = now() - (instance::now() - started) as f64 / 1e7;
         self.refresh();
