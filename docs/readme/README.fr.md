@@ -56,6 +56,7 @@ Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez «
 | Pour | Faites ceci |
 |---|---|
 | Ouvrir ou fermer un groupe | Cliquez sur son icône. Échap ou un clic ailleurs le ferme aussi. |
+| Ouvrir un groupe au clavier | Appuyez sur le raccourci clavier du groupe, par exemple Ctrl+Alt+1. La première application est déjà sélectionnée : vous pouvez utiliser tout de suite les flèches gauche et droite et Entrée. Appuyez de nouveau sur le raccourci pour fermer le groupe. Le raccourci se définit dans la page « Groupes » des paramètres. |
 | Ouvrir une application | Cliquez dessus, ou sélectionnez-la avec les flèches gauche et droite, puis appuyez sur Entrée. Si elle est déjà ouverte, sa fenêtre s’affiche. |
 | Relancer une application ouverte | Faites un clic droit dessus et choisissez « Ouvrir une nouvelle fenêtre ». Vous pouvez aussi cliquer dessus en maintenant la touche Maj enfoncée, ou avec le bouton central de la souris. |
 | Choisir une fenêtre d’une application | Faites un clic droit dessus et choisissez la fenêtre en haut du menu. Les fenêtres y figurent quand l’application en a deux ou plus, jusqu’à 9, en commençant par la dernière utilisée. |
@@ -66,13 +67,15 @@ Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez «
 
 Un petit point sous une application indique qu’elle a une fenêtre ouverte. Si elle en a plusieurs, vous revenez à la dernière utilisée, et cliquer de nouveau fait défiler les autres à tour de rôle. Avec deux fenêtres, il y a deux points, et avec trois ou plus, trois. Une application qui n’a qu’une icône à l’extrémité droite de la barre des tâches, sans fenêtre, n’a pas de point. Cliquer dessus la lance comme d’habitude.
 
+Les raccourcis clavier ne fonctionnent que lorsque TaskbarPop est en cours d’exécution : il est donc conseillé d’activer « Démarrer avec Windows ». Un groupe qui n’est pas dans la barre des tâches s’ouvre en bas, au centre de l’écran où se trouve le pointeur de la souris. Sur les claviers dotés d’une touche AltGr, AltGr équivaut à Ctrl+Alt : un raccourci comme Ctrl+Alt+Q peut donc vous empêcher de saisir le caractère obtenu avec AltGr+Q.
+
 ## Paramètres
 
 <img src="../images/settings.png" width="700" alt="La page « Groupes » de la fenêtre des paramètres">
 
 Les modifications sont enregistrées automatiquement et s’appliquent à la prochaine ouverture d’un groupe.
 
-- **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe. Cliquez sur l’icône d’un groupe ou d’une application pour utiliser votre propre image : PNG, JPG, BMP, ICO, ou l’icône d’un programme ou d’un raccourci. Choisissez « Ajouter un site web… » pour ajouter un site web : le nom et l’icône sont facultatifs et, sans icône, TaskbarPop essaie d’utiliser celle du site. Les éléments introuvables sont signalés, et « Localiser… » permet d’indiquer leur nouvel emplacement.
+- **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe. Cliquez sur l’icône d’un groupe ou d’une application pour utiliser votre propre image : PNG, JPG, BMP, ICO, ou l’icône d’un programme ou d’un raccourci. Choisissez « Ajouter un site web… » pour ajouter un site web : le nom et l’icône sont facultatifs et, sans icône, TaskbarPop essaie d’utiliser celle du site. Les éléments introuvables sont signalés, et « Localiser… » permet d’indiquer leur nouvel emplacement. Pour attribuer un raccourci clavier à un groupe, choisissez « Définir… » à côté de « Raccourci clavier », cochez Ctrl, Alt ou Shift et choisissez une touche. Les lettres et les chiffres en demandent deux sur les trois, et les touches F1 à F12 demandent Ctrl ou Alt. Alt+F4 et la touche Windows ne peuvent pas être utilisés.
 - **Apparence :** choisissez le style, l’animation et le thème, avec un aperçu.
 - **Général :** choisissez la langue, si TaskbarPop démarre avec Windows, si un clic sur une application ouverte bascule vers sa fenêtre et si TaskbarPop se met à jour automatiquement. Sous « Signalement de problèmes », vous pouvez ouvrir le fichier journal, copier les informations de diagnostic et signaler un problème.
 
@@ -103,6 +106,7 @@ Vous pouvez aussi modifier les groupes en mode texte dans `%USERPROFILE%\.taskba
 - `items` : 12 au maximum. Donnez à chacun un `appId` ou un `path`. Le `path` peut être un programme, un fichier, un dossier, un raccourci ou une adresse web. Écrivez chaque barre oblique inverse sous la forme `\\`.
 - `admin` : facultatif, dans une application. Avec `true`, cette application est toujours exécutée en tant qu’administrateur.
 - `icon` : ajouté à un groupe ou à une application quand vous choisissez votre propre image dans les paramètres. C’est le nom d’un fichier de `%USERPROFILE%\.taskbarpop\custom-icons`. Supprimez-le pour retrouver l’icône d’origine.
+- `hotkey` : facultatif, dans un groupe. C’est le raccourci clavier qui ouvre le groupe, par exemple `"Ctrl+Alt+1"`. Il suit les mêmes règles que dans les paramètres ; s’il ne les respecte pas, il est ignoré. Si deux groupes ont le même raccourci, il ne fonctionne que pour le premier.
 
 Pour trouver un `appId`, remplacez `code` par une partie du nom de l’application :
 
@@ -115,6 +119,8 @@ Les changements d’applications apparaissent à la prochaine ouverture du group
 ```powershell
 & "$env:USERPROFILE\.taskbarpop\app\TaskbarPop.exe" --install
 ```
+
+Un raccourci clavier ajouté ou modifié ici fonctionne après l’ouverture d’un groupe ou le redémarrage de TaskbarPop.
 
 TaskbarPop sauvegarde `groups.json` dans `%USERPROFILE%\.taskbarpop\backups` avant de le modifier depuis la fenêtre des paramètres. Les commentaires et la mise en forme du fichier sont alors perdus.
 

@@ -56,6 +56,7 @@ Open TaskbarPop from the Start menu, select a group and turn on “Show on taskb
 | Goal | How |
 |---|---|
 | Open or close a group | Click its icon. Esc or a click anywhere else also closes it. |
+| Open a group with the keyboard | Press the group's hotkey, for example Ctrl+Alt+1. The first app is selected, so you can use the Left and Right keys and Enter right away. Press the hotkey again to close the group. You set the hotkey on the “Groups” page of the settings window. |
 | Open an app | Click it, or select it with the Left and Right keys and press Enter. If the app is already open, this switches to its window. |
 | Launch an open app again | Right-click it and choose “Open new window”, hold Shift and click it, or middle-click it. |
 | Choose one of an app's windows | Right-click the app and choose the window at the top of the menu. The windows are listed when the app has two or more, up to 9, with the one you used last first. |
@@ -66,13 +67,15 @@ Open TaskbarPop from the Start menu, select a group and turn on “Show on taskb
 
 A small dot below an app means it has a window open. If it has more than one, you go back to the one you used last, and clicking again goes through the others in turn. Two windows show two dots, and three or more show three. An app that only has an icon at the right end of the taskbar, with no window, has no dot. Clicking it launches it as usual.
 
+Hotkeys work only while TaskbarPop is running, so it's best to turn on “Start with Windows”. A group that isn't on the taskbar opens at the bottom centre of the screen that the mouse pointer is on. On keyboards with an AltGr key, AltGr is the same as Ctrl+Alt, so a hotkey such as Ctrl+Alt+Q can stop you typing the character that AltGr+Q makes.
+
 ## Settings
 
 <img src="docs/images/settings.png" width="700" alt="The Groups page of the settings window">
 
 Changes are saved automatically and apply the next time you open a group.
 
-- **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut. Choose “Add website…” to add a website: the name and icon are optional, and without an icon TaskbarPop tries to use the website's icon. Items that can't be found are marked, and you can choose “Locate…” to point them to the new place.
+- **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut. Choose “Add website…” to add a website: the name and icon are optional, and without an icon TaskbarPop tries to use the website's icon. Items that can't be found are marked, and you can choose “Locate…” to point them to the new place. To give a group a hotkey, choose “Set…” next to “Hotkey”, select Ctrl, Alt or Shift and choose a key. Letters and digits need two of the three, and F1 to F12 need Ctrl or Alt. Alt+F4 and the Windows key can't be used.
 - **Appearance:** choose the style, animation and theme, with a live preview.
 - **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically. Under “Problem reports” you can open the log file, copy diagnostic info and report a problem.
 
@@ -103,6 +106,7 @@ You can also edit your groups as text in `%USERPROFILE%\.taskbarpop\groups.json`
 - `items`: up to 12. Give each one either an `appId` or a `path`. The `path` can be a program, file, folder, shortcut or web address. Write each backslash as `\\`.
 - `admin`: optional, in an item. `true` always runs that app as administrator.
 - `icon`: added to a group or an item when you choose your own image in settings. It is the name of a file in `%USERPROFILE%\.taskbarpop\custom-icons`. Remove it to go back to the original icon.
+- `hotkey`: optional, in a group. It is the hotkey that opens the group, such as `"Ctrl+Alt+1"`. It follows the same rules as in settings, and a hotkey that doesn't follow them is ignored. If two groups have the same hotkey, only the first one gets it.
 
 To find an `appId`, replace `code` with part of the app's name:
 
@@ -115,6 +119,8 @@ Changes to apps show the next time you open the group. After you add, delete or 
 ```powershell
 & "$env:USERPROFILE\.taskbarpop\app\TaskbarPop.exe" --install
 ```
+
+A hotkey you add or change here works after you open any group or restart TaskbarPop.
 
 TaskbarPop backs up `groups.json` to `%USERPROFILE%\.taskbarpop\backups` before the settings window changes it. Comments and formatting in the file are lost when the settings window changes it.
 

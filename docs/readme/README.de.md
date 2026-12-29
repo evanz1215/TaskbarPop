@@ -56,6 +56,7 @@ TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach ein
 | Ziel | So geht’s |
 |---|---|
 | Gruppe öffnen oder schließen | Klicken Sie auf das Symbol. Esc oder ein Klick an eine andere Stelle schließt sie ebenfalls. |
+| Gruppe mit der Tastatur öffnen | Drücken Sie die Tastenkombination der Gruppe, zum Beispiel Ctrl+Alt+1 (Ctrl ist die Strg-Taste). Die erste App ist bereits ausgewählt, Sie können also sofort die Pfeiltasten links und rechts und die Eingabetaste verwenden. Drücken Sie die Tastenkombination erneut, um die Gruppe zu schließen. Die Tastenkombination legen Sie in den Einstellungen auf der Seite „Gruppen“ fest. |
 | App öffnen | Klicken Sie darauf, oder wählen Sie sie mit den Pfeiltasten links und rechts aus und drücken Sie die Eingabetaste. Ist die App bereits geöffnet, wechseln Sie so zu ihrem Fenster. |
 | Geöffnete App erneut starten | Klicken Sie mit der rechten Maustaste darauf und wählen Sie „Neues Fenster öffnen“. Sie können auch mit gedrückter Umschalttaste oder mit der mittleren Maustaste darauf klicken. |
 | Ein Fenster einer App auswählen | Klicken Sie mit der rechten Maustaste darauf und wählen Sie das Fenster oben im Menü aus. Die Fenster werden aufgeführt, wenn die App zwei oder mehr hat, höchstens 9, das zuletzt verwendete zuerst. |
@@ -66,13 +67,15 @@ TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach ein
 
 Ein kleiner Punkt unter einer App bedeutet, dass sie ein geöffnetes Fenster hat. Sind es mehrere, wechseln Sie zum zuletzt verwendeten, und jeder weitere Klick wechselt der Reihe nach zu den anderen. Bei zwei Fenstern sind es zwei Punkte, bei drei oder mehr drei. Eine App, die nur ein Symbol am rechten Ende der Taskleiste und kein Fenster hat, hat keinen Punkt. Ein Klick startet sie wie gewohnt.
 
+Tastenkombinationen funktionieren nur, solange TaskbarPop ausgeführt wird. Aktivieren Sie deshalb am besten „Mit Windows starten“. Eine Gruppe, die nicht an die Taskleiste angeheftet ist, öffnet sich unten in der Mitte des Bildschirms, auf dem sich der Mauszeiger befindet. Auf Tastaturen mit AltGr-Taste entspricht AltGr der Kombination Ctrl+Alt. Eine Tastenkombination wie Ctrl+Alt+Q kann deshalb verhindern, dass Sie das Zeichen eingeben können, das Sie mit AltGr+Q erhalten.
+
 ## Einstellungen
 
 <img src="../images/settings.png" width="700" alt="Die Seite „Gruppen“ im Einstellungsfenster">
 
 Änderungen werden automatisch gespeichert und gelten, sobald Sie das nächste Mal eine Gruppe öffnen.
 
-- **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen. Klicken Sie auf das Symbol einer Gruppe oder App, um ein eigenes Bild zu verwenden: PNG, JPG, BMP, ICO oder das Symbol eines Programms oder einer Verknüpfung. Mit „Website hinzufügen…“ fügen Sie eine Website hinzu: Name und Symbol sind optional, und ohne Symbol versucht TaskbarPop, das Symbol der Website zu verwenden. Nicht gefundene Elemente werden markiert, und mit „Suchen…“ können Sie den neuen Speicherort angeben.
+- **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen. Klicken Sie auf das Symbol einer Gruppe oder App, um ein eigenes Bild zu verwenden: PNG, JPG, BMP, ICO oder das Symbol eines Programms oder einer Verknüpfung. Mit „Website hinzufügen…“ fügen Sie eine Website hinzu: Name und Symbol sind optional, und ohne Symbol versucht TaskbarPop, das Symbol der Website zu verwenden. Nicht gefundene Elemente werden markiert, und mit „Suchen…“ können Sie den neuen Speicherort angeben. Um einer Gruppe eine Tastenkombination zuzuweisen, wählen Sie neben „Tastenkombination“ die Option „Festlegen…“, aktivieren Sie Ctrl, Alt oder Shift und wählen Sie eine Taste aus. Buchstaben und Ziffern benötigen zwei der drei, F1 bis F12 benötigen Ctrl oder Alt. Alt+F4 und die Windows-Taste können nicht verwendet werden.
 - **Darstellung:** Stil, Animation und Design mit Vorschau auswählen.
 - **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet, ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt und ob sich TaskbarPop automatisch aktualisiert. Unter „Problemberichte“ können Sie die Protokolldatei öffnen, Diagnoseinformationen kopieren und ein Problem melden.
 
@@ -103,6 +106,7 @@ Sie können Ihre Gruppen auch als Text in `%USERPROFILE%\.taskbarpop\groups.json
 - `items`: höchstens 12. Geben Sie jeweils entweder `appId` oder `path` an. `path` kann ein Programm, eine Datei, ein Ordner, eine Verknüpfung oder eine Webadresse sein. Schreiben Sie jeden umgekehrten Schrägstrich als `\\`.
 - `admin`: optional, bei einer App. Mit `true` wird diese App immer als Administrator ausgeführt.
 - `icon`: steht bei einer Gruppe oder App, wenn Sie in den Einstellungen ein eigenes Bild auswählen. Es ist der Name einer Datei in `%USERPROFILE%\.taskbarpop\custom-icons`. Entfernen Sie den Eintrag, um zum ursprünglichen Symbol zurückzukehren.
+- `hotkey`: optional, bei einer Gruppe. Die Tastenkombination, mit der die Gruppe geöffnet wird, zum Beispiel `"Ctrl+Alt+1"`. Es gelten dieselben Regeln wie in den Einstellungen; eine Tastenkombination, die sie nicht erfüllt, wird ignoriert. Haben zwei Gruppen dieselbe Tastenkombination, gilt sie nur für die erste.
 
 Um eine `appId` zu finden, ersetzen Sie `code` durch einen Teil des App-Namens:
 
@@ -115,6 +119,8 @@ Get-StartApps code
 ```powershell
 & "$env:USERPROFILE\.taskbarpop\app\TaskbarPop.exe" --install
 ```
+
+Eine Tastenkombination, die Sie hier hinzufügen oder ändern, funktioniert, nachdem Sie eine beliebige Gruppe geöffnet oder TaskbarPop neu gestartet haben.
 
 Bevor das Einstellungsfenster `groups.json` ändert, legt TaskbarPop eine Sicherung in `%USERPROFILE%\.taskbarpop\backups` an. Kommentare und Formatierung der Datei gehen bei der Änderung verloren.
 
