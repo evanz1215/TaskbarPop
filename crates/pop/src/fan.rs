@@ -364,7 +364,7 @@ mod tests {
     use super::*;
     use crate::view::Move;
     use crate::view::tests::{frame, frame_of, icon};
-    use taskbarpop_core::settings::LayoutKind;
+    use taskbarpop_core::settings::{LayoutKind, Show};
 
     fn item(name: &str) -> Item {
         Item::app(name, name)
@@ -579,6 +579,34 @@ mod tests {
         let mut fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
         fan.command(0, Command::Style(Style::Fan), 0.0);
         assert_eq!((fan.view.windows(0), fan.view.windows(1)), (2, 0));
+    }
+
+    #[test]
+    fn hidden_dots_change_nothing_but_the_picture() {
+        let draw = |fan: &mut Fan| {
+            let mut image = Bitmap::new(fan.frame.pixels.width as usize, fan.frame.pixels.height as usize);
+            fan.view.render(&mut image.canvas());
+            image
+        };
+        let hidden = || {
+            let group = Group { id: "dev".into(), name: "開發".into(), items: vec![item("甲"), item("乙")], icon: None };
+            let settings = Settings { show_dots: Show::Off, ..Default::default() };
+            let theme = Theme { light: false, accent: 0xFF0067C0 };
+            Fan::new(group, vec![icon(FIRST_ICON), icon(SECOND_ICON)], settings, theme, frame(2, 1000.0, 48.0, 1.0), false)
+        };
+        let mut fan = hidden();
+        fan.set_windows(HashMap::from([(item("甲"), vec![listed(11, "甲.txt"), listed(12, "乙.txt")])]));
+        fan.set_running(only_first(), 0.0);
+        assert_eq!((fan.view.windows(0), fan.view.windows(1)), (2, 0));
+        assert!(draw(&mut fan) == draw(&mut hidden()));
+        assert_eq!(menu(&fan, 0)[..4], ["甲.txt", "乙.txt", "—", NEW_WINDOW]);
+        // 換風格之後仍然不畫。
+        fan.command(0, Command::Style(Style::Fan), 0.0);
+        let mut closed = hidden();
+        closed.command(0, Command::Style(Style::Fan), 0.0);
+        assert_eq!(fan.view.windows(0), 2);
+        assert!(draw(&mut fan) == draw(&mut closed));
+        assert_eq!(fan.choose(0, false, 0.0), chosen(item("甲"), Some(11)));
     }
 
     #[test]

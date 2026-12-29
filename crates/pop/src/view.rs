@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use taskbarpop_core::config::Item;
 use taskbarpop_core::layout::{self, Point};
-use taskbarpop_core::settings::{Settings, Style, WhenRunning};
+use taskbarpop_core::settings::{Settings, Show, Style, WhenRunning};
 use taskbarpop_core::spring::{self, Pose};
 use taskbarpop_core::texts::Texts;
 
@@ -78,6 +78,9 @@ pub struct View {
     style: Style,
     feel: taskbarpop_core::settings::Feel,
     click_switches: bool,
+    show_names: bool,
+    show_dots: bool,
+    show_hint: bool,
     theme: Theme,
     frame: Frame,
     animate: bool,
@@ -120,6 +123,9 @@ impl View {
             style,
             feel: settings.feel,
             click_switches: settings.when_running == WhenRunning::Switch,
+            show_names: settings.show_names == Show::On,
+            show_dots: settings.show_dots == Show::On,
+            show_hint: settings.show_hint == Show::On,
             theme,
             animate,
             origins: frame.centers.iter().map(|&c| frame.icon - c).collect(),
@@ -287,7 +293,8 @@ impl View {
     /// 停留夠久而且直接點會切換視窗時，在整組正上方提示怎麼開新視窗；放不下就不顯示。回傳有沒有改變。
     pub fn update_hint(&mut self, now: f64) -> bool {
         let shown = self.hint.image.is_some();
-        let wanted = self.click_switches
+        let wanted = self.show_hint
+            && self.click_switches
             && now - self.hovered_since >= HINT_DELAY
             && self.hovered.is_some_and(|i| self.sprites[i].windows > 0);
         if wanted == shown {
@@ -353,7 +360,7 @@ impl View {
         for i in 0..self.sprites.len() {
             let (center, pose) = (self.center(i), self.poses[i]);
             let ring = self.keyboard && self.focused == Some(i);
-            let image = self.sprites[i].drawing(ring, self.theme.accent, scale);
+            let image = self.sprites[i].drawing(ring, self.show_dots, self.theme.accent, scale);
             let half = image.width as f64 * pose.scale / 2.0;
             canvas.draw(image, center.x * scale - half, center.y * scale - half, pose.scale, pose.opacity);
         }
@@ -370,7 +377,7 @@ impl View {
     }
 
     fn update_name(&mut self) {
-        self.name.image = self.owner().map(|i| {
+        self.name.image = self.owner().filter(|_| self.show_names).map(|i| {
             let sprite = &self.sprites[i];
             tag(&sprite.name, None, 12.0, 18.0, 2.0, &sprite.palette, self.frame.width(), self.frame.scale)
         });
@@ -391,7 +398,7 @@ impl View {
 }
 
 impl Sprite {
-    fn drawing(&mut self, ring: bool, accent: Color, scale: f64) -> &Bitmap {
+    fn drawing(&mut self, ring: bool, show_dots: bool, accent: Color, scale: f64) -> &Bitmap {
         if self.drawn.as_ref().is_none_or(|(with_ring, _)| *with_ring != ring) {
             let side = parts::even_pixels(DISC_SIDE, scale);
             let mut image = Bitmap::new(side, side);
@@ -403,7 +410,7 @@ impl Sprite {
             let corner = middle - self.icon.width as f64 * self.zoom / 2.0;
             canvas.draw(&self.icon, corner, corner, self.zoom, 1.0);
             // 多個小點以一個小點的位置為中心左右排開。
-            let dots = self.windows.min(MOST_DOTS);
+            let dots = if show_dots { self.windows.min(MOST_DOTS) } else { 0 };
             for dot in 0..dots {
                 let aside = ((dot as f64 - (dots - 1) as f64 / 2.0) * DOT_SPACING * scale).round();
                 canvas.disc(middle + aside, middle + (self.back.dot * scale).round(), DOT_RADIUS * scale, accent);
@@ -492,9 +499,12 @@ pub(crate) mod tests {
 
     /// 三個項目：紅、白、紅。
     fn create(style: Style, light: bool) -> View {
+        create_with(Settings { style, ..Default::default() }, light)
+    }
+
+    fn create_with(settings: Settings, light: bool) -> View {
         let items = ["甲", "乙", "丙"].map(|n| Item::app(n, n));
         let theme = Theme::new(if light { Choice::Light } else { Choice::Dark }, ACCENT, || unreachable!());
-        let settings = Settings { style, ..Default::default() };
         View::new(&items, &[icon(RED), icon(WHITE), icon(RED)], &settings, theme, &frame(3, 1000.0, 48.0, 1.0), false)
     }
 
@@ -938,6 +948,77 @@ pub(crate) mod tests {
         view.set_running(&[1; 3], 0.0);
         view.hover(Some(0), 1.0);
         assert!(!view.update_hint(2.0));
+    }
+
+    #[test]
+    fn without_names_only_the_name_is_missing() {
+        for &style in Style::ALL {
+            let mut shown = create(style, false);
+            let mut hidden = create_with(Settings { style, show_names: Show::Off, ..Default::default() }, false);
+            // 滑過：圖示照樣放大，也點得到。
+            for view in [&mut shown, &mut hidden] {
+                view.hover(Some(0), 1.0);
+                assert_eq!((view.sprites[0].zoom, view.sprites[1].zoom), (HOVER_ZOOM, 1.0));
+                let c = view.frame.centers[0];
+                assert_eq!(view.item_at(c.x, c.y), Some(0));
+            }
+            assert_eq!((shown.tags()[0].is_some(), hidden.tags()[0]), (true, None));
+            // 用鍵盤選到：焦點框照樣有。
+            for view in [&mut shown, &mut hidden] {
+                view.hover(None, 2.0);
+                view.move_focus(Move::Item(1));
+                assert_eq!((view.focused(), view.keyboard()), (Some(0), true));
+            }
+            assert_eq!((shown.tags()[0].is_some(), hidden.tags()[0]), (true, None));
+            // 除了名稱，畫面逐像素相同，而且真的畫了焦點框。
+            shown.name.image = None;
+            let image = draw(&mut hidden);
+            assert!(draw(&mut shown) == image, "{style:?}");
+            hidden.set_keyboard(false);
+            assert!(draw(&mut hidden) != image, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn without_dots_running_apps_look_closed_but_still_count() {
+        for &style in Style::ALL {
+            for light in [false, true] {
+                let mut view = create_with(Settings { style, show_dots: Show::Off, ..Default::default() }, light);
+                let before = draw(&mut view);
+                for windows in [1, 2, 3] {
+                    view.set_running(&[windows, 0, windows], 0.0);
+                    assert!(draw(&mut view) == before, "{style:?} {light} {windows}");
+                    assert_eq!([0, 1, 2].map(|i| view.windows(i)), [windows, 0, windows]);
+                    assert_eq!([0, 1, 2].map(|i| view.is_running(i)), [true, false, true]);
+                }
+                view.hover(Some(0), 1.0);
+                assert!(!view.update_hint(1.4));
+                assert!(view.update_hint(1.5) && view.tags()[1].is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn names_dots_and_the_hint_are_switched_separately() {
+        let show = |on| if on { Show::On } else { Show::Off };
+        for names in [true, false] {
+            for dots in [true, false] {
+                for hint in [true, false] {
+                    let settings = Settings { show_names: show(names), show_dots: show(dots), show_hint: show(hint), ..Default::default() };
+                    let mut view = create_with(settings, false);
+                    view.set_running(&[1; 3], 0.0);
+                    view.hover(Some(0), 1.0);
+                    assert!(!view.update_hint(1.4));
+                    assert_eq!(view.update_hint(1.5), hint);
+                    // 停再久也一樣。
+                    assert!(!view.update_hint(1000.0));
+                    assert_eq!(view.tags().map(|tag| tag.is_some()), [names, hint]);
+                    assert_eq!(view.hint_text().is_some(), hint);
+                    let image = draw(&mut view);
+                    assert_eq!(close(at(&view, &image, 1, 0, 21), ACCENT), dots, "{names} {dots} {hint}");
+                }
+            }
+        }
     }
 
     #[test]
