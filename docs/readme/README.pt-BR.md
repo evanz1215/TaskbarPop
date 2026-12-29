@@ -78,7 +78,7 @@ As mudanças são salvas automaticamente e valem na próxima vez que você abrir
 
 - **Grupos:** crie, renomeie e exclua grupos. Adicione, remova e reordene aplicativos. Você também pode arrastar arquivos e atalhos para um grupo. Clique no ícone de um grupo ou aplicativo para usar sua própria imagem: PNG, JPG, BMP, ICO ou o ícone de um programa ou atalho. Escolha “Adicionar site…” para adicionar um site: o nome e o ícone são opcionais e, se você não escolher um ícone, o TaskbarPop tenta usar o do site. Os itens que não são encontrados ficam marcados, e com “Localizar…” você pode indicar o novo local. Para dar uma tecla de atalho a um grupo, clique no botão pequeno “Tecla de atalho”, abaixo do nome do grupo. Na caixa que se abre, clique no campo e pressione as teclas que quiser, por exemplo Ctrl+Alt+1. A tecla de atalho é salva na hora; pressione Esc para cancelar. Depois, o botão mostra a tecla de atalho. Para desativá-la sem perdê-la, clique no botão e desmarque “Ativar a tecla de atalho”. Letras e números precisam de duas das teclas Ctrl, Alt e Shift, e F1 a F12 precisam de Ctrl ou Alt. Alt+F4 e a tecla Windows não podem ser usadas.
 - **Aparência:** escolha a disposição, o estilo, a animação e o tema, com prévia.
-- **Geral:** escolha o idioma, se o TaskbarPop inicia com o Windows, se clicar em um aplicativo aberto alterna para a janela dele e se o TaskbarPop se atualiza automaticamente. Em “Relatos de problemas”, você pode abrir o arquivo de log, copiar as informações de diagnóstico e relatar um problema.
+- **Geral:** escolha o idioma, se o TaskbarPop inicia com o Windows, se clicar em um aplicativo aberto alterna para a janela dele e se o TaskbarPop se atualiza automaticamente. Quatro opções mudam o comportamento de um grupo aberto: “Fechar quando o ponteiro sair” (desativada no início), “Mostrar nomes dos aplicativos”, “Mostrar pontos nos aplicativos em execução” e “Mostrar a dica de nova janela”. Em “Relatos de problemas”, você pode abrir o arquivo de log, copiar as informações de diagnóstico e relatar um problema.
 
 Se você renomear um grupo já fixado, desafixe e fixe de novo para atualizar o nome na barra de tarefas.
 
@@ -126,7 +126,7 @@ Uma tecla de atalho que você adicionar ou mudar aqui funciona depois que você 
 
 O TaskbarPop faz backup de `groups.json` em `%USERPROFILE%\.taskbarpop\backups` antes de alterá-lo pela janela de configurações. Nessa alteração, os comentários e a formatação do arquivo se perdem.
 
-A disposição, o estilo, a animação, o tema, o idioma, o que acontece ao clicar em um aplicativo aberto e as atualizações automáticas ficam em `settings.json`, na mesma pasta:
+A disposição, o estilo, a animação, o tema, o idioma, o que acontece ao clicar em um aplicativo aberto, as quatro opções dos grupos abertos e as atualizações automáticas ficam em `settings.json`, na mesma pasta:
 
 | Opção | Valores |
 |---|---|
@@ -136,6 +136,10 @@ A disposição, o estilo, a animação, o tema, o idioma, o que acontece ao clic
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `collapseOnLeave` | `on`, `off` |
+| `showNames` | `on`, `off` |
+| `showDots` | `on`, `off` |
+| `showHint` | `on`, `off` |
 | `autoUpdate` | `on`, `off` |
 
 ## Tamanho e recursos

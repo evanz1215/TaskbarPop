@@ -78,7 +78,7 @@ Los cambios se guardan solos y se aplican la próxima vez que abras un grupo.
 
 - **Grupos:** crea, renombra y elimina grupos. Agrega, quita y reordena aplicaciones. También puedes arrastrar archivos y accesos directos a un grupo. Haz clic en el icono de un grupo o de una aplicación para usar tu propia imagen: PNG, JPG, BMP, ICO o el icono de un programa o acceso directo. Elige “Agregar sitio web…” para agregar un sitio web: el nombre y el icono son opcionales, y si no eliges un icono, TaskbarPop intenta usar el del sitio. Los elementos que no se encuentran aparecen marcados, y con “Ubicar…” puedes indicar su nueva ubicación. Para asignar un atajo de teclado a un grupo, haz clic en el botón pequeño “Atajo de teclado”, debajo del nombre del grupo. En el cuadro que se abre, haz clic en el campo y pulsa las teclas que quieras, por ejemplo Ctrl+Alt+1. El atajo se guarda al momento; pulsa Esc para cancelar. Después, el botón muestra el atajo. Para desactivarlo sin perderlo, haz clic en el botón y desmarca “Activar el atajo de teclado”. Las letras y los números necesitan dos de las teclas Ctrl, Alt y Shift, y de F1 a F12 hace falta Ctrl o Alt. No se pueden usar Alt+F4 ni la tecla Windows.
 - **Apariencia:** elige la disposición, el estilo, la animación y el tema, con vista previa.
-- **General:** elige el idioma, si TaskbarPop se inicia con Windows, si al hacer clic en una aplicación abierta se cambia a su ventana y si TaskbarPop se actualiza automáticamente. En “Informes de problemas” puedes abrir el archivo de registro, copiar la información de diagnóstico e informar de un problema.
+- **General:** elige el idioma, si TaskbarPop se inicia con Windows, si al hacer clic en una aplicación abierta se cambia a su ventana y si TaskbarPop se actualiza automáticamente. Cuatro opciones cambian el comportamiento de un grupo abierto: “Cerrar al alejar el puntero” (desactivada al principio), “Mostrar los nombres de las aplicaciones”, “Mostrar puntos en las aplicaciones abiertas” y “Mostrar la sugerencia de ventana nueva”. En “Informes de problemas” puedes abrir el archivo de registro, copiar la información de diagnóstico e informar de un problema.
 
 Si cambias el nombre de un grupo ya anclado, desánclalo y vuelve a anclarlo para que el nombre se actualice en la barra de tareas.
 
@@ -126,7 +126,7 @@ Un atajo de teclado que agregues o cambies aquí funciona después de abrir cual
 
 TaskbarPop guarda una copia de `groups.json` en `%USERPROFILE%\.taskbarpop\backups` antes de cambiarlo desde la ventana de configuración. Con ese cambio se pierden los comentarios y el formato del archivo.
 
-La disposición, el estilo, la animación, el tema, el idioma, lo que ocurre al hacer clic en una aplicación abierta y las actualizaciones automáticas están en `settings.json`, en la misma carpeta:
+La disposición, el estilo, la animación, el tema, el idioma, lo que ocurre al hacer clic en una aplicación abierta, las cuatro opciones de los grupos abiertos y las actualizaciones automáticas están en `settings.json`, en la misma carpeta:
 
 | Opción | Valores |
 |---|---|
@@ -136,6 +136,10 @@ La disposición, el estilo, la animación, el tema, el idioma, lo que ocurre al 
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `collapseOnLeave` | `on`, `off` |
+| `showNames` | `on`, `off` |
+| `showDots` | `on`, `off` |
+| `showHint` | `on`, `off` |
 | `autoUpdate` | `on`, `off` |
 
 ## Tamaño y recursos

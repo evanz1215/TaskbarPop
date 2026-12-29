@@ -78,7 +78,7 @@ Tastenkombinationen funktionieren nur, solange TaskbarPop ausgeführt wird. Akti
 
 - **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen. Klicken Sie auf das Symbol einer Gruppe oder App, um ein eigenes Bild zu verwenden: PNG, JPG, BMP, ICO oder das Symbol eines Programms oder einer Verknüpfung. Mit „Website hinzufügen…“ fügen Sie eine Website hinzu: Name und Symbol sind optional, und ohne Symbol versucht TaskbarPop, das Symbol der Website zu verwenden. Nicht gefundene Elemente werden markiert, und mit „Suchen…“ können Sie den neuen Speicherort angeben. Um einer Gruppe eine Tastenkombination zuzuweisen, klicken Sie unter dem Gruppennamen auf die kleine Schaltfläche „Tastenkombination“. Klicken Sie im geöffneten Fenster auf das Feld und drücken Sie die gewünschten Tasten, zum Beispiel Ctrl+Alt+1. Die Tastenkombination wird sofort gespeichert; mit Esc brechen Sie ab. Danach steht sie auf der Schaltfläche. Um sie auszuschalten, ohne sie zu verlieren, klicken Sie auf die Schaltfläche und deaktivieren Sie „Tastenkombination aktivieren“. Buchstaben und Ziffern benötigen zwei der Tasten Ctrl, Alt und Shift, F1 bis F12 benötigen Ctrl oder Alt. Alt+F4 und die Windows-Taste können nicht verwendet werden.
 - **Darstellung:** Anordnung, Stil, Animation und Design mit Vorschau auswählen.
-- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet, ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt und ob sich TaskbarPop automatisch aktualisiert. Unter „Problemberichte“ können Sie die Protokolldatei öffnen, Diagnoseinformationen kopieren und ein Problem melden.
+- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet, ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt und ob sich TaskbarPop automatisch aktualisiert. Vier Schalter legen fest, wie sich eine geöffnete Gruppe verhält: „Schließen, wenn der Zeiger sich entfernt“ (anfangs ausgeschaltet), „App-Namen anzeigen“, „Punkte für ausgeführte Apps anzeigen“ und „Tipp zum neuen Fenster anzeigen“. Unter „Problemberichte“ können Sie die Protokolldatei öffnen, Diagnoseinformationen kopieren und ein Problem melden.
 
 Wenn Sie eine bereits angeheftete Gruppe umbenennen, lösen Sie sie und heften Sie sie erneut an, damit der Name in der Taskleiste aktualisiert wird.
 
@@ -126,7 +126,7 @@ Eine Tastenkombination, die Sie hier hinzufügen oder ändern, funktioniert, nac
 
 Bevor das Einstellungsfenster `groups.json` ändert, legt TaskbarPop eine Sicherung in `%USERPROFILE%\.taskbarpop\backups` an. Kommentare und Formatierung der Datei gehen bei der Änderung verloren.
 
-Anordnung, Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine geöffnete App und automatische Updates stehen im selben Ordner in `settings.json`:
+Anordnung, Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine geöffnete App, die vier Schalter für geöffnete Gruppen und automatische Updates stehen im selben Ordner in `settings.json`:
 
 | Einstellung | Werte |
 |---|---|
@@ -136,6 +136,10 @@ Anordnung, Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine g
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `collapseOnLeave` | `on`, `off` |
+| `showNames` | `on`, `off` |
+| `showDots` | `on`, `off` |
+| `showHint` | `on`, `off` |
 | `autoUpdate` | `on`, `off` |
 
 ## Größe und Ressourcen

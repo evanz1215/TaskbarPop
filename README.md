@@ -78,7 +78,7 @@ Changes are saved automatically and apply the next time you open a group.
 
 - **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut. Choose “Add website…” to add a website: the name and icon are optional, and without an icon TaskbarPop tries to use the website's icon. Items that can't be found are marked, and you can choose “Locate…” to point them to the new place. To give a group a hotkey, click the small “Hotkey” button below the group's name. In the box that opens, click the field and press the keys you want, for example Ctrl+Alt+1. The hotkey is saved right away; press Esc to cancel. The button then shows the hotkey. To turn the hotkey off without losing it, click the button and clear “Enable hotkey”. Letters and digits need two of Ctrl, Alt and Shift, and F1 to F12 need Ctrl or Alt. Alt+F4 and the Windows key can't be used.
 - **Appearance:** choose the layout, style, animation and theme, with a live preview.
-- **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically. Under “Problem reports” you can open the log file, copy diagnostic info and report a problem.
+- **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically. Four switches change how an open group behaves: “Close when the pointer leaves” (off unless you turn it on), “Show app names”, “Show dots for running apps” and “Show the new-window tip”. Under “Problem reports” you can open the log file, copy diagnostic info and report a problem.
 
 If you rename a group that is already pinned, unpin it and pin it again to update its name on the taskbar.
 
@@ -126,7 +126,7 @@ A hotkey you add or change here works after you open any group or restart Taskba
 
 TaskbarPop backs up `groups.json` to `%USERPROFILE%\.taskbarpop\backups` before the settings window changes it. Comments and formatting in the file are lost when the settings window changes it.
 
-Layout, style, animation, theme, language, what clicking an open app does and automatic updates are in `settings.json` in the same folder:
+Layout, style, animation, theme, language, what clicking an open app does, the four switches for open groups and automatic updates are in `settings.json` in the same folder:
 
 | Setting | Values |
 |---|---|
@@ -136,6 +136,10 @@ Layout, style, animation, theme, language, what clicking an open app does and au
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `collapseOnLeave` | `on`, `off` |
+| `showNames` | `on`, `off` |
+| `showDots` | `on`, `off` |
+| `showHint` | `on`, `off` |
 | `autoUpdate` | `on`, `off` |
 
 ## Size and resources

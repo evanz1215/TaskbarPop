@@ -78,7 +78,7 @@ Les modifications sont enregistrées automatiquement et s’appliquent à la pro
 
 - **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe. Cliquez sur l’icône d’un groupe ou d’une application pour utiliser votre propre image : PNG, JPG, BMP, ICO, ou l’icône d’un programme ou d’un raccourci. Choisissez « Ajouter un site web… » pour ajouter un site web : le nom et l’icône sont facultatifs et, sans icône, TaskbarPop essaie d’utiliser celle du site. Les éléments introuvables sont signalés, et « Localiser… » permet d’indiquer leur nouvel emplacement. Pour attribuer un raccourci clavier à un groupe, cliquez sur le petit bouton « Raccourci clavier » sous le nom du groupe. Dans la fenêtre qui s’ouvre, cliquez sur le champ et appuyez sur les touches voulues, par exemple Ctrl+Alt+1. Le raccourci est enregistré aussitôt ; appuyez sur Échap pour annuler. Le bouton affiche ensuite le raccourci. Pour le désactiver sans le perdre, cliquez sur le bouton et décochez « Activer le raccourci clavier ». Les lettres et les chiffres demandent deux des touches Ctrl, Alt et Shift, et les touches F1 à F12 demandent Ctrl ou Alt. Alt+F4 et la touche Windows ne peuvent pas être utilisés.
 - **Apparence :** choisissez la disposition, le style, l’animation et le thème, avec un aperçu.
-- **Général :** choisissez la langue, si TaskbarPop démarre avec Windows, si un clic sur une application ouverte bascule vers sa fenêtre et si TaskbarPop se met à jour automatiquement. Sous « Signalement de problèmes », vous pouvez ouvrir le fichier journal, copier les informations de diagnostic et signaler un problème.
+- **Général :** choisissez la langue, si TaskbarPop démarre avec Windows, si un clic sur une application ouverte bascule vers sa fenêtre et si TaskbarPop se met à jour automatiquement. Quatre options changent le comportement d’un groupe ouvert : « Fermer quand le pointeur s’éloigne » (désactivée au départ), « Afficher le nom des applications », « Afficher des points sous les applications ouvertes » et « Afficher l’astuce de nouvelle fenêtre ». Sous « Signalement de problèmes », vous pouvez ouvrir le fichier journal, copier les informations de diagnostic et signaler un problème.
 
 Si vous renommez un groupe déjà épinglé, désépinglez-le puis épinglez-le de nouveau pour mettre à jour son nom dans la barre des tâches.
 
@@ -126,7 +126,7 @@ Un raccourci clavier ajouté ou modifié ici fonctionne après l’ouverture d�
 
 TaskbarPop sauvegarde `groups.json` dans `%USERPROFILE%\.taskbarpop\backups` avant de le modifier depuis la fenêtre des paramètres. Les commentaires et la mise en forme du fichier sont alors perdus.
 
-La disposition, le style, l’animation, le thème, la langue, l’effet d’un clic sur une application ouverte et les mises à jour automatiques se trouvent dans `settings.json`, dans le même dossier :
+La disposition, le style, l’animation, le thème, la langue, l’effet d’un clic sur une application ouverte, les quatre options des groupes ouverts et les mises à jour automatiques se trouvent dans `settings.json`, dans le même dossier :
 
 | Paramètre | Valeurs |
 |---|---|
@@ -136,6 +136,10 @@ La disposition, le style, l’animation, le thème, la langue, l’effet d’un 
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `collapseOnLeave` | `on`, `off` |
+| `showNames` | `on`, `off` |
+| `showDots` | `on`, `off` |
+| `showHint` | `on`, `off` |
 | `autoUpdate` | `on`, `off` |
 
 ## Taille et ressources

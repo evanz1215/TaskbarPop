@@ -6986,7 +6986,7 @@ checksum = "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
 
 [[package]]
 name = "taskbarpop-app"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "taskbarpop-core",
  "taskbarpop-pop",
@@ -6999,11 +6999,11 @@ dependencies = [
 
 [[package]]
 name = "taskbarpop-core"
-version = "2.3.0"
+version = "2.4.0"
 
 [[package]]
 name = "taskbarpop-pop"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "taskbarpop-core",
  "windows 0.101.0",
@@ -7011,7 +7011,7 @@ dependencies = [
 
 [[package]]
 name = "taskbarpop-settings"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "futures",
  "gpui-kit",
@@ -7028,7 +7028,7 @@ dependencies = [
 
 [[package]]
 name = "taskbarpop-shell"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "taskbarpop-core",
  "taskbarpop-pop",
@@ -7038,7 +7038,7 @@ dependencies = [
 
 [[package]]
 name = "taskbarpop-update"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "taskbarpop-core",
  "taskbarpop-shell",
