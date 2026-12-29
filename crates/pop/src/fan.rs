@@ -10,6 +10,7 @@ use taskbarpop_core::texts::Texts;
 use taskbarpop_core::window_match::Listed;
 
 use crate::frame::Frame;
+use crate::raster::Bitmap;
 use crate::theme::Theme;
 use crate::view::{Icon, View};
 
@@ -54,8 +55,8 @@ pub enum Command {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
-    /// checked 是 None 代表不能打勾；keys 是靠右的按鍵說明。
-    Item { command: Command, text: String, keys: Option<String>, checked: Option<bool> },
+    /// checked 是 None 代表不能打勾；keys 是靠右的按鍵說明；icon 是畫在文字前面的圖，原本的大小，由畫選單的那一邊縮小。
+    Item { command: Command, text: String, keys: Option<String>, checked: Option<bool>, icon: Option<Arc<Bitmap>> },
     Line,
 }
 
@@ -242,14 +243,23 @@ impl Fan {
     }
 
     /// 最上面有哪幾項依 App 而定；直接點就會啟動的不需要「開新視窗」。
-    /// 有兩個以上視窗的 App 先列出每個視窗，選了就切換過去。
+    /// 有兩個以上視窗的 App 先列出每個視窗，選了就切換過去；每一個前面都是這個項目的圖示，和展開畫面上的同一張。
     pub fn menu(&self, index: usize) -> Vec<Entry> {
         let texts = Texts::reload();
         let item = &self.group.items[index];
-        let entry = |command, text, checked| Entry::Item { command, text, keys: None, checked };
+        let entry = |command, text, checked| Entry::Item { command, text, keys: None, checked, icon: None };
         let mut entries = Vec::new();
-        for (number, window) in self.listed(item).iter().enumerate() {
-            entries.push(entry(Command::Window(number), window_label(&window.title, &item.name), None));
+        let listed = self.listed(item);
+        // 同一個 App 的視窗共用一張，只複製一次。
+        let icon = self.icons.get(index).filter(|_| !listed.is_empty()).map(|icon| Arc::new(icon.image.clone()));
+        for (number, window) in listed.iter().enumerate() {
+            entries.push(Entry::Item {
+                command: Command::Window(number),
+                text: window_label(&window.title, &item.name),
+                keys: None,
+                checked: None,
+                icon: icon.clone(),
+            });
         }
         if !entries.is_empty() {
             entries.push(Entry::Line);
@@ -261,6 +271,7 @@ impl Fan {
                 text: texts.open_new_window(),
                 keys: Some(texts.open_new_window_keys()),
                 checked: None,
+                icon: None,
             });
         }
         // 設定檔可以手寫，已經是「永遠」的一定要能取消；這時不需要只有這一次的那一項。
@@ -353,9 +364,12 @@ mod tests {
         let group = Group { id: "dev".into(), name: "開發".into(), items: vec![first, item("乙")], icon: None };
         let settings = Settings { when_running, ..Default::default() };
         let theme = Theme { light: false, accent: 0xFF0067C0 };
-        let icons = vec![icon(0xFFFF0000); 2];
+        let icons = vec![icon(FIRST_ICON), icon(SECOND_ICON)];
         Fan::new(group, icons, settings, theme, frame(2, 1000.0, 48.0, 1.0), animate)
     }
+
+    const FIRST_ICON: u32 = 0xFFFF0000;
+    const SECOND_ICON: u32 = 0xFF00FF00;
 
     fn plain() -> Fan {
         create(WhenRunning::Switch, item("甲"), false)
@@ -464,6 +478,41 @@ mod tests {
         // 每次點都啟動時，清單是唯一能切換的方式。
         let fan = with_windows(WhenRunning::Launch, &["甲.txt", "乙.txt"]);
         assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", "✓圓形底", "扇形底板", "只有圖示", "—", "設定…"]);
+    }
+
+    /// 選單每一項前面的圖示是什麼顏色；沒有圖示的與分隔線是 None。
+    fn menu_icons(fan: &Fan, index: usize) -> Vec<Option<u32>> {
+        let colour = |entry: Entry| match entry {
+            Entry::Item { icon: Some(icon), .. } => {
+                assert_eq!((icon.width, icon.height), (96, 96), "the picture is handed over at its own size");
+                assert!(icon.pixels.iter().all(|&pixel| pixel == icon.pixels[0]));
+                Some(icon.pixels[0])
+            }
+            _ => None,
+        };
+        fan.menu(index).into_iter().map(colour).collect()
+    }
+
+    #[test]
+    fn only_listed_windows_carry_the_icon_of_their_app() {
+        let mut fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
+        fan.set_elevatable(HashSet::from([item("甲")]));
+        let mut expected = vec![None; 12];
+        expected[..2].fill(Some(FIRST_ICON));
+        assert_eq!(menu(&fan, 0).len(), 12);
+        assert_eq!(menu_icons(&fan, 0), expected);
+        assert_eq!(menu_icons(&fan, 1), [None; 5], "the other app has no list");
+
+        // 是這個項目自己的那一張，不是第一個項目的。
+        let mut fan = create(WhenRunning::Launch, item("甲"), false);
+        fan.set_windows(HashMap::from([(item("乙"), vec![listed(21, "一"), listed(22, "二"), listed(23, "三")])]));
+        fan.set_running(HashMap::from([(item("乙"), 21)]), 0.0);
+        assert_eq!(menu_icons(&fan, 1), [Some(SECOND_ICON), Some(SECOND_ICON), Some(SECOND_ICON), None, None, None, None, None, None]);
+        assert_eq!(menu_icons(&fan, 0), [None; 5]);
+
+        // 只有一個視窗時沒有清單，也就沒有圖示。
+        let fan = with_windows(WhenRunning::Switch, &["甲.txt"]);
+        assert_eq!(menu_icons(&fan, 0), [None; 7]);
     }
 
     #[test]

@@ -218,8 +218,8 @@ fn main_loop() {
             }
         }
         let next = pump();
-        if let Some((window, wanted, entries)) = with(Resident::take_menu).flatten() {
-            open_menu(window, wanted, entries);
+        if let Some((window, wanted, entries, scale)) = with(Resident::take_menu).flatten() {
+            open_menu(window, wanted, entries, scale);
             continue;
         }
         match next {
@@ -255,7 +255,8 @@ fn pump() -> Next {
 }
 
 /// 選單關閉後才回來；這段期間不能占用 RESIDENT，計時器才能繼續處理事情。
-fn open_menu(window: HWND, wanted: Menu, entries: Vec<Entry>) {
+/// scale 是展開的視窗所在螢幕的縮放比例，選單上的圖示照它決定大小。
+fn open_menu(window: HWND, wanted: Menu, entries: Vec<Entry>, scale: f64) {
     MENU_OPEN.set(true);
     let owner = with(|resident| resident.window).unwrap_or(window);
     unsafe {
@@ -273,7 +274,7 @@ fn open_menu(window: HWND, wanted: Menu, entries: Vec<Entry>) {
         with(|resident| resident.tray_chosen(chosen, escaped));
         None
     } else {
-        menu::show(window, &entries, x, y)
+        menu::show(window, &entries, scale, x, y)
     };
     let _ = unsafe { KillTimer(Some(owner), MENU_TIMER) };
     MENU_OPEN.set(false);
@@ -572,19 +573,19 @@ impl Resident {
         }
     }
 
-    /// 要打開的選單，以及它屬於哪個視窗。
-    fn take_menu(&mut self) -> Option<(HWND, Menu, Vec<Entry>)> {
+    /// 要打開的選單、它屬於哪個視窗，以及那個視窗所在螢幕的縮放比例。
+    fn take_menu(&mut self) -> Option<(HWND, Menu, Vec<Entry>, f64)> {
         let wanted = self.menu.take()?;
         let choice = settings::load(&paths::settings_file()).theme;
         menu::use_theme(appearance::theme(choice).light);
         match wanted {
             Menu::Tray { .. } => {
                 Texts::reload();
-                Some((self.window, wanted, Vec::new()))
+                Some((self.window, wanted, Vec::new(), 1.0))
             }
             Menu::Fan { number, index, .. } => {
                 let fan = self.fans.iter().find(|fan| fan.number == number && !fan.fan.is_closing())?;
-                Some((fan.handle(), wanted, fan.fan.menu(index)))
+                Some((fan.handle(), wanted, fan.fan.menu(index), fan.fan.frame.scale))
             }
         }
     }
