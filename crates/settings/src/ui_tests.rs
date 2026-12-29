@@ -11,7 +11,7 @@ use gpui_kit::component::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestInput, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, MouseButton,
-    PlatformInput, Task, TestAppContext, VisualTestContext, Window, point, px, size,
+    Pixels, PlatformInput, Task, TestAppContext, VisualTestContext, Window, point, px, size,
 };
 use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::document::GroupDocument;
@@ -1194,24 +1194,46 @@ fn hotkey_that_could_not_be_registered_is_marked_while_the_status_file_lists_it(
 fn auto_start_is_suggested_only_for_a_group_with_a_hotkey_while_it_is_off(cx: &mut TestAppContext) {
     let key = TestKey::new();
     let mut ui = Ui::with(cx, Some(HOTKEY_GROUPS), false, |_, calls| *calls.auto_start_key.borrow_mut() = Some(key.0.clone()));
+    // 提示和「前往設定」一起出現、一起消失。
+    let suggested = |ui: &mut Ui| (ui.text("hotkey-auto-start"), ui.has("hotkey-open-general"));
+    let (shown, hidden) = ((Some(NEEDS_AUTO_START.to_string()), true), (None, false));
     // 有快捷鍵，自動啟動關著。
-    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
+    assert_eq!(suggested(&mut ui), shown);
     // 沒有快捷鍵的群組不用提醒。
     ui.click(("group", 2usize));
-    assert_eq!((ui.field_value().as_str(), ui.text("hotkey-auto-start")), (CLICK_TO_SET, None));
+    assert_eq!((ui.field_value().as_str(), suggested(&mut ui)), (CLICK_TO_SET, hidden.clone()));
     ui.click(("group", 0usize));
-    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
+    assert_eq!(suggested(&mut ui), shown);
 
     // 自動啟動開著：回到群組頁時重讀，提示消失。
     registry::write_text(HKEY_CURRENT_USER, &format!(r"{}\Run", key.0), VALUE_NAME, "x").unwrap();
     ui.go_to(Page::General);
     ui.go_to(Page::Groups);
-    assert_eq!((ui.field_value().as_str(), ui.text("hotkey-auto-start")), ("Ctrl+Alt+1", None));
+    assert_eq!((ui.field_value().as_str(), suggested(&mut ui)), ("Ctrl+Alt+1", hidden));
     // 又關掉。
     registry::delete(HKEY_CURRENT_USER, &format!(r"{}\Run", key.0), VALUE_NAME).unwrap();
     ui.go_to(Page::General);
     ui.go_to(Page::Groups);
-    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
+    assert_eq!(suggested(&mut ui), shown);
+}
+
+#[gpui_kit::test]
+fn button_after_the_auto_start_note_goes_to_the_general_page(cx: &mut TestAppContext) {
+    let key = TestKey::new();
+    let mut ui = Ui::with(cx, Some(HOTKEY_GROUPS), false, |_, calls| *calls.auto_start_key.borrow_mut() = Some(key.0.clone()));
+    assert_eq!(ui.find("hotkey-open-general").label(), Some("前往設定"));
+    assert_eq!((ui.has("report-problem"), ui.find(("page", 2usize)).selected()), (false, Some(false)));
+    ui.click("hotkey-open-general");
+    // 換成一般頁，焦點在側邊欄的「一般」。
+    assert_eq!((ui.has("report-problem"), ui.has("hotkey-field")), (true, false));
+    let general = ui.find(("page", 2usize));
+    assert_eq!((general.label(), general.selected(), general.focused()), (Some("一般"), Some(true), Some(true)));
+
+    // 打開自動啟動再回到群組頁，提示與按鈕都不在了。
+    registry::write_text(HKEY_CURRENT_USER, &format!(r"{}\Run", key.0), VALUE_NAME, "x").unwrap();
+    ui.click(("page", 0usize));
+    assert_eq!(ui.field_value(), "Ctrl+Alt+1");
+    assert_eq!((ui.text("hotkey-auto-start"), ui.has("hotkey-open-general")), (None, false));
 }
 
 #[gpui_kit::test]
@@ -1228,54 +1250,176 @@ fn files_dropped_on_a_group_showing_its_hotkey_and_the_auto_start_note_are_added
     assert!(!ui.see(|view, cx| view.groups_page.read(cx).drop_hint));
 }
 
+/// 四句說明的識別碼，照畫面上的順序。
+const NOTES: [&str; 4] = ["hotkey-refused", "hotkey-unavailable", "hotkey-unreached", "hotkey-auto-start"];
+
+/// 群組頁標題區的位置都從這裡比對。
+impl Ui {
+    fn bounds(&mut self, id: impl Into<ElementId>) -> Bounds<Pixels> {
+        self.find(id).bounds()
+    }
+
+    /// 這些元件的左緣都和名稱欄的左緣對齊。
+    fn starts_where_the_name_starts(&mut self, ids: &[&'static str]) {
+        let name = f32::from(self.bounds("group-name-box").left());
+        for id in ids {
+            let left = f32::from(self.bounds(*id).left());
+            // 每一個離名稱欄都不超過 0.5，兩兩相差就不超過 1。
+            assert!((left - name).abs() <= 0.5, "{id} 從 {left} 開始，名稱欄從 {name} 開始");
+        }
+    }
+
+    /// 這些元件從上到下排，沒有疊在一起。
+    fn goes_down_in_order(&mut self, ids: &[&'static str]) {
+        for pair in ids.windows(2) {
+            let (above, below) = (self.bounds(pair[0]), self.bounds(pair[1]));
+            assert!(f32::from(above.bottom()) <= f32::from(below.top()) + 0.5, "{} {above:?} 沒有在 {} {below:?} 的上面", pair[0], pair[1]);
+        }
+    }
+
+    /// 欄位在「快捷鍵」這個標籤的右邊，而且在同一列。
+    fn field_is_beside_its_label(&mut self) {
+        let (label, field) = (self.bounds("hotkey-label"), self.bounds("hotkey-field"));
+        assert!(label.right() <= field.left(), "{label:?} 沒有在 {field:?} 的左邊");
+        let (label, field) = (f32::from(label.center().y), f32::from(field.center().y));
+        assert!((label - field).abs() <= 2., "標籤的中心在 {label}，欄位在 {field}");
+    }
+}
+
 #[gpui_kit::test]
-fn hotkey_row_with_every_note_keeps_every_control_inside_the_window(cx: &mut TestAppContext) {
+fn header_with_every_note_lines_up_with_the_name_and_stays_inside_the_window(cx: &mut TestAppContext) {
     // 放滿 12 個 App：清單要自己縮短、可以捲，不能把下面的按鈕擠出視窗。
     let items: Vec<_> = (0..12).map(|n| format!(r#"{{ "name": "{n}", "path": "D:\\x\\{n}.exe" }}"#)).collect();
     let groups = format!(r#"{{ "groups": [ {{ "id": "dev", "name": "開發", "hotkey": "Ctrl+Alt+1", "items": [ {} ] }} ] }}"#, items.join(","));
+    // 等一下要錄的那一組註冊不成，存檔時也通知不到常駐程式。
     let mut ui = Ui::with(cx, Some(&groups), false, |bench, calls| {
-        hotkey::write_status(&bench.files.hotkeys, &unavailable(&[("dev", "Ctrl+Alt+1")])).unwrap();
-        calls.recording_fails.set(true);
+        hotkey::write_status(&bench.files.hotkeys, &unavailable(&[("dev", "Ctrl+Alt+3")])).unwrap();
+        calls.answers.borrow_mut().push_back(Task::ready(false));
     });
     let whole = ui.act(|window, _| window.viewport_size());
     assert_eq!((f32::from(whole.width), f32::from(whole.height)), (900., 640.));
-    let inside = |ui: &mut Ui, ids: &[&'static str]| {
-        for id in ids {
-            let bounds = ui.find(*id).bounds();
+    let notes = |ui: &mut Ui| NOTES.map(|id| ui.text(id).unwrap_or_default());
+    let fits = |ui: &mut Ui, more: &[&'static str]| {
+        let always = ["group-name-box", "pin", "delete-group", "hotkey-field", "hotkey-open-general", "add-apps", "browse", "add-site"];
+        for id in always.iter().chain(&NOTES).chain(more) {
+            let bounds = ui.bounds(*id);
             let (bottom, height) = (f32::from(bounds.bottom()), f32::from(bounds.size.height));
             assert!(height > 0. && bottom <= 640., "{id} 超出視窗或沒有畫出來：{bounds:?}");
         }
+        ui.starts_where_the_name_starts(&["pin", "hotkey-label"]);
+        ui.starts_where_the_name_starts(&NOTES);
+        // 一句一行，都在快捷鍵那一列下面、App 清單的上面。
+        ui.goes_down_in_order(&["group-name-box", "pin", "hotkey-field"]);
+        ui.goes_down_in_order(&["hotkey-field", NOTES[0], NOTES[1], NOTES[2], NOTES[3], "add-apps"]);
+        // 沒有東西比標題區的內容寬；刪除鈕的右緣就是內容的右緣。
+        let right = f32::from(ui.bounds("delete-group").right());
+        for id in ["hotkey-field", "hotkey-open-general"].iter().chain(&NOTES).chain(more) {
+            let bounds = ui.bounds(*id);
+            assert!(f32::from(bounds.right()) <= right + 0.5, "{id} {bounds:?} 超出右緣 {right}");
+        }
     };
-    let bottom_of = |ui: &mut Ui, id: &'static str| f32::from(ui.find(id).bounds().bottom());
-    let top_of = |ui: &mut Ui, id: &'static str| f32::from(ui.find(id).bounds().top());
-    const ALWAYS: [&str; 9] =
-        ["group-name-box", "pin", "delete-group", "hotkey-field", "hotkey-unavailable", "hotkey-auto-start", "add-apps", "browse", "add-site"];
 
-    // 錄製啟動不了：欄位下面多一行原因，連同無法使用與自動啟動的說明一共三行，旁邊還有清除鈕。
+    ui.record(&[CTRL, ALT, vk('3')]);
+    // 錄製啟動不了：欄位下面多一行原因，四句說明都在，欄位旁邊還有清除鈕。
+    ui.calls.recording_fails.set(true);
     ui.click("hotkey-field");
-    assert_eq!(ui.field_value(), "Ctrl+Alt+1");
-    assert_eq!(ui.text("hotkey-refused").as_deref(), Some(CANNOT_RECORD));
-    assert_eq!(ui.text("hotkey-unavailable").as_deref(), Some(UNAVAILABLE));
-    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
-    inside(&mut ui, &ALWAYS);
-    inside(&mut ui, &["hotkey-clear", "hotkey-refused"]);
-    // 這一列在名稱與「顯示在工作列」的下面、App 清單的上面。
-    assert!(bottom_of(&mut ui, "pin") <= top_of(&mut ui, "hotkey-field"));
-    assert!(bottom_of(&mut ui, "hotkey-auto-start") <= top_of(&mut ui, "add-apps"));
+    assert_eq!((ui.field_value().as_str(), ui.is_recording()), ("Ctrl+Alt+3", false));
+    assert_eq!(notes(&mut ui), [CANNOT_RECORD, UNAVAILABLE, UNREACHED, NEEDS_AUTO_START]);
+    fits(&mut ui, &["hotkey-clear"]);
+    ui.field_is_beside_its_label();
+    // 「前往設定」接在提示的右邊。
+    let (note, open) = (ui.bounds("hotkey-auto-start"), ui.bounds("hotkey-open-general"));
+    assert!(note.right() <= open.left() && open.top() < note.bottom() && note.top() < open.bottom(), "{open:?} 沒有接在 {note:?} 的右邊");
 
     // 錄製中欄位最大：三個鍵帽加兩句提示，下面是按錯的原因。
     ui.calls.recording_fails.set(false);
     ui.click("hotkey-field");
     ui.hold_keys(&[CTRL, ALT, SHIFT, HOME]);
     assert_eq!(ui.keycaps(), ["Ctrl", "Alt", "Shift"]);
-    assert_eq!(ui.text("hotkey-refused").as_deref(), Some("只能用字母、數字與 F1 到 F12。"));
-    inside(&mut ui, &ALWAYS);
-    inside(&mut ui, &["hotkey-prompt", "hotkey-escape", "hotkey-refused"]);
-    assert!(bottom_of(&mut ui, "pin") <= top_of(&mut ui, "hotkey-field"));
-    assert!(bottom_of(&mut ui, "hotkey-auto-start") <= top_of(&mut ui, "add-apps"));
-    // 欄位沒有比右欄寬。
-    let (field, detail) = (ui.find("hotkey-field").bounds(), ui.find("detail").bounds());
-    assert!(field.left() >= detail.left() && field.right() <= detail.right(), "{field:?} 超出 {detail:?}");
+    assert_eq!(notes(&mut ui), ["只能用字母、數字與 F1 到 F12。", UNAVAILABLE, UNREACHED, NEEDS_AUTO_START]);
+    fits(&mut ui, &["hotkey-prompt", "hotkey-escape"]);
+}
+
+#[gpui_kit::test]
+fn icon_is_the_only_thing_left_of_the_name(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(HOTKEY_GROUPS));
+    let (icon, name, delete) = (ui.bounds("group-icon"), ui.bounds("group-name-box"), ui.bounds("delete-group"));
+    // 圖示和名稱欄之間只剩間隔，放不下「名稱」兩個字。
+    let gap = f32::from(name.left() - icon.right());
+    assert!((0. ..=12.).contains(&gap), "圖示 {icon:?} 和名稱欄 {name:?} 之間有 {gap}");
+    // 三個在同一列。
+    assert!(name.right() <= delete.left(), "{name:?} 沒有在 {delete:?} 的左邊");
+    for other in [icon, delete] {
+        let apart = f32::from(other.center().y - name.center().y).abs();
+        assert!(apart <= 2., "{other:?} 和名稱欄 {name:?} 沒有對齊");
+    }
+    // 看不到「名稱」了，輔助工具還是讀得到。
+    let labels: Vec<_> = ui.act(|window, cx| {
+        window.render_frame(cx);
+        window.within("group-name-box").elements().iter().filter_map(|element| element.label().map(str::to_string)).collect()
+    });
+    assert_eq!(labels, ["名稱"]);
+    ui.starts_where_the_name_starts(&["pin", "hotkey-label", "hotkey-auto-start"]);
+    ui.field_is_beside_its_label();
+}
+
+#[gpui_kit::test]
+fn hotkey_row_comes_right_after_the_name_when_windows_cannot_pin(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(HOTKEY_GROUPS), false, |bench, _| bench.taskbar.supported.set(false));
+    assert!(!ui.has("pin"));
+    ui.starts_where_the_name_starts(&["hotkey-label", "hotkey-auto-start"]);
+    ui.goes_down_in_order(&["group-name-box", "hotkey-field", "hotkey-auto-start"]);
+    ui.field_is_beside_its_label();
+    // 沒有留下空的一列。
+    let gap = f32::from(ui.bounds("hotkey-field").top() - ui.bounds("group-name-box").bottom());
+    assert!(gap <= 16., "名稱欄和快捷鍵之間空了 {gap}");
+}
+
+#[gpui_kit::test]
+fn long_german_texts_stay_inside_the_header(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(RECORD_GROUPS));
+    let look = ui.see(|view, _| view.look.clone());
+    ui.act(|_, cx| {
+        look.update(cx, |look, cx| look.save(settings::Change::Language(LanguageChoice::Set(Language::De)), cx)).unwrap();
+    });
+    ui.settle();
+    let fits = |ui: &mut Ui, more: &[&'static str]| {
+        let (label, field) = (ui.bounds("hotkey-label"), ui.bounds("hotkey-field"));
+        let same_row = label.top() < field.bottom() && field.top() < label.bottom();
+        assert!(!same_row || label.right() <= field.left(), "{label:?} 和 {field:?} 疊在一起");
+        assert!(same_row || label.bottom() <= field.top(), "{field:?} 沒有換到 {label:?} 的下一行");
+        // 刪除鈕的右緣就是標題區內容的右緣。
+        let right = f32::from(ui.bounds("delete-group").right());
+        for id in ["pin", "hotkey-label", "hotkey-field"].iter().chain(more) {
+            let bounds = ui.bounds(*id);
+            assert!(f32::from(bounds.right()) <= right + 0.5, "{id} {bounds:?} 超出右緣 {right}");
+        }
+        ui.starts_where_the_name_starts(&["pin", "hotkey-label"]);
+    };
+
+    assert_eq!(ui.text("hotkey-label").as_deref(), Some("Tastenkombination"));
+    assert_eq!(ui.text("hotkey-empty").as_deref(), Some("Zum Festlegen klicken"));
+    fits(&mut ui, &["hotkey-empty"]);
+
+    // 錄製中最長：三個鍵帽加兩句提示，都還在欄位裡面。
+    ui.click("hotkey-field");
+    ui.hold_keys(&[CTRL, ALT, SHIFT]);
+    assert_eq!(ui.keycaps(), ["Ctrl", "Alt", "Shift"]);
+    assert_eq!(ui.text("hotkey-prompt").as_deref(), Some("Drücken Sie die Tastenkombination…"));
+    assert_eq!(ui.text("hotkey-escape").as_deref(), Some("Zum Abbrechen Esc drücken"));
+    fits(&mut ui, &["hotkey-prompt", "hotkey-escape"]);
+    let field = ui.bounds("hotkey-field");
+    for id in ["hotkey-prompt", "hotkey-escape"] {
+        let inside = ui.bounds(id);
+        assert!(inside.top() >= field.top() && inside.bottom() <= field.bottom(), "{id} {inside:?} 超出欄位 {field:?}");
+    }
+
+    // 錄好了：欄位旁邊有清除鈕，下面是自動啟動的提示與按鈕。
+    ui.hold_keys(&[vk('3')]);
+    assert_eq!((ui.field_value().as_str(), ui.is_recording()), ("Ctrl+Alt+Shift+3", false));
+    assert_eq!(ui.find("hotkey-open-general").label(), Some("Einstellungen öffnen"));
+    fits(&mut ui, &["hotkey-clear", "hotkey-auto-start", "hotkey-open-general"]);
+    ui.starts_where_the_name_starts(&["hotkey-auto-start"]);
 }
 
 /* ---------- 加入 App ---------- */
@@ -1858,7 +2002,8 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
     let order = tab_order(&mut ui);
     assert_eq!(order.len(), 25, "{order:?}");
     assert_eq!(order[..4], ["群組", "開發", "新增群組", "更換群組圖示"]);
-    assert_eq!(order[7..10], ["快捷鍵", "調整「甲」的順序", "更換「甲」的圖示"]);
+    // 第五個是名稱欄。
+    assert_eq!(order[5..10], ["刪除群組", "顯示在工作列", "快捷鍵", "調整「甲」的順序", "更換「甲」的圖示"]);
     assert_eq!(order[22..], ["加入 App", "瀏覽檔案…", "加入網站…"]);
     ui.go_to(Page::Look);
     assert_eq!(tab_order(&mut ui), ["外觀", "圓形底", "絲滑微彈", "跟隨系統", "再播一次"]);
@@ -1881,6 +2026,17 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
     drop(ui);
     let mut ui = welcome(cx, browsers());
     assert_eq!(tab_order(&mut ui), ["Google Chrome", "下一步", "瀏覽器"]);
+}
+
+#[gpui_kit::test]
+fn every_part_of_the_hotkey_row_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
+    // 有快捷鍵、自動啟動關著：欄位後面多了清除鈕與「前往設定」。
+    let mut ui = Ui::new(cx, Some(HOTKEY_GROUPS));
+    ui.act(|window, cx| window.blur(cx));
+    let order = tab_order(&mut ui);
+    assert_eq!(order[5..11], ["刪除群組", "顯示在工作列", "快捷鍵", "清除", "前往設定", "調整「甲」的順序"], "{order:?}");
+    // 焦點經過欄位不會開始錄製。
+    assert_eq!(ui.recordings().len(), 0);
 }
 
 #[gpui_kit::test]

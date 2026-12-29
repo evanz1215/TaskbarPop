@@ -124,6 +124,11 @@ impl SettingsWindow {
         cx.subscribe_in(&groups_page, window, |this, _, event, window, cx| match event {
             PageEvent::PickRequested => this.open_picker(window, cx),
             PageEvent::SiteRequested => this.open_site_box(window, cx),
+            PageEvent::GeneralRequested => {
+                this.go_to(Page::General, window, cx);
+                // 按下的按鈕跟著群組頁不見了，焦點交給側邊欄的「一般」。
+                this.nav_focus[2].focus(window, cx);
+            }
             PageEvent::Noticed(notice) => this.show_notice(notice.clone(), cx),
         })
         .detach();

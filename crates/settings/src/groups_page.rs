@@ -12,7 +12,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Disableable};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use taskbarpop_core::config::{Group, Item, Target};
@@ -46,6 +46,8 @@ pub enum PageEvent {
     PickRequested,
     /// 按了「加入網站」。
     SiteRequested,
+    /// 按了自動啟動提示後面的「前往設定」；開關在一般頁。
+    GeneralRequested,
     Noticed(Notice),
 }
 
@@ -668,7 +670,6 @@ impl GroupsPage {
                 .flex_wrap()
                 .items_center()
                 .gap_x(px(12.))
-                .mt(px(8.))
                 .child(checkbox.on_change(cx.listener(|page, on, _, cx| {
                     // 勾選只反映工作列的實際情況，沒有改成時會回到原本的樣子。
                     page.session.update(cx, |session, cx| if *on { session.request_pin(cx) } else { session.unpin(cx) });
@@ -679,6 +680,18 @@ impl GroupsPage {
         let delete = icon_button("delete-group", texts.delete_group(), texts.delete_group(), glyph('\u{E74D}'))
             .on_click(cx.listener(|page, _, _, cx| page.session.update(cx, |session, cx| session.remove_group(cx))));
         let hotkey = self.hotkey_row(group, cx);
+        let name = div().id("group-name-box").test_support().flex_1().min_w_0().child(self.group_name.clone());
+        // 圖示是左邊唯一的東西，其餘每一列都從名稱欄的左緣開始；沒有標籤欄，所以不受各語言文字長短影響。
+        let rows = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            // 和圖示一樣高，名稱欄才會對著圖示的中間。
+            .child(div().h(px(38.)).flex().items_center().gap(px(8.)).child(name).child(delete))
+            .children(pin)
+            .child(hotkey);
         div()
             .border_b_1()
             .border_color(Colors::of(cx).divider)
@@ -686,18 +699,11 @@ impl GroupsPage {
             .pb(px(12.))
             .pl(px(16.))
             .pr(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(icon)
-                    .child(div().flex_none().text_color(cx.theme().muted_foreground).child(texts.group_name()))
-                    .child(div().id("group-name-box").test_support().flex_1().min_w_0().child(self.group_name.clone()))
-                    .child(delete),
-            )
-            .children(pin)
-            .child(hotkey)
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(icon)
+            .child(rows)
     }
 
     /// 錄製快捷鍵的欄位：平常顯示目前的組合，按一下（或按 Enter、空白鍵）開始錄製。
@@ -771,7 +777,7 @@ impl GroupsPage {
             .children(empty)
     }
 
-    /// 快捷鍵的一列：錄製用的欄位與清除，下面是不能用的原因與常駐程式那一邊的狀況。
+    /// 快捷鍵的一列：標籤、錄製用的欄位與清除，下面一句一行是不能用的原因與常駐程式那一邊的狀況。
     fn hotkey_row(&self, group: &Group, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let texts = Texts::current();
         let session = self.session.read(cx);
@@ -808,9 +814,21 @@ impl GroupsPage {
         let unreached = unreached.then(|| style::small_readable("hotkey-unreached", texts.hotkey_not_sent(), cx));
         // 常駐程式沒在執行時快捷鍵沒有作用。
         let needs_auto_start = hotkey.is_some() && !self.auto_start_on;
-        let auto_start = needs_auto_start.then(|| style::small_readable("hotkey-auto-start", texts.hotkey_needs_auto_start(), cx));
+        let auto_start = needs_auto_start.then(|| {
+            let open = Button::new("hotkey-open-general")
+                .outline()
+                .small()
+                .flex_none()
+                .label(texts.hotkey_open_general())
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::GeneralRequested)));
+            // 放不下時文字自己換行，按鈕留在它的右邊。
+            let note = style::small_readable("hotkey-auto-start", texts.hotkey_needs_auto_start(), cx).min_w_0();
+            div().flex().items_center().gap(px(8.)).child(note).child(open)
+        });
         div()
-            .mt(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
             .child(
                 div()
                     .flex()
@@ -818,7 +836,8 @@ impl GroupsPage {
                     .items_center()
                     .gap_x(px(12.))
                     .gap_y(px(4.))
-                    .child(div().flex_none().text_color(cx.theme().muted_foreground).child(texts.hotkey()))
+                    // 欄位給輔助工具的名稱和標籤相同，標籤不用再讀一次。
+                    .child(style::shown("hotkey-label", texts.hotkey()).flex_none().text_color(cx.theme().muted_foreground))
                     .child(div().flex().items_center().gap(px(4.)).max_w_full().child(field).children(clear)),
             )
             .children(refused)
