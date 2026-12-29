@@ -1,6 +1,7 @@
 //! 設定視窗的顏色與共用的小元件，照 Windows 11 的樣式。
 
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use gpui_kit::base::{ObservedElement, TestSupportExt};
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -72,6 +73,7 @@ impl Colors {
 
 /// 照使用者選的主題與 Windows 的強調色設定所有元件的顏色。window 是設定視窗的代號，測試時沒有。
 pub fn apply(choice: Choice, window: Option<isize>, cx: &mut App) {
+    GLYPH_FAMILY.get_or_init(|| glyph_family(&cx.text_system().all_font_names()));
     let dark = appearance::is_dark_window(choice);
     if let Some(window) = window {
         window_handle::color_title_bar(HWND(window as _), dark, if dark { DARK_BACKGROUND } else { LIGHT_BACKGROUND });
@@ -117,15 +119,27 @@ pub fn apply(choice: Choice, window: Option<isize>, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Windows 的圖示字型；Windows 10 沒有新的那一種。
+/// Windows 11 的圖示字型。
+const FLUENT_ICONS: &str = "Segoe Fluent Icons";
+/// Windows 10 就有的圖示字型；這裡用到的圖示在兩種字型的編號相同。
+const MDL2_ASSETS: &str = "Segoe MDL2 Assets";
+
+/// 這台電腦要用的圖示字型，第一次套用樣式時選好，之後都用同一個。
+static GLYPH_FAMILY: OnceLock<&'static str> = OnceLock::new();
+
+/// 從電腦上有的字型裡選圖示字型。Windows 10 沒有新的那一種，直接用舊的當主要字型，不靠備用字型。
+fn glyph_family<S: AsRef<str>>(installed: &[S]) -> &'static str {
+    if installed.iter().any(|name| name.as_ref().eq_ignore_ascii_case(FLUENT_ICONS)) { FLUENT_ICONS } else { MDL2_ASSETS }
+}
+
+/// Windows 的圖示字型畫的小圖示。
 pub fn glyph(symbol: char) -> Div {
     div().flex_none().text_size(px(16.)).line_height(px(16.)).font(glyph_font()).child(symbol.to_string())
 }
 
+/// 還沒選過（樣式還沒套用）時用每一版 Windows 都有的那一種。
 fn glyph_font() -> Font {
-    let mut font = font("Segoe Fluent Icons");
-    font.fallbacks = Some(FontFallbacks::from_fonts(vec!["Segoe MDL2 Assets".into()]));
-    font
+    font(GLYPH_FAMILY.get().copied().unwrap_or(MDL2_ASSETS))
 }
 
 /// 輔助工具也讀得到的文字；只寫 `child(文字)` 的它們看不見。這種元件的名稱取自 value，不是 label。
@@ -245,4 +259,31 @@ pub fn on_press(element: Observed, press: impl Fn(&(), &mut Window, &mut App) + 
     element
         .on_click(move |_, window, cx| press(&(), window, cx))
         .on_a11y_action(accesskit::Action::Click, move |_, window, cx| by_tool(&(), window, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::glyph_family;
+
+    #[test]
+    fn 有新的圖示字型就用新的() {
+        assert_eq!(glyph_family(&["Segoe UI", "Segoe MDL2 Assets", "Segoe Fluent Icons"]), "Segoe Fluent Icons");
+    }
+
+    #[test]
+    fn 只有舊的圖示字型就直接用舊的() {
+        assert_eq!(glyph_family(&["Segoe UI", "Segoe MDL2 Assets", "Segoe UI Symbol"]), "Segoe MDL2 Assets");
+    }
+
+    #[test]
+    fn 兩種圖示字型都沒有仍指定舊的() {
+        assert_eq!(glyph_family(&["Segoe UI", "Arial"]), "Segoe MDL2 Assets");
+        assert_eq!(glyph_family::<String>(&[]), "Segoe MDL2 Assets");
+    }
+
+    #[test]
+    fn 字型名稱不分大小寫且要整個相同() {
+        assert_eq!(glyph_family(&[String::from("segoe fluent icons")]), "Segoe Fluent Icons");
+        assert_eq!(glyph_family(&["Segoe Fluent Icons Extra"]), "Segoe MDL2 Assets");
+    }
 }
