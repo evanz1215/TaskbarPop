@@ -399,7 +399,7 @@ mod tests {
         fan.menu(index).into_iter().map(show).collect()
     }
 
-    const PLAIN: [&str; 5] = ["✓圓形底", "扇形底板", "只有圖示", "—", "設定…"];
+    const PLAIN: [&str; 5] = ["✓圓形底", "共用底板", "只有圖示", "—", "設定…"];
     const NEW_WINDOW: &str = "開新視窗（Shift + 點選）";
     const ONCE: &str = "以系統管理員身分執行";
     const ALWAYS: &str = "永遠以系統管理員身分執行";
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn app_with_several_windows_lists_them_above_everything_else() {
         let fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
-        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", NEW_WINDOW, "—", "✓圓形底", "扇形底板", "只有圖示", "—", "設定…"]);
+        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", NEW_WINDOW, "—", "✓圓形底", "共用底板", "只有圖示", "—", "設定…"]);
         let commands: Vec<Option<Command>> = fan
             .menu(0)
             .into_iter()
@@ -485,7 +485,7 @@ mod tests {
 
         // 每次點都啟動時，清單是唯一能切換的方式。
         let fan = with_windows(WhenRunning::Launch, &["甲.txt", "乙.txt"]);
-        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", "✓圓形底", "扇形底板", "只有圖示", "—", "設定…"]);
+        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", "✓圓形底", "共用底板", "只有圖示", "—", "設定…"]);
     }
 
     /// 選單每一項前面的圖示是什麼顏色；沒有圖示的與分隔線是 None。

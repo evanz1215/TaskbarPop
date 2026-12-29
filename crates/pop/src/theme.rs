@@ -51,5 +51,5 @@ pub fn icon_size(style: Style) -> f64 {
     if style == Style::Bare { 42.0 } else { 32.0 }
 }
 
-/// 扇形底板的寬度；圖示 32，上下各留 12。
+/// 共用底板在弧形時的寬度；圖示 32，上下各留 12。
 pub const PLATE_WIDTH: f64 = 56.0;

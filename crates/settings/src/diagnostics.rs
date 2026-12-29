@@ -176,7 +176,7 @@ impl System {
 mod tests {
     use taskbarpop_core::config::Item;
     use taskbarpop_core::language::LanguageChoice;
-    use taskbarpop_core::settings::{AutoUpdate, Feel, Style, Theme, WhenRunning};
+    use taskbarpop_core::settings::{AutoUpdate, Feel, LayoutKind, Style, Theme, WhenRunning};
 
     use super::*;
 
@@ -205,6 +205,7 @@ mod tests {
 
     fn settings() -> Settings {
         Settings {
+            layout: LayoutKind::Arc,
             style: Style::Fan,
             feel: Feel::Bouncy,
             theme: Theme::Dark,

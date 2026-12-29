@@ -58,7 +58,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 
 這些詞不能換成別的。
 
-整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、Undo、Cancel、SettingsCommand、ExitCommand、三種風格、三種手感、ThemeLight、ThemeDark、Running、OpenNewWindow、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar 依文法變化或組成複合字，由翻譯審查確認。
+整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、Undo、Cancel、SettingsCommand、ExitCommand、布局與它的兩個選項、三種風格、三種手感、ThemeLight、ThemeDark、Running、OpenNewWindow、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar 依文法變化或組成複合字，由翻譯審查確認。
 
 | 英文 | 简体中文 | 日本語 | 한국어 | Español | Português (Brasil) | Français | Deutsch |
 |---|---|---|---|---|---|---|---|
@@ -74,7 +74,8 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 | Yes（Windows 的確認） | 是 | はい | 예 | Sí | Sim | Oui | Ja |
 | Undo／Cancel | 撤销／取消 | 元に戻す／キャンセル | 실행 취소／취소 | Deshacer／Cancelar | Desfazer／Cancelar | Annuler／Annuler | Rückgängig／Abbrechen |
 | Settings…／Exit | 设置…／退出 | 設定…／終了 | 설정…／종료 | Configuración…／Salir | Configurações…／Sair | Paramètres…／Quitter | Einstellungen…／Beenden |
-| Circles／Arc／Icons only | 圆形／扇形／仅图标 | 円形／扇形／アイコンのみ | 원형／부채꼴／아이콘만 | Círculos／Arco／Solo iconos | Círculos／Arco／Só ícones | Cercles／Arc／Icônes seules | Kreise／Bogen／Nur Symbole |
+| Layout／Arc／Grid | 布局／弧形／网格 | 配置／弧状／グリッド | 배치／부채꼴／격자 | Disposición／Arco／Cuadrícula | Disposição／Arco／Grade | Disposition／Arc／Grille | Anordnung／Bogen／Raster |
+| Circles／Shared plate／Icons only | 圆形／共用底板／仅图标 | 円形／共有の背景／アイコンのみ | 원형／공유 배경／아이콘만 | Círculos／Fondo compartido／Solo iconos | Círculos／Fundo compartilhado／Só ícones | Cercles／Fond partagé／Icônes seules | Kreise／Gemeinsamer Hintergrund／Nur Symbole |
 | Smooth／Soft／Bouncy | 顺滑／微弹／弹跳 | なめらか／ソフト／バウンド | 매끄러움／살짝 튕김／통통 튕김 | Fluida／Suave／Elástica | Fluida／Suave／Elástica | Fluide／Douce／Élastique | Fließend／Sanft／Federnd |
 | Light／Dark | 浅色／深色 | ライト／ダーク | 밝게／어둡게 | Claro／Oscuro | Claro／Escuro | Clair／Sombre | Hell／Dunkel |
 | Running | 正在运行 | 実行中 | 실행 중 | En ejecución | Em execução | En cours d’exécution | Wird ausgeführt |

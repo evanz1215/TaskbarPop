@@ -1,6 +1,7 @@
 //! 視窗放在哪裡，以及內容在視窗裡的位置。
 
 use taskbarpop_core::layout::{self, Arc, ITEM_DIAMETER, Layout, Point, Rect};
+use taskbarpop_core::settings::LayoutKind;
 use taskbarpop_core::spring;
 
 use crate::theme::PLATE_WIDTH;
@@ -92,7 +93,7 @@ pub struct Frame {
 impl Frame {
     pub fn compute(count: usize, anchor: &Anchor) -> Self {
         let (icon, screen, scale) = (anchor.icon, anchor.screen, anchor.screen.scale);
-        let layout = layout::compute(count, icon.x / scale, screen.work.left / scale, screen.work.right / scale);
+        let layout = layout::compute(LayoutKind::Arc, count, icon.x / scale, screen.work.left / scale, screen.work.right / scale);
 
         // 靠邊平移後，圖示可能在整組的範圍外，視窗仍要包含彈出的起點。
         let reach = ITEM_DIAMETER / 2.0;
@@ -140,10 +141,10 @@ impl Frame {
     }
 }
 
-/// 扇形底板與項目（都含邊）彈得最遠時的範圍，座標同 Layout。
+/// 共用底板與項目（都含邊）彈得最遠時的範圍，座標同 Layout。
 /// 不管目前的手感與風格都用同一個範圍，展開時換風格才不用改視窗大小。
 fn farthest(layout: &Layout, icon_y: f64) -> Rect {
-    // 圓形底滑過時有 2 的邊，比扇形底板還寬。
+    // 圓形底滑過時有 2 的邊，比共用底板還寬。
     let half = (PLATE_WIDTH / 2.0 + 1.0).max(ITEM_DIAMETER / 2.0 + 2.0);
     let across = layout::bounds_of(&layout.items, half);
     // 個數是偶數時，弧的最高點在兩個項目中間，比項目還高。

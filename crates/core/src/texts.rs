@@ -331,6 +331,21 @@ impl Texts {
     }
 
     // 外觀頁；風格的名稱也用在展開後的右鍵選單
+    pub fn layout(self) -> String {
+        self.say("layout", &[], None)
+    }
+    pub fn layout_arc(self) -> String {
+        self.say("layoutArc", &[], None)
+    }
+    pub fn layout_arc_hint(self) -> String {
+        self.say("layoutArcHint", &[], None)
+    }
+    pub fn layout_grid(self) -> String {
+        self.say("layoutGrid", &[], None)
+    }
+    pub fn layout_grid_hint(self) -> String {
+        self.say("layoutGridHint", &[], None)
+    }
     pub fn style(self) -> String {
         self.say("style", &[], None)
     }

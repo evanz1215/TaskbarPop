@@ -28,6 +28,10 @@ macro_rules! choice {
     };
 }
 
+choice!(
+    /// 展開後的項目怎麼排；所有群組共用。
+    LayoutKind { Arc = "arc", Grid = "grid" } default Arc
+);
 choice!(Style { Circle = "circle", Fan = "fan", Bare = "bare" } default Circle);
 choice!(Feel { Smooth = "smooth", Soft = "soft", Bouncy = "bouncy" } default Soft);
 choice!(
@@ -45,6 +49,7 @@ choice!(
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
+    pub layout: LayoutKind,
     pub style: Style,
     pub feel: Feel,
     pub theme: Theme,
@@ -56,6 +61,7 @@ pub struct Settings {
 /// 要改的一欄。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
+    Layout(LayoutKind),
     Style(Style),
     Feel(Feel),
     Theme(Theme),
@@ -67,6 +73,7 @@ pub enum Change {
 impl Change {
     fn field(self) -> (&'static str, &'static str) {
         match self {
+            Change::Layout(value) => ("layout", value.value()),
             Change::Style(value) => ("style", value.value()),
             Change::Feel(value) => ("feel", value.value()),
             Change::Theme(value) => ("theme", value.value()),
@@ -97,6 +104,7 @@ pub fn try_load(path: &Path) -> Option<Settings> {
     }
     let language = text("language");
     Some(Settings {
+        layout: pick(LayoutKind::ALL, LayoutKind::value, text("layout")),
         style: pick(Style::ALL, Style::value, text("style")),
         feel: pick(Feel::ALL, Feel::value, text("feel")),
         theme: pick(Theme::ALL, Theme::value, text("theme")),
@@ -177,6 +185,7 @@ mod tests {
         assert_eq!(
             loaded(r#"{"style":"fan","feel":"?","theme":"dark","language":"pt-BR","whenRunning":"launch","autoUpdate":"off"}"#),
             Settings {
+                layout: LayoutKind::Arc,
                 style: Style::Fan,
                 feel: Feel::Soft,
                 theme: Theme::Dark,
@@ -185,6 +194,31 @@ mod tests {
                 auto_update: AutoUpdate::Off,
             }
         );
+    }
+
+    #[test]
+    fn layout_is_an_arc_unless_it_says_grid() {
+        for content in ["{}", r#"{"layout":"Grid"}"#, r#"{"layout":5}"#, r#"{"layout":null}"#, r#"{"layout":"arc"}"#] {
+            assert_eq!(loaded(content).layout, LayoutKind::Arc, "{content}");
+        }
+        assert_eq!(
+            loaded(r#"{"style":"bare","layout":"grid"}"#),
+            Settings { layout: LayoutKind::Grid, style: Style::Bare, ..Default::default() }
+        );
+        // 寫錯的 layout 不影響別的欄位。
+        assert_eq!(loaded(r#"{"layout":5,"theme":"dark"}"#), Settings { theme: Theme::Dark, ..Default::default() });
+    }
+
+    #[test]
+    fn saving_the_layout_keeps_everything_else_as_written() {
+        let temp = TempFolder::new();
+        let path = temp.file("settings.json");
+        std::fs::write(&path, r#"{"theme":"dark","other":{ "x":  1.0 },"style":"fan"}"#).unwrap();
+        save(&path, Change::Layout(LayoutKind::Grid)).unwrap();
+        let written = "{ \"theme\": \"dark\", \"other\": { \"x\":  1.0 }, \"style\": \"fan\", \"layout\": \"grid\" }\n";
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+        save(&path, Change::Layout(LayoutKind::Arc)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written.replace("grid", "arc"));
     }
 
     #[test]
