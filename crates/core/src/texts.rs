@@ -210,6 +210,65 @@ impl Texts {
         self.say("hasMissingItems", &[], None)
     }
 
+    // 群組的快捷鍵：群組頁的小按鈕與彈窗
+    pub fn hotkey(self) -> String {
+        self.say("hotkey", &[], None)
+    }
+    pub fn hotkey_click_to_set(self) -> String {
+        self.say("hotkeyClickToSet", &[], None)
+    }
+    pub fn hotkey_press_keys(self) -> String {
+        self.say("hotkeyPressKeys", &[], None)
+    }
+    pub fn hotkey_esc_cancels(self) -> String {
+        self.say("hotkeyEscCancels", &[], None)
+    }
+    pub fn clear_hotkey(self) -> String {
+        self.say("clearHotkey", &[], None)
+    }
+    pub fn hotkey_unavailable(self) -> String {
+        self.say("hotkeyUnavailable", &[], None)
+    }
+    pub fn hotkey_not_sent(self) -> String {
+        self.say("hotkeyNotSent", &[], None)
+    }
+    pub fn hotkey_needs_auto_start(self) -> String {
+        self.say("hotkeyNeedsAutoStart", &[], None)
+    }
+    pub fn hotkey_open_general(self) -> String {
+        self.say("hotkeyOpenGeneral", &[], None)
+    }
+    pub fn hotkey_needs_two_modifiers(self) -> String {
+        self.say("hotkeyNeedsTwoModifiers", &[], None)
+    }
+    pub fn hotkey_alt_f4(self) -> String {
+        self.say("hotkeyAltF4", &[], None)
+    }
+    pub fn hotkey_needs_ctrl_or_alt(self) -> String {
+        self.say("hotkeyNeedsCtrlOrAlt", &[], None)
+    }
+    pub fn hotkey_used_by(self, group: &str) -> String {
+        self.say("hotkeyUsedBy", &[("group", &group)], None)
+    }
+    pub fn hotkey_no_win(self) -> String {
+        self.say("hotkeyNoWin", &[], None)
+    }
+    pub fn hotkey_only_these_keys(self) -> String {
+        self.say("hotkeyOnlyTheseKeys", &[], None)
+    }
+    pub fn hotkey_cannot_record(self) -> String {
+        self.say("hotkeyCannotRecord", &[], None)
+    }
+    pub fn hotkey_enable(self) -> String {
+        self.say("hotkeyEnable", &[], None)
+    }
+    pub fn hotkey_turned_off(self, hotkey: &str) -> String {
+        self.say("hotkeyTurnedOff", &[("hotkey", &hotkey)], None)
+    }
+    pub fn hotkey_for(self, group: &str) -> String {
+        self.say("hotkeyFor", &[("group", &group)], None)
+    }
+
     // 加入 App 的面板
     pub fn add_apps_to(self, group: &str) -> String {
         self.say("addAppsTo", &[("group", &group)], None)

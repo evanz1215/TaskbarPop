@@ -28,6 +28,8 @@ pub struct Opening {
     pub requested: f64,
     /// 使用者點擊後程序建立的時間。
     pub launched: Option<f64>,
+    /// 用快捷鍵展開的：焦點直接停在第一個項目。
+    pub by_hotkey: bool,
 }
 
 /// 訊息關閉後要做的事。

@@ -56,6 +56,7 @@ Abre TaskbarPop desde el menú Inicio, selecciona un grupo y marca “Mostrar en
 | Para | Haz esto |
 |---|---|
 | Abrir o cerrar un grupo | Haz clic en su icono. También se cierra con Esc o al hacer clic en otro lugar. |
+| Abrir un grupo con el teclado | Pulsa el atajo de teclado del grupo, por ejemplo Ctrl+Alt+1. La primera aplicación queda seleccionada, así que puedes usar enseguida las flechas izquierda y derecha y Entrar. Pulsa de nuevo el atajo para cerrar el grupo. El atajo se asigna en la página “Grupos” de la configuración. |
 | Abrir una aplicación | Haz clic en ella, o selecciónala con las flechas izquierda y derecha y pulsa Entrar. Si ya está abierta, se muestra su ventana. |
 | Iniciar de nuevo una aplicación abierta | Haz clic en ella con el botón derecho y elige “Abrir ventana nueva”. También puedes hacer clic en ella con la tecla Mayús pulsada o con el botón central. |
 | Elegir una ventana de una aplicación | Haz clic en ella con el botón derecho y elige la ventana al principio del menú. Las ventanas aparecen cuando la aplicación tiene dos o más, hasta 9, empezando por la última que usaste. |
@@ -66,13 +67,15 @@ Abre TaskbarPop desde el menú Inicio, selecciona un grupo y marca “Mostrar en
 
 Un pequeño punto debajo de una aplicación indica que tiene una ventana abierta. Si tiene varias, vuelves a la última que usaste, y al hacer clic de nuevo pasas por las demás una tras otra. Con dos ventanas hay dos puntos, y con tres o más, tres. Una aplicación que solo tiene un icono en el extremo derecho de la barra de tareas, sin ninguna ventana, no tiene punto. Al hacer clic en ella, se inicia como siempre.
 
+Los atajos de teclado solo funcionan mientras TaskbarPop está en ejecución, así que conviene activar “Iniciar con Windows”. Un grupo que no está en la barra de tareas se abre en el centro de la parte inferior de la pantalla donde está el puntero del ratón. En los teclados con tecla AltGr, AltGr equivale a Ctrl+Alt, por lo que un atajo como Ctrl+Alt+Q puede impedirte escribir el carácter que se obtiene con AltGr+Q.
+
 ## Configuración
 
 <img src="../images/settings.png" width="700" alt="La página “Grupos” de la ventana de configuración">
 
 Los cambios se guardan solos y se aplican la próxima vez que abras un grupo.
 
-- **Grupos:** crea, renombra y elimina grupos. Agrega, quita y reordena aplicaciones. También puedes arrastrar archivos y accesos directos a un grupo. Haz clic en el icono de un grupo o de una aplicación para usar tu propia imagen: PNG, JPG, BMP, ICO o el icono de un programa o acceso directo. Elige “Agregar sitio web…” para agregar un sitio web: el nombre y el icono son opcionales, y si no eliges un icono, TaskbarPop intenta usar el del sitio. Los elementos que no se encuentran aparecen marcados, y con “Ubicar…” puedes indicar su nueva ubicación.
+- **Grupos:** crea, renombra y elimina grupos. Agrega, quita y reordena aplicaciones. También puedes arrastrar archivos y accesos directos a un grupo. Haz clic en el icono de un grupo o de una aplicación para usar tu propia imagen: PNG, JPG, BMP, ICO o el icono de un programa o acceso directo. Elige “Agregar sitio web…” para agregar un sitio web: el nombre y el icono son opcionales, y si no eliges un icono, TaskbarPop intenta usar el del sitio. Los elementos que no se encuentran aparecen marcados, y con “Ubicar…” puedes indicar su nueva ubicación. Para asignar un atajo de teclado a un grupo, haz clic en el botón pequeño “Atajo de teclado”, debajo del nombre del grupo. En el cuadro que se abre, haz clic en el campo y pulsa las teclas que quieras, por ejemplo Ctrl+Alt+1. El atajo se guarda al momento; pulsa Esc para cancelar. Después, el botón muestra el atajo. Para desactivarlo sin perderlo, haz clic en el botón y desmarca “Activar el atajo de teclado”. Las letras y los números necesitan dos de las teclas Ctrl, Alt y Shift, y de F1 a F12 hace falta Ctrl o Alt. No se pueden usar Alt+F4 ni la tecla Windows.
 - **Apariencia:** elige el estilo, la animación y el tema, con vista previa.
 - **General:** elige el idioma, si TaskbarPop se inicia con Windows, si al hacer clic en una aplicación abierta se cambia a su ventana y si TaskbarPop se actualiza automáticamente. En “Informes de problemas” puedes abrir el archivo de registro, copiar la información de diagnóstico e informar de un problema.
 
@@ -103,6 +106,8 @@ También puedes editar los grupos como texto en `%USERPROFILE%\.taskbarpop\group
 - `items`: hasta 12. Cada uno lleva un `appId` o un `path`. El `path` puede ser un programa, un archivo, una carpeta, un acceso directo o una dirección web. Escribe cada barra invertida como `\\`.
 - `admin`: opcional, en cada aplicación. Con `true`, esa aplicación se ejecuta siempre como administrador.
 - `icon`: aparece en un grupo o una aplicación cuando eliges tu propia imagen en la configuración. Es el nombre de un archivo de `%USERPROFILE%\.taskbarpop\custom-icons`. Bórralo para volver al icono original.
+- `hotkey`: opcional, en un grupo. Es el atajo de teclado que abre el grupo, por ejemplo `"Ctrl+Alt+1"`. Sigue las mismas reglas que en la configuración; si no las cumple, se ignora. Si dos grupos tienen el mismo atajo, solo funciona en el primero.
+- `hotkeyOff`: opcional, en un grupo. `true` desactiva el atajo del grupo, pero lo conserva en el archivo. Así, otro grupo puede usar el mismo atajo.
 
 Para encontrar un `appId`, cambia `code` por parte del nombre de la aplicación:
 
@@ -115,6 +120,8 @@ Los cambios en las aplicaciones se ven la próxima vez que abras el grupo. Despu
 ```powershell
 & "$env:USERPROFILE\.taskbarpop\app\TaskbarPop.exe" --install
 ```
+
+Un atajo de teclado que agregues o cambies aquí funciona después de abrir cualquier grupo o de reiniciar TaskbarPop.
 
 TaskbarPop guarda una copia de `groups.json` en `%USERPROFILE%\.taskbarpop\backups` antes de cambiarlo desde la ventana de configuración. Con ese cambio se pierden los comentarios y el formato del archivo.
 

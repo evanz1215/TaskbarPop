@@ -38,6 +38,8 @@ pub enum PageEvent {
     PickRequested,
     /// 按了「加入網站」。
     SiteRequested,
+    /// 按了快捷鍵的小按鈕。
+    HotkeyRequested,
     Noticed(Notice),
 }
 
@@ -80,6 +82,8 @@ pub struct GroupsPage {
     /// 上面蓋著面板，不能把檔案放進來。
     pub is_covered: bool,
     browsing: Rc<Cell<bool>>,
+    /// 快捷鍵小按鈕的焦點。
+    hotkey_focus: FocusHandle,
 }
 
 impl EventEmitter<PageEvent> for GroupsPage {}
@@ -98,6 +102,9 @@ impl GroupsPage {
         // 找不到的項目由 Session 記著，怎麼檢查則和其他對外的事一樣由 outside 決定。
         let check = outside.check_presence.clone();
         session.update(cx, |session, cx| session.use_presence_check(check, cx));
+        // 快捷鍵變了要通知常駐程式，怎麼送也由 outside 決定。
+        let send = outside.send.clone();
+        session.update(cx, |session, _| session.use_resident(send));
         let mut page = Self {
             session,
             icons,
@@ -115,6 +122,7 @@ impl GroupsPage {
             drop_hint: false,
             is_covered: false,
             browsing: Rc::default(),
+            hotkey_focus: cx.focus_handle().tab_stop(true),
         };
         page.redraw(window, cx);
         page
@@ -143,6 +151,11 @@ impl GroupsPage {
         } else {
             self.focus_selected_group(window, cx);
         }
+    }
+
+    /// 快捷鍵的彈窗關閉後，焦點回到打開它的小按鈕。
+    pub fn focus_after_hotkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hotkey_focus.focus(window, cx);
     }
 
     fn focus_selected_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -492,14 +505,16 @@ impl GroupsPage {
         let (pinned, can_change) = (session.is_pinning() || session.pin() == PinState::Pinned, session.can_change_pin());
         let waits = session.is_pinning() && !session.pins_directly();
         let pin = session.can_request_pin().then(|| {
-            let checkbox = Checkbox::new("pin").label(texts.show_on_taskbar()).checked(pinned).disabled(!can_change);
+            let checkbox = Checkbox::new("pin").label(texts.show_on_taskbar()).checked(pinned).disabled(!can_change).min_w_0().max_w_full();
             let checkbox = if group.items.is_empty() { checkbox.tooltip(texts.add_an_app_first()) } else { checkbox };
+            // 右邊還有快捷鍵的小按鈕，放不下時文字自己換行。
             div()
+                .flex_1()
+                .min_w(px(120.))
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .gap_x(px(12.))
-                .mt(px(8.))
                 .child(checkbox.on_change(cx.listener(|page, on, _, cx| {
                     // 勾選只反映工作列的實際情況，沒有改成時會回到原本的樣子。
                     page.session.update(cx, |session, cx| if *on { session.request_pin(cx) } else { session.unpin(cx) });
@@ -509,6 +524,19 @@ impl GroupsPage {
         });
         let delete = icon_button("delete-group", texts.delete_group(), texts.delete_group(), glyph('\u{E74D}'))
             .on_click(cx.listener(|page, _, _, cx| page.session.update(cx, |session, cx| session.remove_group(cx))));
+        let hotkey = self.hotkey_button(group, cx);
+        let name = div().id("group-name-box").test_support().flex_1().min_w_0().child(self.group_name.clone());
+        // 圖示是左邊唯一的東西，其餘每一列都從名稱欄的左緣開始；沒有標籤欄，所以不受各語言文字長短影響。
+        let rows = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            // 和圖示一樣高，名稱欄才會對著圖示的中間。
+            .child(div().h(px(38.)).flex().items_center().gap(px(8.)).child(name).child(delete))
+            // 工作列不支援釘選時只有小按鈕，仍在右邊。
+            .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(pin).child(hotkey));
         div()
             .border_b_1()
             .border_color(Colors::of(cx).divider)
@@ -516,17 +544,62 @@ impl GroupsPage {
             .pb(px(12.))
             .pl(px(16.))
             .pr(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(icon)
-                    .child(div().flex_none().text_color(cx.theme().muted_foreground).child(texts.group_name()))
-                    .child(div().flex_1().min_w_0().child(self.group_name.clone()))
-                    .child(delete),
-            )
-            .children(pin)
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(icon)
+            .child(rows)
+    }
+
+    /// 打開快捷鍵彈窗的小按鈕，寫存著的組合；沒有作用或通知不到常駐程式時，前面有警告記號，說明寫原因。
+    fn hotkey_button(&self, group: &Group, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (texts, colors) = (Texts::current(), Colors::of(cx));
+        let session = self.session.read(cx);
+        let text = match session.stored_hotkey(&group.id) {
+            Some(hotkey) if session.is_hotkey_enabled(&group.id) => hotkey.to_string(),
+            Some(hotkey) => texts.hotkey_turned_off(&hotkey.to_string()),
+            None => texts.hotkey(),
+        };
+        let problem = if let Some(owner) = session.hotkey_taken_by(&group.id) {
+            Some(texts.hotkey_used_by(&owner))
+        } else if session.hotkey_is_unavailable(&group.id) {
+            Some(texts.hotkey_unavailable())
+        } else {
+            session.hotkeys_unreached().then(|| texts.hotkey_not_sent())
+        };
+        let mark = problem.is_some().then(|| {
+            let mark = glyph(WARNING).text_size(px(12.)).line_height(px(12.)).text_color(cx.theme().danger);
+            div().id("hotkey-warning").test_support().flex_none().child(mark)
+        });
+        let button = div()
+            .id("hotkey-button")
+            .test_support()
+            .role(Role::Button)
+            .aria_label(texts.hotkey())
+            .aria_value(text.clone())
+            .track_focus(&self.hotkey_focus)
+            .when_some(problem, |button, problem| {
+                button.aria_description(problem.clone()).tooltip(move |window, cx| Tooltip::new(problem.clone()).build(window, cx))
+            });
+        style::on_press(button, cx.listener(|_, _, _, cx| cx.emit(PageEvent::HotkeyRequested)))
+            .ml_auto()
+            .flex_none()
+            .max_w_full()
+            .h(px(26.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(cx.theme().input)
+            .bg(cx.theme().button)
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .hover(move |style| style.bg(colors.hover))
+            .focus_visible(move |style| style.border_color(colors.text))
+            .children(mark)
+            .child(div().min_w_0().truncate().child(text))
     }
 
     fn item_row(&self, at: usize, group: &Group, cx: &mut Context<Self>) -> impl IntoElement + use<> {

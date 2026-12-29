@@ -1,11 +1,15 @@
 //! 群組頁的資料：存檔、捷徑、別處的改動，以及釘選。
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::{App, Entity, TestAppContext};
+use gpui_kit::{App, Entity, Task, TestAppContext};
 use taskbarpop_core::config::{Group, Item, Target};
-use taskbarpop_core::document::GroupDocument;
+use taskbarpop_core::document::{GroupDocument, HotkeyResult};
+use taskbarpop_core::hotkey::Hotkey;
+use taskbarpop_core::request::Request;
 use taskbarpop_core::safe_file;
 use taskbarpop_core::testing::TempFolder;
 use taskbarpop_shell::com::in_sta;
@@ -176,6 +180,10 @@ impl Test {
     fn searches(&self) -> usize {
         self.bench.taskbar.searched.borrow().len()
     }
+}
+
+fn key(text: &str) -> Hotkey {
+    Hotkey::parse(text).unwrap()
 }
 
 fn not_pinned(name: &str) -> String {
@@ -1190,4 +1198,95 @@ fn relocated_item_keeps_everything_but_its_path(cx: &mut TestAppContext) {
     assert!(!test.see(|s| s.is_missing(&moved)));
     assert_eq!(presence.asked.borrow()[1], [old[1].target.clone(), moved.target.clone()]);
     assert_eq!(test.bench.texts().len(), 1);
+}
+
+/// 每次通知常駐程式都記下來，並回報有送到。
+fn record_requests(test: &mut Test) -> Rc<RefCell<Vec<Request>>> {
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let record = sent.clone();
+    test.act(|s, _| {
+        s.use_resident(Rc::new(move |request, _| {
+            record.borrow_mut().push(request);
+            Task::ready(true)
+        }))
+    });
+    sent
+}
+
+#[gpui_kit::test]
+fn turning_a_hotkey_off_and_on_is_saved_at_once_and_told_to_the_resident(cx: &mut TestAppContext) {
+    let groups = PIN_GROUPS.replace(r#""id": "dev","#, r#""id": "dev", "hotkey": "Ctrl+Alt+1","#);
+    let mut test = Test::new(cx, Some(&groups));
+    let sent = record_requests(&mut test);
+    let state = |test: &mut Test, group: &str| test.see(|s| (s.is_hotkey_enabled(group), s.hotkey(group), s.stored_hotkey(group)));
+    let one = Some(key("Ctrl+Alt+1"));
+    assert_eq!(state(&mut test, "dev"), (true, one, one));
+    assert_eq!(state(&mut test, "chat"), (true, None, None));
+
+    // 停用：馬上存檔、通知一次，組合還在。
+    test.bench.events.borrow_mut().clear();
+    assert_eq!(test.act(|s, cx| s.set_hotkey_enabled("dev", false, cx)), HotkeyResult::Changed);
+    assert_eq!(state(&mut test, "dev"), (false, None, one));
+    assert_eq!(test.bench.events.borrow().iter().filter(|e| matches!(e, Event::HotkeysChanged)).count(), 1);
+    assert_eq!(test.content().matches(r#""hotkeyOff": true"#).count(), 1);
+    assert_eq!(*sent.borrow(), [Request::Refresh]);
+    assert_eq!(test.see(|s| s.hotkeys_of_others("chat")), []);
+
+    // 啟用：這一欄消失，再通知一次。
+    assert_eq!(test.act(|s, cx| s.set_hotkey_enabled("dev", true, cx)), HotkeyResult::Changed);
+    assert_eq!(state(&mut test, "dev"), (true, one, one));
+    assert!(!test.content().contains("hotkeyOff"));
+    assert_eq!(*sent.borrow(), [Request::Refresh, Request::Refresh]);
+
+    // 沒有組合時切換只存檔。
+    assert_eq!(test.act(|s, cx| s.set_hotkey_enabled("chat", false, cx)), HotkeyResult::Changed);
+    assert_eq!(state(&mut test, "chat"), (false, None, None));
+    assert_eq!(test.content().matches(r#""hotkeyOff": true"#).count(), 1);
+    assert_eq!(sent.borrow().len(), 2);
+    assert_eq!(test.act(|s, cx| s.set_hotkey_enabled("gone", false, cx)), HotkeyResult::NoGroup);
+}
+
+#[gpui_kit::test]
+fn hotkey_that_is_off_can_be_cleared_or_replaced_but_not_taken_back(cx: &mut TestAppContext) {
+    let groups = PIN_GROUPS
+        .replace(r#""id": "dev","#, r#""id": "dev", "hotkey": "Ctrl+Alt+2", "hotkeyOff": true,"#)
+        .replace(r#""id": "chat","#, r#""id": "chat", "hotkey": "Ctrl+Alt+2","#);
+    let mut test = Test::new(cx, Some(&groups));
+    let sent = record_requests(&mut test);
+    let (two, three) = (key("Ctrl+Alt+2"), key("Ctrl+Alt+3"));
+
+    // 「通訊」已經在用：維持停用，不存檔。
+    assert_eq!(test.act(|s, cx| s.set_hotkey_enabled("dev", true, cx)), HotkeyResult::UsedBy("chat".into()));
+    assert_eq!(test.see(|s| (s.is_hotkey_enabled("dev"), s.hotkey("dev"), s.stored_hotkey("dev"))), (false, None, Some(two)));
+    assert_eq!(test.content(), groups);
+    assert_eq!(sent.borrow().len(), 0);
+
+    // 停用時清除：仍然停用，有效的快捷鍵沒變所以不通知。
+    assert_eq!(test.act(|s, cx| s.set_hotkey("dev", None, cx)), HotkeyResult::Changed);
+    assert_eq!(test.see(|s| (s.is_hotkey_enabled("dev"), s.stored_hotkey("dev"))), (false, None));
+    assert_eq!(test.content().matches(r#""hotkey": "#).count(), 1);
+    assert_eq!(sent.borrow().len(), 0);
+
+    // 停用時錄到新的組合：存檔並啟用，通知一次。
+    assert_eq!(test.act(|s, cx| s.set_hotkey("dev", Some(three), cx)), HotkeyResult::Changed);
+    assert_eq!(test.see(|s| (s.is_hotkey_enabled("dev"), s.hotkey("dev"))), (true, Some(three)));
+    assert!(!test.content().contains("hotkeyOff"));
+    let saved = GroupDocument::load(&test.bench.files.groups).hotkeys();
+    assert_eq!(saved, [("dev".to_string(), three), ("chat".to_string(), two)]);
+    assert_eq!(*sent.borrow(), [Request::Refresh]);
+}
+
+#[gpui_kit::test]
+fn restored_group_makes_a_later_one_with_the_same_hotkey_ineffective(cx: &mut TestAppContext) {
+    let groups = PIN_GROUPS.replace(r#""id": "dev","#, r#""id": "dev", "hotkey": "Ctrl+Alt+2","#);
+    let mut test = Test::new(cx, Some(&groups));
+    let two = key("Ctrl+Alt+2");
+    test.act(Session::remove_group);
+    assert_eq!(test.act(|s, cx| s.set_hotkey("chat", Some(two), cx)), HotkeyResult::Changed);
+    assert_eq!(test.see(|s| s.hotkey("chat")), Some(two));
+
+    test.undo_last();
+    // 仍是啟用、組合也還在，但是由前面的「開發」使用。
+    assert_eq!(test.see(|s| (s.is_hotkey_enabled("chat"), s.hotkey("chat"), s.stored_hotkey("chat"))), (true, None, Some(two)));
+    assert_eq!(test.see(|s| s.hotkeys_of_others("chat")), [(two, "開發".to_string())]);
 }

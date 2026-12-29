@@ -16,7 +16,7 @@ use taskbarpop_core::store::GroupStore;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{paths, settings};
 use taskbarpop_pop::fan::{Action, Command, Entry, Fan};
-use taskbarpop_pop::frame::Frame;
+use taskbarpop_pop::frame::{Anchor, Frame};
 use taskbarpop_shell::com::{Sta, to_io};
 use taskbarpop_shell::launcher::{self, Outcome as Launch};
 use taskbarpop_shell::pipe::{self, Listener};
@@ -30,6 +30,7 @@ use windows_core::w;
 
 use crate::events::{Event, Icons, Opening, Poster, Then, WAKE, now};
 use crate::frame_clock;
+use crate::hotkeys::{Asked, Groups, Hotkeys, OnWindow, Press};
 use crate::fan_window::{self, FanWindow, Outcome};
 use crate::lookup::Lookup;
 use crate::tray::{self, Notice, Tray};
@@ -66,7 +67,8 @@ struct Resident {
     poster: Poster,
     events: Receiver<Event>,
     taskbar_created: u32,
-    store: GroupStore,
+    /// 設定檔與照它註冊的快捷鍵。快捷鍵註冊在 window 上，WM_HOTKEY 和其他訊息一樣先排進 MESSAGES。
+    groups: Groups<OnWindow>,
     lookup: Lookup,
     /// 比視窗早查到的結果，視窗建立後才用得到。
     found: Option<(u64, crate::lookup::Found)>,
@@ -122,7 +124,7 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
         poster,
         events,
         taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
-        store: GroupStore::new(paths::groups_file()),
+        groups: Groups::new(GroupStore::new(paths::groups_file()), Hotkeys::new(OnWindow(window), paths::hotkeys_file())),
         lookup: Lookup::default(),
         found: None,
         gate: ToggleGate::default(),
@@ -145,13 +147,11 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
         exiting: false,
         quit: false,
     };
+    // 不管為什麼啟動都先讀設定檔：快捷鍵要註冊，狀態檔要重寫。設定有錯時先記著，等使用者點了群組才顯示。
+    resident.refresh();
     match first {
         Some(request) => resident.request(request),
-        None => {
-            // 設定有錯時先記著，等使用者點了群組才顯示。
-            resident.refresh();
-            resident.prepare();
-        }
+        None => resident.prepare(),
     }
     RESIDENT.set(Some(resident));
     main_loop();
@@ -346,6 +346,12 @@ impl Resident {
                     }
                     None => {}
                 }
+            } else if m.message == WM_HOTKEY && !self.exiting {
+                close_menu();
+                let fans = &self.fans;
+                let press = self.groups.message(m.message, m.wparam.0, |id| fans.iter().any(|fan| is_showing(fan, id)));
+                self.forget_if_reread();
+                self.pressed(press);
             }
         } else if let Some(i) = self.fan_of(m.window) {
             let outcomes = self.fans[i].message(m.message, m.wparam, m.lparam, MENU_OPEN.get());
@@ -439,43 +445,88 @@ impl Resident {
             Request::CheckUpdate => return self.updates.iter().for_each(Service::check),
             Request::UpdateNow => return self.updates.iter().for_each(Service::update_now),
             Request::CancelUpdate => return self.updates.iter().for_each(Service::cancel),
+            Request::Refresh => return self.refresh(),
         };
         let launched = now() - (instance::now() - started) as f64 / 1e7;
-        self.refresh();
-        let groups = |list: &[Group]| list.iter().find(|group| group.id == id).cloned();
-        if groups(&self.store.config.empty_groups).is_some() {
-            let then = Then::OpenSettings(Some(id));
-            match self.store.take_errors() {
-                Some(text) => self.show(text, then),
-                None => self.after(then),
+        let asked = self.groups.requested(&id);
+        self.forget_if_reread();
+        match asked {
+            Asked::Empty => self.settings_for_empty(id),
+            Asked::Open(group) => self.toggle(group, launched),
+            Asked::Missing => {
+                let text = self.groups.store.not_found(&id);
+                self.show(text, Then::OpenSettings(None));
             }
-        } else if let Some(group) = groups(&self.store.config.groups) {
-            self.toggle(group, launched);
-        } else {
-            let text = self.store.not_found(&id);
-            self.show(text, Then::OpenSettings(None));
         }
     }
 
+    /// 還沒放 App 的群組：打開設定視窗並選到它；設定檔有錯就先顯示。
+    fn settings_for_empty(&mut self, id: String) {
+        let then = Then::OpenSettings(Some(id));
+        match self.groups.store.take_errors() {
+            Some(text) => self.show(text, then),
+            None => self.after(then),
+        }
+    }
+
+    /// 設定檔有變就重新讀取，快捷鍵也照新內容增減。
     fn refresh(&mut self) {
-        if self.store.refresh() {
+        self.groups.refresh();
+        self.forget_if_reread();
+    }
+
+    // 記住的圖示與身分是照舊的設定檔查的。
+    fn forget_if_reread(&mut self) {
+        if self.groups.take_reread() {
             self.lookup.forget();
         }
     }
 
-    /// 展開群組；同一個群組已經展開時改成收合。
-    fn toggle(&mut self, group: Group, launched: f64) {
+    /// 按了群組的快捷鍵。
+    fn pressed(&mut self, press: Press) {
+        match press {
+            Press::Expand(group) => {
+                self.interrupt();
+                self.expand(group, None, true);
+            }
+            Press::Collapse(id) => {
+                self.interrupt();
+                self.collapse_group(&id);
+            }
+            Press::OpenSettings(id) => self.settings_for_empty(id),
+            Press::Nothing => {}
+        }
+    }
+
+    /// 新的要求來了：閒置時的準備先停下，還在等位置的那一次展開也不算了。
+    fn interrupt(&mut self) {
         if let Some(stop) = &self.preparing {
             stop.store(true, Ordering::Relaxed);
         }
         self.number += 1;
-        let requested = now();
-        if let Some(open) = self.fans.iter_mut().find(|fan| !fan.fan.is_closing() && fan.fan.group.id == group.id) {
-            return open.collapse();
+    }
+
+    /// 回傳這個群組是不是正展開著；是的話開始收合。
+    fn collapse_group(&mut self, id: &str) -> bool {
+        let open = self.fans.iter_mut().find(|fan| is_showing(fan, id));
+        open.map(FanWindow::collapse).is_some()
+    }
+
+    /// 點了工作列上的群組：展開它；已經展開時改成收合。
+    fn toggle(&mut self, group: Group, launched: f64) {
+        self.interrupt();
+        if self.collapse_group(&group.id) {
+            return;
         }
         if !self.gate.should_open(&group.id, self.started.elapsed()) {
             return;
         }
+        self.expand(group, Some(launched), false);
+    }
+
+    /// by_hotkey：找不到工作列按鈕時從螢幕底部中央展開，展開後焦點在第一個項目。
+    fn expand(&mut self, group: Group, launched: Option<f64>, by_hotkey: bool) {
+        let requested = now();
         for fan in &mut self.fans {
             fan.collapse();
         }
@@ -488,11 +539,14 @@ impl Resident {
         std::thread::spawn(move || {
             // 位置與圖示同時查。
             let id = group.id.clone();
-            let locating = std::thread::spawn(move || taskbar::locate(&id));
+            let locating = std::thread::spawn(move || if by_hotkey { taskbar::locate_for_hotkey(&id) } else { taskbar::locate(&id) });
             let icons = load_icons(&missing, None);
-            let cursor = screens::cursor();
-            let anchor = locating.join().unwrap_or_else(|_| taskbarpop_pop::frame::Anchor::from_cursor(cursor, screens::at(cursor)));
-            poster.post(Event::Located { opening: Opening { number, group, requested, launched: Some(launched) }, anchor, icons });
+            let anchor = locating.join().unwrap_or_else(|_| {
+                let cursor = screens::cursor();
+                let screen = screens::at(cursor);
+                if by_hotkey { Anchor::from_screen(screen) } else { Anchor::from_cursor(cursor, screen) }
+            });
+            poster.post(Event::Located { opening: Opening { number, group, requested, launched, by_hotkey }, anchor, icons });
         });
     }
 
@@ -508,7 +562,7 @@ impl Resident {
         });
     }
 
-    fn open(&mut self, opening: Opening, anchor: taskbarpop_pop::frame::Anchor) {
+    fn open(&mut self, opening: Opening, anchor: Anchor) {
         let settings = settings::load(&paths::settings_file());
         let theme = appearance::theme(settings.theme);
         let group = opening.group;
@@ -516,7 +570,10 @@ impl Resident {
         let icons = group.items.iter().map(|item| self.lookup.icons.get(item).cloned().unwrap_or_else(|| Arc::new(shell_icon::for_fan(item))));
         let icons = icons.collect();
         let frame = Frame::compute(group.items.len(), &anchor);
-        let fan = Fan::new(group, icons, settings, theme, frame, appearance::animates());
+        let mut fan = Fan::new(group, icons, settings, theme, frame, appearance::animates());
+        if opening.by_hotkey {
+            fan.focus_first();
+        }
         let created = FanWindow::new(opening.number, fan, anchor, self.poster.clone(), now(), opening.requested, opening.launched);
         match created {
             Ok(fan) => {
@@ -628,7 +685,7 @@ impl Resident {
 
     fn when_idle(&mut self) {
         // 等收合後才顯示：訊息視窗會搶走焦點，讓剛展開的群組立刻收起來。
-        if let Some(text) = self.store.take_errors() {
+        if let Some(text) = self.groups.store.take_errors() {
             self.show(text, Then::OpenSettings(None));
         }
         self.prepare();
@@ -636,13 +693,13 @@ impl Resident {
 
     /// 趁閒置先載入圖示、查好項目的身分（上次沒查到的再查一次），使用者點擊時才不會等。收到開啟要求就停下，等下次閒置再繼續。
     fn prepare(&mut self) {
-        let items: Vec<Item> = self.store.config.groups.iter().flat_map(|group| group.items.clone()).collect();
+        let items: Vec<Item> = self.groups.store.config.groups.iter().flat_map(|group| group.items.clone()).collect();
         if self.busy > 0 || !self.fans.is_empty() || self.preparing.is_some() || items.is_empty() {
             return;
         }
         let missing = self.lookup.missing_icons(items.iter());
         let plan = self.lookup.plan(&items, true);
-        let first_group = (!self.is_taskbar_ready).then(|| self.store.config.groups[0].id.clone());
+        let first_group = (!self.is_taskbar_ready).then(|| self.groups.store.config.groups[0].id.clone());
         if missing.is_empty() && plan.unknown.is_empty() && first_group.is_none() {
             return;
         }
@@ -702,6 +759,8 @@ impl Resident {
         }
         // 不再接收要求：這時點群組的人會等這裡結束，自己成為新的常駐程式。
         self.listener = None;
+        // 快捷鍵全部取消，狀態檔寫成空的；接手的那一份會自己再註冊。
+        self.groups.finish();
         if let Some(updates) = &self.updates {
             updates.stop();
         }
@@ -748,6 +807,11 @@ fn switch_or_launch(action: Action, switch: impl FnOnce(isize) -> bool) -> Optio
         }
         _ => None,
     }
+}
+
+/// 這個群組展開著，而且不是正在收合。
+fn is_showing(fan: &FanWindow, group: &str) -> bool {
+    !fan.fan.is_closing() && fan.fan.group.id == group
 }
 
 fn close_menu() {

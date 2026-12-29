@@ -6,6 +6,7 @@ pub mod config;
 pub mod document;
 pub mod file_names;
 pub mod gate;
+pub mod hotkey;
 pub mod json;
 pub mod language;
 pub mod layout;

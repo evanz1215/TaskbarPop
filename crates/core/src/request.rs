@@ -20,6 +20,8 @@ pub enum Request {
     /// 還沒下載就先下載，好了馬上安裝。
     UpdateNow,
     CancelUpdate,
+    /// groups.json 改過了：重新讀取，快捷鍵也重新註冊。由設定視窗送給常駐程式。
+    Refresh,
 }
 
 impl Request {
@@ -31,6 +33,7 @@ impl Request {
             Request::CheckUpdate => "check-update".into(),
             Request::UpdateNow => "update-now".into(),
             Request::CancelUpdate => "cancel-update".into(),
+            Request::Refresh => "refresh".into(),
         }
     }
 
@@ -41,6 +44,7 @@ impl Request {
             "check-update" => return Some(Request::CheckUpdate),
             "update-now" => return Some(Request::UpdateNow),
             "cancel-update" => return Some(Request::CancelUpdate),
+            "refresh" => return Some(Request::Refresh),
             _ => {}
         }
         let (kind, rest) = text.split_once('\t')?;
@@ -96,6 +100,26 @@ mod tests {
             Request::CancelUpdate,
         ] {
             assert_eq!(Request::decode(&request.encode()), Some(request));
+        }
+    }
+
+    #[test]
+    fn every_request_keeps_its_exact_text() {
+        for (request, text) in [
+            (Request::Group { id: "dev".into(), started: 639000000000000000 }, "group\t639000000000000000\tdev"),
+            (Request::Settings(Some("dev".into())), "settings\tdev"),
+            (Request::Settings(None), "settings\t"),
+            (Request::Exit, "exit"),
+            (Request::CheckUpdate, "check-update"),
+            (Request::UpdateNow, "update-now"),
+            (Request::CancelUpdate, "cancel-update"),
+            (Request::Refresh, "refresh"),
+        ] {
+            assert_eq!(request.encode(), text);
+            assert_eq!(Request::decode(text), Some(request));
+        }
+        for text in ["Refresh", "refresh\t", " refresh"] {
+            assert_eq!(Request::decode(text), None, "{text:?}");
         }
     }
 

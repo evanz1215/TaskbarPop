@@ -4,8 +4,8 @@ use std::io;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use taskbarpop_core::layout::Rect;
-use taskbarpop_pop::frame::{Anchor, middle, nearest};
+use taskbarpop_core::layout::{Point, Rect};
+use taskbarpop_pop::frame::{Anchor, Screen, middle, nearest};
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
@@ -36,12 +36,25 @@ pub struct Search {
 
 /// 找出群組在工作列上的按鈕；找不到或逾時就以現在的滑鼠位置為準。
 pub fn locate(group: &str) -> Anchor {
-    let cursor = screens::cursor();
     let id = shortcuts::app_id_for(group);
-    let found = within(LOCATE_TIMEOUT, move || find_buttons(&id)).and_then(Result::ok);
+    locate_from(LOCATE_TIMEOUT, move || find_buttons(&id), screens::cursor(), screens::at, Anchor::from_cursor)
+}
+
+/// 用快捷鍵展開時的位置：有按鈕就和 locate 相同；找不到或逾時就從滑鼠所在螢幕的底部中央。
+pub fn locate_for_hotkey(group: &str) -> Anchor {
+    let id = shortcuts::app_id_for(group);
+    locate_from(LOCATE_TIMEOUT, move || find_buttons(&id), screens::cursor(), screens::at, |_, screen| Anchor::from_screen(screen))
+}
+
+/// screen_at 回傳離某一點最近的螢幕；missing 是找不到按鈕時用滑鼠位置與它所在的螢幕決定起點。
+fn locate_from(
+    timeout: Duration, search: impl FnOnce() -> io::Result<Search> + Send + 'static, cursor: Point, screen_at: impl Fn(Point) -> Screen,
+    missing: impl FnOnce(Point, Screen) -> Anchor,
+) -> Anchor {
+    let found = within(timeout, search).and_then(Result::ok);
     match found.and_then(|search| nearest(&search.buttons, cursor)) {
-        Some(button) => Anchor::from_button(button, screens::at(middle(button))),
-        None => Anchor::from_cursor(cursor, screens::at(cursor)),
+        Some(button) => Anchor::from_button(button, screen_at(middle(button))),
+        None => missing(cursor, screen_at(cursor)),
     }
 }
 
@@ -124,6 +137,38 @@ mod tests {
             Ok(Search { taskbars: 1, buttons: vec![button] })
         };
         assert_eq!(pin_state_from(Duration::from_millis(50), slow), PinState::Unknown);
+    }
+
+    #[test]
+    fn hotkey_uses_the_button_when_there_is_one_and_the_screen_centre_when_not() {
+        let screen = |_| Screen {
+            bounds: Rect { left: 0.0, top: 0.0, right: 1920.0, bottom: 1080.0 },
+            work: Rect { left: 0.0, top: 0.0, right: 1920.0, bottom: 1032.0 },
+            scale: 1.0,
+            refresh_ms: 16.67,
+        };
+        let cursor = Point::new(400.0, 300.0);
+        let button = Rect { left: 300.0, top: 1034.0, right: 344.0, bottom: 1078.0 };
+        let by_hotkey = |search: io::Result<Search>| locate_from(LONG, move || search, cursor, screen, |_, screen| Anchor::from_screen(screen));
+        let by_click = |search: io::Result<Search>| locate_from(LONG, move || search, cursor, screen, Anchor::from_cursor);
+        let pinned = || Ok(Search { taskbars: 1, buttons: vec![button] });
+        let unpinned = || Ok(Search { taskbars: 1, buttons: Vec::new() });
+
+        // 找得到按鈕：兩種都用按鈕的位置。
+        assert_eq!(by_hotkey(pinned()).icon, Point::new(322.0, 1056.0));
+        assert_eq!(by_hotkey(pinned()), by_click(pinned()));
+        // 找不到：快捷鍵從螢幕底部中央，點工作列的照滑鼠的位置。
+        let centre = by_hotkey(unpinned());
+        assert_eq!((centre.icon, centre.taskbar_top), (Point::new(960.0, 1056.0), 1032.0));
+        assert_eq!(by_click(unpinned()).icon, Point::new(400.0, 1056.0));
+        // 查詢出錯或逾時也當成找不到。
+        assert_eq!(by_hotkey(Err(io::Error::other("x"))), centre);
+        let slow = move || {
+            std::thread::sleep(Duration::from_secs(1));
+            Ok(Search { taskbars: 1, buttons: vec![button] })
+        };
+        let late = locate_from(Duration::from_millis(50), slow, cursor, screen, |_, screen| Anchor::from_screen(screen));
+        assert_eq!(late, centre);
     }
 
     #[test]

@@ -56,6 +56,7 @@ Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na b
 | Para | Faça isto |
 |---|---|
 | Abrir ou fechar um grupo | Clique no ícone. Esc ou um clique em outro lugar também fecha. |
+| Abrir um grupo pelo teclado | Pressione a tecla de atalho do grupo, por exemplo Ctrl+Alt+1. O primeiro aplicativo já fica selecionado, então você pode usar logo as setas para a esquerda e para a direita e Enter. Pressione a tecla de atalho de novo para fechar o grupo. A tecla de atalho é definida na página “Grupos” das configurações. |
 | Abrir um aplicativo | Clique nele, ou selecione com as setas para a esquerda e para a direita e pressione Enter. Se ele já estiver aberto, a janela dele vem para a frente. |
 | Iniciar novamente um aplicativo aberto | Clique nele com o botão direito e escolha “Abrir nova janela”. Você também pode clicar nele com a tecla Shift pressionada ou com o botão do meio. |
 | Escolher uma janela de um aplicativo | Clique nele com o botão direito e escolha a janela no início do menu. As janelas aparecem quando o aplicativo tem duas ou mais, até 9, começando pela última que você usou. |
@@ -66,13 +67,15 @@ Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na b
 
 Um pequeno ponto embaixo de um aplicativo indica que ele tem uma janela aberta. Se houver várias, você volta à última que usou, e clicar de novo passa pelas outras, uma de cada vez. Com duas janelas há dois pontos, e com três ou mais, três. Um aplicativo que só tem um ícone no canto direito da barra de tarefas, sem nenhuma janela, não tem ponto. Clicar nele inicia o aplicativo normalmente.
 
+As teclas de atalho só funcionam enquanto o TaskbarPop está em execução, por isso é bom ativar “Iniciar com o Windows”. Um grupo que não está na barra de tarefas abre no centro da parte inferior da tela em que o ponteiro do mouse está. Em teclados com a tecla AltGr, AltGr equivale a Ctrl+Alt, então uma tecla de atalho como Ctrl+Alt+Q pode impedir você de digitar o caractere feito com AltGr+Q.
+
 ## Configurações
 
 <img src="../images/settings.png" width="700" alt="A página “Grupos” da janela de configurações">
 
 As mudanças são salvas automaticamente e valem na próxima vez que você abrir um grupo.
 
-- **Grupos:** crie, renomeie e exclua grupos. Adicione, remova e reordene aplicativos. Você também pode arrastar arquivos e atalhos para um grupo. Clique no ícone de um grupo ou aplicativo para usar sua própria imagem: PNG, JPG, BMP, ICO ou o ícone de um programa ou atalho. Escolha “Adicionar site…” para adicionar um site: o nome e o ícone são opcionais e, se você não escolher um ícone, o TaskbarPop tenta usar o do site. Os itens que não são encontrados ficam marcados, e com “Localizar…” você pode indicar o novo local.
+- **Grupos:** crie, renomeie e exclua grupos. Adicione, remova e reordene aplicativos. Você também pode arrastar arquivos e atalhos para um grupo. Clique no ícone de um grupo ou aplicativo para usar sua própria imagem: PNG, JPG, BMP, ICO ou o ícone de um programa ou atalho. Escolha “Adicionar site…” para adicionar um site: o nome e o ícone são opcionais e, se você não escolher um ícone, o TaskbarPop tenta usar o do site. Os itens que não são encontrados ficam marcados, e com “Localizar…” você pode indicar o novo local. Para dar uma tecla de atalho a um grupo, clique no botão pequeno “Tecla de atalho”, abaixo do nome do grupo. Na caixa que se abre, clique no campo e pressione as teclas que quiser, por exemplo Ctrl+Alt+1. A tecla de atalho é salva na hora; pressione Esc para cancelar. Depois, o botão mostra a tecla de atalho. Para desativá-la sem perdê-la, clique no botão e desmarque “Ativar a tecla de atalho”. Letras e números precisam de duas das teclas Ctrl, Alt e Shift, e F1 a F12 precisam de Ctrl ou Alt. Alt+F4 e a tecla Windows não podem ser usadas.
 - **Aparência:** escolha o estilo, a animação e o tema, com prévia.
 - **Geral:** escolha o idioma, se o TaskbarPop inicia com o Windows, se clicar em um aplicativo aberto alterna para a janela dele e se o TaskbarPop se atualiza automaticamente. Em “Relatos de problemas”, você pode abrir o arquivo de log, copiar as informações de diagnóstico e relatar um problema.
 
@@ -103,6 +106,8 @@ Você também pode editar os grupos como texto em `%USERPROFILE%\.taskbarpop\gro
 - `items`: até 12. Cada um leva um `appId` ou um `path`. O `path` pode ser um programa, arquivo, pasta, atalho ou endereço da web. Escreva cada barra invertida como `\\`.
 - `admin`: opcional, em cada aplicativo. Com `true`, esse aplicativo é sempre executado como administrador.
 - `icon`: aparece em um grupo ou aplicativo quando você escolhe sua própria imagem nas configurações. É o nome de um arquivo em `%USERPROFILE%\.taskbarpop\custom-icons`. Apague-o para voltar ao ícone original.
+- `hotkey`: opcional, em um grupo. É a tecla de atalho que abre o grupo, por exemplo `"Ctrl+Alt+1"`. Segue as mesmas regras das configurações; se não seguir, é ignorada. Se dois grupos tiverem a mesma tecla de atalho, ela só funciona no primeiro.
+- `hotkeyOff`: opcional, em um grupo. `true` desativa a tecla de atalho do grupo, mas a mantém no arquivo. Assim, outro grupo pode usar a mesma tecla de atalho.
 
 Para encontrar um `appId`, troque `code` por parte do nome do aplicativo:
 
@@ -115,6 +120,8 @@ Mudanças nos aplicativos aparecem na próxima vez que você abrir o grupo. Depo
 ```powershell
 & "$env:USERPROFILE\.taskbarpop\app\TaskbarPop.exe" --install
 ```
+
+Uma tecla de atalho que você adicionar ou mudar aqui funciona depois que você abrir qualquer grupo ou reiniciar o TaskbarPop.
 
 O TaskbarPop faz backup de `groups.json` em `%USERPROFILE%\.taskbarpop\backups` antes de alterá-lo pela janela de configurações. Nessa alteração, os comentários e a formatação do arquivo se perdem.
 

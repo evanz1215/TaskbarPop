@@ -24,6 +24,7 @@ use taskbarpop_shell::testing::TestHome;
 use crate::files::Files;
 use crate::session::{Event, Notice, Session};
 use crate::taskbar::Taskbar;
+use crate::watch;
 
 /// 記下請求但不碰真的工作列；結果由測試決定什麼時候回來。
 pub struct FakeTaskbar {
@@ -161,8 +162,31 @@ pub struct Bench {
     pub foreground: Rc<Cell<bool>>,
     pub notices: Rc<RefCell<Vec<Notice>>>,
     pub events: Rc<RefCell<Vec<Event>>>,
+    /// 丟掉時要先停下來的東西。
+    closers: Vec<Box<dyn FnOnce(&mut App)>>,
     // 最後才丟掉：關閉前可能還會寫檔。
     pub home: TestHome,
+}
+
+impl Drop for Bench {
+    /// 暫存資料夾刪掉之前，看著它的都要先停：還在看的資料夾被刪掉時，那條執行緒會把「存取被拒」寫進當時的 error.log，
+    /// 那時已經輪到下一個測試，或是使用者真正的資料夾。
+    fn drop(&mut self) {
+        let closers = std::mem::take(&mut self.closers);
+        let cx = &mut self.cx;
+        let close = std::panic::AssertUnwindSafe(move || {
+            cx.update(|cx| closers.into_iter().for_each(|close| close(cx)));
+            // 測試已經放手的東西，要到下一次更新結束才真的丟掉。
+            cx.update(|_| {});
+        });
+        if std::thread::panicking() {
+            // 測試已經失敗了，這裡再出錯整個程序會直接中止。
+            let _ = std::panic::catch_unwind(close);
+            return;
+        }
+        close();
+        assert_eq!(watch::running(), 0, "暫存資料夾要刪掉了，還有東西在看檔案或登錄");
+    }
 }
 
 impl Bench {
@@ -180,6 +204,7 @@ impl Bench {
             exe: file(shortcuts::EXE_NAME),
             start_menu: Some(file("start")),
             update_state: None,
+            hotkeys: file("hotkeys.json"),
         };
         std::fs::write(&files.exe, "").unwrap();
         if let Some(groups) = groups {
@@ -193,6 +218,7 @@ impl Bench {
             foreground: Rc::new(Cell::new(true)),
             notices: Default::default(),
             events: Default::default(),
+            closers: Vec::new(),
             home,
         }
     }
@@ -212,7 +238,16 @@ impl Bench {
             })
             .detach();
         });
+        let opened = session.downgrade();
+        self.close_at_end(move |cx| {
+            let _ = opened.update(cx, |session, _| session.close());
+        });
         session
+    }
+
+    /// 這個測試丟掉、暫存資料夾刪掉之前要做的事：把還在看檔案或登錄的東西關掉。
+    pub fn close_at_end(&mut self, close: impl FnOnce(&mut App) + 'static) {
+        self.closers.push(Box::new(close));
     }
 
     pub fn open(&mut self) -> Entity<Session> {

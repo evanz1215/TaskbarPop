@@ -3,9 +3,11 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Task, Window};
 use taskbarpop_core::config::{Item, Target};
+use taskbarpop_core::hotkey::Hotkey;
 use taskbarpop_core::request::Request;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::com::{Sta, take_text, to_io};
@@ -20,6 +22,8 @@ use windows_core::{HSTRING, PCWSTR};
 
 use crate::diagnostics::System;
 use crate::files::Files;
+use crate::hotkey_recorder::Report;
+use crate::key_hook::{KeyHook, Stop};
 use crate::worker::Worker;
 use crate::{open_target, site_icon, update_look, window_handle};
 
@@ -62,11 +66,15 @@ pub struct Outside {
     pub check_presence: Rc<dyn Fn(Vec<Target>, &App) -> Later<Vec<Presence>>>,
     /// 診斷資訊裡要向 Windows 與磁碟問的部分。
     pub describe_system: Rc<dyn Fn(&App) -> Later<System>>,
+    /// 開始錄製快捷鍵，參數是別的群組已經有效使用的快捷鍵與群組的名稱。錄製期間整台電腦的按鍵都被攔下，
+    /// 結果一個個從通道送來，到 Cancelled、Stopped 或 Failed 為止；把手丟掉就馬上停止。
+    pub record_hotkey: Rc<dyn Fn(Vec<(Hotkey, String)>) -> (UnboundedReceiver<Report>, Stop)>,
 }
 
 impl Outside {
     pub fn real(files: &Files, shell: Worker) -> Self {
         let (for_open, for_send, for_start) = (files.clone(), files.clone(), files.clone());
+        let key_hook = KeyHook::default();
         Self {
             choose: Rc::new(|what, window, cx| {
                 let owner = window_handle::of(window).map(|window| window.0 as isize);
@@ -109,6 +117,8 @@ impl Outside {
             check_presence: Rc::new(|targets, cx| in_sta_thread(cx, move || presence::check_all(&targets))),
             // 記錄檔可能很大，不在畫面的執行緒讀。
             describe_system: Rc::new(|cx| in_sta_thread(cx, System::read)),
+            // 攔截要在自己的執行緒上，畫面忙的時候按鍵才不會卡住。
+            record_hotkey: Rc::new(move |taken| key_hook.record(taken)),
         }
     }
 }

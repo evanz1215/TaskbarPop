@@ -33,6 +33,16 @@ pub struct Watch {
 
 type Notify = UnboundedSender<Duration>;
 
+/// 還在看的執行緒有幾條。
+#[cfg(test)]
+static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 測試用它確認暫存資料夾刪掉之前都停了：還在看的資料夾被刪掉時，執行緒會把「存取被拒」寫進當時的 error.log。
+#[cfg(test)]
+pub fn running() -> usize {
+    RUNNING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 impl Watch {
     /// 資料夾不存在就沒有東西可以看，所以會建立它。
     pub fn file(path: &Path, cx: &App, changed: impl FnMut(&mut App) + 'static) -> io::Result<Self> {
@@ -82,9 +92,15 @@ impl Watch {
                 cx.update(|cx| changed(cx));
             }
         });
+        #[cfg(test)]
+        RUNNING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let thread = std::thread::spawn({
             let (stop, signal) = (stop.clone(), signal.clone());
-            move || look(&stop, &signal)
+            move || {
+                look(&stop, &signal);
+                #[cfg(test)]
+                RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            }
         });
         Ok(Self { signal, stop, thread: Some(thread), _notify: notify })
     }

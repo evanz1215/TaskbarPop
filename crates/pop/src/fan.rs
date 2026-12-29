@@ -104,6 +104,14 @@ impl Fan {
         }
     }
 
+    /// 用快捷鍵展開的：焦點直接停在第一個項目，並顯示焦點框。用滑鼠展開的不呼叫，要按了方向鍵才有。
+    pub fn focus_first(&mut self) {
+        if !self.view.is_empty() && !self.is_closing() {
+            self.view.focus(Some(0));
+            self.view.set_keyboard(true);
+        }
+    }
+
     pub fn phase(&self) -> Phase {
         self.phase
     }
@@ -617,6 +625,29 @@ mod tests {
             assert!(fan.command(0, Command::Style(Style::Fan), 0.0).is_empty(), "the current style reports nothing");
             assert_eq!(fan.choose(0, false, 0.0), chosen(item("甲"), Some(11)));
         }
+    }
+
+    #[test]
+    fn opened_by_hotkey_the_first_item_has_the_focus_ring_and_by_mouse_nothing_has() {
+        for animate in [false, true] {
+            // 用滑鼠點工作列展開的：沒有焦點，也沒有焦點框。
+            let mut fan = create(WhenRunning::Switch, item("甲"), animate);
+            assert_eq!((fan.view.focused(), fan.view.keyboard()), (None, false));
+
+            fan.focus_first();
+            assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(0), true));
+            // 從第一個往右走是第二個，Enter 選到的是有焦點的那一個。
+            fan.view.move_focus(1);
+            assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(1), true));
+            // 改用滑鼠之後焦點框就收起來。
+            fan.press(None);
+            assert!(!fan.view.keyboard());
+        }
+        // 已經在收合的不再給焦點。
+        let mut fan = create(WhenRunning::Switch, item("甲"), true);
+        fan.collapse(0.0);
+        fan.focus_first();
+        assert_eq!((fan.view.focused(), fan.view.keyboard()), (None, false));
     }
 
     #[test]
