@@ -38,7 +38,7 @@ TaskbarPop läuft im Hintergrund weiter und zeigt am rechten Ende der Taskleiste
 
 TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach einer neuen Version. Sie wird heruntergeladen und installiert, sobald Sie den PC 5 Minuten nicht verwendet haben und keine App im Vollbildmodus läuft. Gruppen, Einstellungen und angeheftete Symbole bleiben erhalten. Bei einer getakteten Verbindung sucht TaskbarPop nicht von selbst nach Updates und lädt auch keine herunter.
 
-- **Ausschalten:** Öffnen Sie das Einstellungsfenster, wählen Sie „Allgemein“ und schalten Sie „Automatisch aktualisieren“ aus. TaskbarPop geht dann nicht mehr von selbst online.
+- **Ausschalten:** Öffnen Sie das Einstellungsfenster, wählen Sie „Allgemein“ und schalten Sie „Automatisch aktualisieren“ aus. TaskbarPop sucht dann nicht mehr von selbst nach Updates. Womit es sich verbindet, steht unter [Datenschutz und Verbindungen](#datenschutz-und-verbindungen).
 - **Sofort aktualisieren:** Wählen Sie auf derselben Seite „Nach Updates suchen“ und dann „Jetzt aktualisieren“. Das geht auch, wenn automatische Updates ausgeschaltet sind.
 - **Von Hand aktualisieren:** Laden Sie das Installationsprogramm aus der [neuesten Version](../../../../releases/latest) herunter und führen Sie es aus. Bei Version 1.0.0 ist das einmal nötig, weil sie sich nicht selbst aktualisiert. So reparieren Sie TaskbarPop auch, wenn während eines Updates der Strom ausgefallen ist.
 
@@ -71,9 +71,9 @@ Ein kleiner Punkt unter einer App bedeutet, dass sie ein geöffnetes Fenster hat
 
 Änderungen werden automatisch gespeichert und gelten, sobald Sie das nächste Mal eine Gruppe öffnen.
 
-- **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen. Klicken Sie auf das Symbol einer Gruppe oder App, um ein eigenes Bild zu verwenden: PNG, JPG, BMP, ICO oder das Symbol eines Programms oder einer Verknüpfung.
+- **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen. Klicken Sie auf das Symbol einer Gruppe oder App, um ein eigenes Bild zu verwenden: PNG, JPG, BMP, ICO oder das Symbol eines Programms oder einer Verknüpfung. Mit „Website hinzufügen…“ fügen Sie eine Website hinzu: Name und Symbol sind optional, und ohne Symbol versucht TaskbarPop, das Symbol der Website zu verwenden. Nicht gefundene Elemente werden markiert, und mit „Suchen…“ können Sie den neuen Speicherort angeben.
 - **Darstellung:** Stil, Animation und Design mit Vorschau auswählen.
-- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet, ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt und ob sich TaskbarPop automatisch aktualisiert.
+- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet, ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt und ob sich TaskbarPop automatisch aktualisiert. Unter „Problemberichte“ können Sie die Protokolldatei öffnen, Diagnoseinformationen kopieren und ein Problem melden.
 
 Wenn Sie eine bereits angeheftete Gruppe umbenennen, lösen Sie sie und heften Sie sie erneut an, damit der Name in der Taskleiste aktualisiert wird.
 
@@ -144,7 +144,7 @@ Gemessen mit Version 2.0.0 nach 13 Stunden im Hintergrund, unter Windows 11 26H2
 TaskbarPop sammelt keine Daten: Es gibt keine Konten, keine Nutzungsstatistiken und keine Werbung. Nur in zwei Fällen wird eine Internetverbindung hergestellt:
 
 - **Updates:** TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach einer neuen Version. Dasselbe geschieht, wenn Sie „Nach Updates suchen“ wählen. Um die tägliche Suche abzuschalten, öffnen Sie das Einstellungsfenster, wählen Sie „Allgemein“ und schalten Sie „Automatisch aktualisieren“ aus.
-- **Website-Symbole:** Wenn Sie mit „Website hinzufügen…“ eine Website hinzufügen und kein Symbol auswählen, fragt TaskbarPop diese Website einmal nach ihrem Symbol (`/favicon.ico`). Dabei werden keine Cookies gesendet, und die Seite wird nicht gelesen. Wenn Sie ein eigenes Symbol auswählen, wird keine Verbindung hergestellt.
+- **Website-Symbole:** Wenn Sie mit „Website hinzufügen…“ eine Website hinzufügen und kein Symbol auswählen, fragt TaskbarPop diese Website einmal nach ihrem Symbol (`/favicon.ico`). Leitet die Website weiter, folgt TaskbarPop der Weiterleitung zu ihrem Ziel, höchstens 3-mal. Dabei werden keine Cookies gesendet, und die Seite wird nicht gelesen. Wenn Sie ein eigenes Symbol auswählen, wird keine Verbindung hergestellt.
 
 Ihre Gruppen, Einstellungen und Symbole werden nur auf Ihrem PC gespeichert, in `%USERPROFILE%\.taskbarpop`. „Diagnoseinformationen kopieren“ kopiert lediglich Text in die Zwischenablage. Es wird nichts gesendet, solange Sie ihn nicht selbst irgendwo einfügen.
 

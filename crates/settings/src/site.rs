@@ -28,7 +28,9 @@ pub fn address(text: &str) -> Result<String, Problem> {
     if text.is_empty() {
         return Err(Problem::Empty);
     }
-    let address = if text.contains("://") { text.to_string() } else { format!("https://{text}") };
+    // 有沒有寫協定只看最前面：路徑或查詢裡的 :// 不算，例如 example.com/go?to=https://a.com。
+    let has_scheme = text.split_once("://").is_some_and(|(scheme, _)| !scheme.contains(['/', '?', '#']));
+    let address = if has_scheme { text.to_string() } else { format!("https://{text}") };
     parts(&address)?;
     if address.chars().count() > MAX_LENGTH {
         return Err(Problem::TooLong);
@@ -106,6 +108,9 @@ mod tests {
             ("localhost:8080/a", "https://localhost:8080/a"),
             ("http://[::1]:8080/", "http://[::1]:8080/"),
             ("例子.tw/路徑", "https://例子.tw/路徑"),
+            ("example.com/go?to=https://a.com", "https://example.com/go?to=https://a.com"),
+            ("example.com#https://a.com", "https://example.com#https://a.com"),
+            ("http://example.com/go?to=https://a.com", "http://example.com/go?to=https://a.com"),
         ] {
             assert_eq!(address(text), Ok(expected.to_string()), "{text}");
         }

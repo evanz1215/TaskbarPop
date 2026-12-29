@@ -38,7 +38,7 @@ TaskbarPop reste actif en arrière-plan et affiche une icône bleue à trois poi
 
 TaskbarPop se connecte à GitHub une fois par jour pour rechercher une nouvelle version. Il la télécharge, puis l’installe quand vous n’avez pas utilisé le PC depuis 5 minutes et qu’aucune application n’est en plein écran. Vos groupes, vos paramètres et les icônes épinglées sont conservés. Sur une connexion limitée, il ne recherche et ne télécharge rien de lui-même.
 
-- **Pour désactiver cette option :** ouvrez la fenêtre des paramètres, choisissez « Général » et désactivez « Mettre à jour automatiquement ». TaskbarPop ne se connecte alors plus de lui-même.
+- **Pour désactiver cette option :** ouvrez la fenêtre des paramètres, choisissez « Général » et désactivez « Mettre à jour automatiquement ». TaskbarPop ne recherche alors plus les mises à jour de lui-même. Pour savoir à quoi il se connecte, consultez [Confidentialité et connexions](#confidentialité-et-connexions).
 - **Pour mettre à jour tout de suite :** choisissez « Rechercher les mises à jour » sur la même page, puis « Mettre à jour ». Cela fonctionne aussi quand les mises à jour automatiques sont désactivées.
 - **Pour mettre à jour à la main :** téléchargez le programme d’installation depuis la [dernière version](../../../../releases/latest) et lancez-le. Faites-le une fois si vous avez la version 1.0.0, qui ne se met pas à jour toute seule. Cela répare aussi TaskbarPop après une coupure de courant pendant une mise à jour.
 
@@ -71,9 +71,9 @@ Un petit point sous une application indique qu’elle a une fenêtre ouverte. Si
 
 Les modifications sont enregistrées automatiquement et s’appliquent à la prochaine ouverture d’un groupe.
 
-- **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe. Cliquez sur l’icône d’un groupe ou d’une application pour utiliser votre propre image : PNG, JPG, BMP, ICO, ou l’icône d’un programme ou d’un raccourci.
+- **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe. Cliquez sur l’icône d’un groupe ou d’une application pour utiliser votre propre image : PNG, JPG, BMP, ICO, ou l’icône d’un programme ou d’un raccourci. Choisissez « Ajouter un site web… » pour ajouter un site web : le nom et l’icône sont facultatifs et, sans icône, TaskbarPop essaie d’utiliser celle du site. Les éléments introuvables sont signalés, et « Localiser… » permet d’indiquer leur nouvel emplacement.
 - **Apparence :** choisissez le style, l’animation et le thème, avec un aperçu.
-- **Général :** choisissez la langue, si TaskbarPop démarre avec Windows, si un clic sur une application ouverte bascule vers sa fenêtre et si TaskbarPop se met à jour automatiquement.
+- **Général :** choisissez la langue, si TaskbarPop démarre avec Windows, si un clic sur une application ouverte bascule vers sa fenêtre et si TaskbarPop se met à jour automatiquement. Sous « Signalement de problèmes », vous pouvez ouvrir le fichier journal, copier les informations de diagnostic et signaler un problème.
 
 Si vous renommez un groupe déjà épinglé, désépinglez-le puis épinglez-le de nouveau pour mettre à jour son nom dans la barre des tâches.
 
@@ -144,7 +144,7 @@ Mesuré avec la version 2.0.0 après 13 heures en arrière-plan, sous Windows 11
 TaskbarPop ne collecte aucune donnée : pas de compte, pas de statistiques d’utilisation, pas de publicité. Il ne se connecte à Internet que dans deux cas :
 
 - **Mises à jour :** il se connecte à GitHub une fois par jour pour rechercher une nouvelle version, ainsi que lorsque vous choisissez « Rechercher les mises à jour ». Pour qu’il ne le fasse plus chaque jour, ouvrez la fenêtre des paramètres, choisissez « Général » et désactivez « Mettre à jour automatiquement ».
-- **Icônes des sites web :** quand vous ajoutez un site web avec « Ajouter un site web… » sans choisir d’icône, il demande une fois son icône (`/favicon.ico`) à ce site. Il n’envoie aucun cookie et ne lit pas la page. Si vous choisissez votre propre icône, il ne se connecte pas.
+- **Icônes des sites web :** quand vous ajoutez un site web avec « Ajouter un site web… » sans choisir d’icône, il demande une fois son icône (`/favicon.ico`) à ce site. Si le site redirige, il suit la redirection jusqu’à l’emplacement indiqué, 3 fois au maximum. Il n’envoie aucun cookie et ne lit pas la page. Si vous choisissez votre propre icône, il ne se connecte pas.
 
 Vos groupes, vos paramètres et vos icônes sont stockés uniquement sur votre PC, dans `%USERPROFILE%\.taskbarpop`. « Copier les informations de diagnostic » copie seulement du texte dans le Presse-papiers ; rien n’est envoyé tant que vous ne le collez pas vous-même quelque part.
 

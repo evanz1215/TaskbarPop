@@ -58,6 +58,11 @@ Installed copies only accept an update that is signed with the private key match
 - `verify-update.ps1`: updates a test build from 9.0.0 to 9.0.1, and checks canceling, a changed installer, installs that fail, power loss, old files that are still in use and uninstalling. Takes about four minutes, including packing the two test installers. It runs on a hidden desktop and only connects to 127.0.0.1, so you can keep using the PC. It needs PowerShell 7.3. On a metered connection, the checks for automatic updates fail.
   - `-Packages <folder>` keeps the two test installers in that folder and uses them again next time. Use a new folder after you change the app.
 
+`measure.ps1` isn't a check. It measures the numbers for “Size and resources” in the READMEs: the memory of the background program, its CPU time while idle, the size of the installer and the installed size. It also prints the hardware and the Windows version. It only reads the installed copy, which must be running in the background: it doesn't start or stop any program, open a window or change a file. You can keep using the PC while it measures the CPU for 60 seconds, but don't click a group or open the settings window. It needs PowerShell 7.3.
+
+  - `-Seconds <number>` changes how long it measures the CPU.
+  - `-Installer <file>` sets the installer to measure. Without it, the script looks in `artifacts` for the installer of the installed version, and ends with exit code 1 if there isn't one.
+
 ## Environment variables and logs
 
 - `TASKBARPOP_HOME`: use another folder and leave your real settings and Start menu alone. “Show on taskbar” isn't available, the notification area icon isn't shown and there are no updates.
@@ -65,7 +70,7 @@ Installed copies only accept an update that is signed with the private key match
 - `TASKBARPOP_TRACE=1`: write frame intervals and response times to `trace.log` in the settings folder.
 - Errors are written to `error.log` in the settings folder. After an update that failed, the installer's log is `updates\install.log`.
 
-Only the copy installed in `%USERPROFILE%\.taskbarpop\app` updates itself. When you run the app from `target`, it never goes online and the General page doesn't show the update settings. Test installers made with `pack.ps1 -Test` read a few more variables that start with `TASKBARPOP_UPDATE_`; see `addresses.rs` and `conditions.rs` in `crates/update/src`.
+Only the copy installed in `%USERPROFILE%\.taskbarpop\app` updates itself. When you run the app from `target`, it doesn't check for updates and the General page doesn't show the update settings. It still asks a website for its icon when you add a website without choosing an icon. Test installers made with `pack.ps1 -Test` read a few more variables that start with `TASKBARPOP_UPDATE_`; see `addresses.rs` and `conditions.rs` in `crates/update/src`.
 
 ## Specifications
 
