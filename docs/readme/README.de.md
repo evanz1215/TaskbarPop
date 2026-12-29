@@ -58,12 +58,13 @@ TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach ein
 | Gruppe öffnen oder schließen | Klicken Sie auf das Symbol. Esc oder ein Klick an eine andere Stelle schließt sie ebenfalls. |
 | App öffnen | Klicken Sie darauf, oder wählen Sie sie mit den Pfeiltasten links und rechts aus und drücken Sie die Eingabetaste. Ist die App bereits geöffnet, wechseln Sie so zu ihrem Fenster. |
 | Geöffnete App erneut starten | Klicken Sie mit der rechten Maustaste darauf und wählen Sie „Neues Fenster öffnen“. Sie können auch mit gedrückter Umschalttaste oder mit der mittleren Maustaste darauf klicken. |
+| Ein Fenster einer App auswählen | Klicken Sie mit der rechten Maustaste darauf und wählen Sie das Fenster oben im Menü aus. Die Fenster werden aufgeführt, wenn die App zwei oder mehr hat, höchstens 9, das zuletzt verwendete zuerst. |
 | App als Administrator ausführen | Klicken Sie mit der rechten Maustaste darauf und wählen Sie „Als Administrator ausführen“. Wenn Sie das immer möchten, wählen Sie „Immer als Administrator ausführen“ oder klicken Sie in den Einstellungen auf den Schild neben der App. Windows fragt möglicherweise trotzdem nach. Die Optionen erscheinen nur bei Apps, die das unterstützen. |
 | Stil ändern | Klicken Sie in einer geöffneten Gruppe mit der rechten Maustaste auf eine App und wählen Sie „Kreise“, „Bogen“ oder „Nur Symbole“. |
 | Einstellungen öffnen | Klicken Sie am rechten Ende der Taskleiste auf das TaskbarPop-Symbol, oder öffnen Sie TaskbarPop über das Startmenü. |
 | Beenden | Klicken Sie am rechten Ende der Taskleiste mit der rechten Maustaste auf das TaskbarPop-Symbol und wählen Sie „Beenden“. Ein Klick auf eine Gruppe startet es wieder. |
 
-Ein kleiner Punkt unter einer App bedeutet, dass sie ein geöffnetes Fenster hat. Sind es mehrere, wechseln Sie zum zuletzt verwendeten, und jeder weitere Klick wechselt der Reihe nach zu den anderen. Eine App, die nur ein Symbol am rechten Ende der Taskleiste und kein Fenster hat, hat keinen Punkt. Ein Klick startet sie wie gewohnt.
+Ein kleiner Punkt unter einer App bedeutet, dass sie ein geöffnetes Fenster hat. Sind es mehrere, wechseln Sie zum zuletzt verwendeten, und jeder weitere Klick wechselt der Reihe nach zu den anderen. Bei zwei Fenstern sind es zwei Punkte, bei drei oder mehr drei. Eine App, die nur ein Symbol am rechten Ende der Taskleiste und kein Fenster hat, hat keinen Punkt. Ein Klick startet sie wie gewohnt.
 
 ## Einstellungen
 

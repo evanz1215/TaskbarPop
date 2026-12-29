@@ -58,12 +58,13 @@ Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez «
 | Ouvrir ou fermer un groupe | Cliquez sur son icône. Échap ou un clic ailleurs le ferme aussi. |
 | Ouvrir une application | Cliquez dessus, ou sélectionnez-la avec les flèches gauche et droite, puis appuyez sur Entrée. Si elle est déjà ouverte, sa fenêtre s’affiche. |
 | Relancer une application ouverte | Faites un clic droit dessus et choisissez « Ouvrir une nouvelle fenêtre ». Vous pouvez aussi cliquer dessus en maintenant la touche Maj enfoncée, ou avec le bouton central de la souris. |
+| Choisir une fenêtre d’une application | Faites un clic droit dessus et choisissez la fenêtre en haut du menu. Les fenêtres y figurent quand l’application en a deux ou plus, jusqu’à 9, en commençant par la dernière utilisée. |
 | Exécuter une application en tant qu’administrateur | Faites un clic droit dessus et choisissez « Exécuter en tant qu’administrateur ». Pour le faire à chaque fois, choisissez « Toujours exécuter en tant qu’administrateur » ou cliquez sur le bouclier à côté de l’application dans les paramètres. Windows peut encore vous demander de confirmer. Seules les applications compatibles proposent ces options. |
 | Changer de style | Faites un clic droit sur une application d’un groupe ouvert et choisissez « Cercles », « Arc » ou « Icônes seules ». |
 | Ouvrir les paramètres | Cliquez sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches, ou ouvrez TaskbarPop depuis le menu Démarrer. |
 | Quitter | Faites un clic droit sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches et choisissez « Quitter ». Un clic sur un groupe le relance. |
 
-Un petit point sous une application indique qu’elle a une fenêtre ouverte. Si elle en a plusieurs, vous revenez à la dernière utilisée, et cliquer de nouveau fait défiler les autres à tour de rôle. Une application qui n’a qu’une icône à l’extrémité droite de la barre des tâches, sans fenêtre, n’a pas de point. Cliquer dessus la lance comme d’habitude.
+Un petit point sous une application indique qu’elle a une fenêtre ouverte. Si elle en a plusieurs, vous revenez à la dernière utilisée, et cliquer de nouveau fait défiler les autres à tour de rôle. Avec deux fenêtres, il y a deux points, et avec trois ou plus, trois. Une application qui n’a qu’une icône à l’extrémité droite de la barre des tâches, sans fenêtre, n’a pas de point. Cliquer dessus la lance comme d’habitude.
 
 ## Paramètres
 

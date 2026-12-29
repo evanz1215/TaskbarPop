@@ -58,12 +58,13 @@ Open TaskbarPop from the Start menu, select a group and turn on “Show on taskb
 | Open or close a group | Click its icon. Esc or a click anywhere else also closes it. |
 | Open an app | Click it, or select it with the Left and Right keys and press Enter. If the app is already open, this switches to its window. |
 | Launch an open app again | Right-click it and choose “Open new window”, hold Shift and click it, or middle-click it. |
+| Choose one of an app's windows | Right-click the app and choose the window at the top of the menu. The windows are listed when the app has two or more, up to 9, with the one you used last first. |
 | Run an app as administrator | Right-click it and choose “Run as administrator”. To do this every time, choose “Always run as administrator”, or select the shield next to the app in settings. Windows may still ask you to confirm. Only apps that support it have these options. |
 | Change the style | Right-click an app in an open group and choose “Circles”, “Arc” or “Icons only”. |
 | Open settings | Click the TaskbarPop icon at the right end of the taskbar, or open TaskbarPop from the Start menu. |
 | Exit | Right-click the TaskbarPop icon at the right end of the taskbar and choose “Exit”. Clicking any group starts it again. |
 
-A small dot below an app means it has a window open. If it has more than one, you go back to the one you used last, and clicking again goes through the others in turn. An app that only has an icon at the right end of the taskbar, with no window, has no dot. Clicking it launches it as usual.
+A small dot below an app means it has a window open. If it has more than one, you go back to the one you used last, and clicking again goes through the others in turn. Two windows show two dots, and three or more show three. An app that only has an icon at the right end of the taskbar, with no window, has no dot. Clicking it launches it as usual.
 
 ## Settings
 

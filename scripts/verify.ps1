@@ -2,7 +2,7 @@
 
 <#
 .SYNOPSIS
-用暫存設定檔實際操作 TaskbarPop：量反應時間，再檢查三種手感、展開、收合、啟動、切換到開著的視窗、開新視窗、停留提示與選單。約需一分半鐘，過程中會短暫出現兩個檢查用的小視窗，請不要動滑鼠和鍵盤。等電腦閒置 10 秒、前景也不是全螢幕程式才開始；等 5 分鐘還等不到就不執行，用結束代碼 2 離開（檢查有失敗是 1）。在看不見的桌面執行時不等，也不送出按鍵與滑鼠，需要它們的項目會失敗，只用來先試腳本。
+用暫存設定檔實際操作 TaskbarPop：量反應時間，再檢查三種手感、展開、收合、啟動、切換到開著的視窗、從選單選視窗、開新視窗、停留提示與選單。約需一分半鐘，過程中會短暫出現兩個檢查用的小視窗，請不要動滑鼠和鍵盤。等電腦閒置 10 秒、前景也不是全螢幕程式才開始；等 5 分鐘還等不到就不執行，用結束代碼 2 離開（檢查有失敗是 1）。在看不見的桌面執行時不等，也不送出按鍵與滑鼠，需要它們的項目會失敗，只用來先試腳本。
 .PARAMETER Exe
 要檢查的 TaskbarPop.exe。
 .PARAMETER Screenshot
@@ -91,7 +91,9 @@ function Write-Groups([string[]]$names, [object[]]$more = @()) {
 $probe = Join-Path $temp 'Probe.exe'
 $probeHandles = Join-Path $temp 'probe-windows.txt'
 $probeLaunches = Join-Path $temp 'probe-launches.txt'
-# 檢查用的小程式：帶 --windows 時開兩個視窗；由群組啟動時不帶參數，只記下一次就結束。
+# 檢查用的小程式：帶 --windows 時開兩個標題不同的視窗；由群組啟動時不帶參數，只記下一次就結束。
+# 兩個視窗的標題，順序和 probe-windows.txt 裡的代號相同；要和下面小程式裡寫的一樣。
+$probeTitles = 'TaskbarPop 檢查甲', 'TaskbarPop 檢查乙'
 function Build-Probe {
     $source = Join-Path $temp 'Probe.cs'
     [IO.File]::WriteAllText($source, @'
@@ -100,15 +102,15 @@ using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 static class Probe {
-    static Form Open(int left) {
-        var form = new Form { Text = "TaskbarPop 檢查", StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(left, 60, 260, 160) };
+    static Form Open(int left, string title) {
+        var form = new Form { Text = title, StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(left, 60, 260, 160) };
         form.Show();
         return form;
     }
     [STAThread] static void Main(string[] args) {
         string folder = AppDomain.CurrentDomain.BaseDirectory;
         if (args.Length == 0) { File.AppendAllText(Path.Combine(folder, "probe-launches.txt"), "launch\n"); return; }
-        Form first = Open(60), second = Open(340);
+        Form first = Open(60, "TaskbarPop 檢查甲"), second = Open(340, "TaskbarPop 檢查乙");
         File.WriteAllText(Path.Combine(folder, "probe-windows.txt"), first.Handle.ToInt64() + "," + second.Handle.ToInt64());
         // 平常由檢查腳本關掉；腳本意外中斷時最多留兩分鐘。
         var life = new Timer { Interval = 120000 };
@@ -132,7 +134,11 @@ function Wait-Launched([int]$before) {
     $launched -and (Get-Launches) -eq $before + 1
 }
 function Get-Probe { if (Find-Pop '開發') { Get-Items '開發' | Where-Object { $_.Current.Name -eq 'App Probe' } } }
-function Wait-Marked($item) { $item -and (Wait-Until { try { $item.Current.ItemStatus -ceq '執行中' } catch { $false } }) }
+# 小程式開著兩個視窗，狀態要連數量一起說。
+function Wait-Marked($item) { $item -and (Wait-Until { try { $item.Current.ItemStatus -ceq '執行中，2 個視窗' } catch { $false } }) }
+# 小程式的視窗由前到後的代號與標題；選單的視窗清單要照這個順序。
+function Get-ProbeOrder { @([PopVerify]::FrontToBack($own)) }
+function Get-ProbeTitle([long]$window) { $probeTitles[[Array]::IndexOf($own, $window)] }
 function Test-PopFocused {
     $window = Find-Pop '開發'
     $window -and [PopVerify]::GetForegroundWindow() -eq [IntPtr]$window.Current.NativeWindowHandle
@@ -323,7 +329,7 @@ try {
     $null = Open-Pop '開發' { $null = Start-Pop '--group', 'dev' }
     $null = Wait-Marked (Get-Probe)
     $states = @(Get-Items '開發' | ForEach-Object { "$($_.Current.Name)=$($_.Current.ItemStatus)" }) -join ','
-    Check '開著的 App 才有小點與「執行中」' ($states -ceq 'App A=,App B=,App Probe=執行中') $states
+    Check '開著的 App 才有小點，兩個視窗的狀態是「執行中，2 個視窗」' ($states -ceq 'App A=,App B=,App Probe=執行中，2 個視窗') $states
     Close-Pop '開發'
 
     # 收合後 Windows 會回到原本的前景視窗，所以每次都要換到不同的視窗才算切換成功。
@@ -358,7 +364,7 @@ try {
     Close-Pop '開發'
 
     $before = Get-Launches
-    $script:menuNames = ''
+    $script:menuNames = $script:menuWanted = ''
     $closed = Invoke-Probe -Mouse {
         param($x, $y)
         [PopVerify]::RightClick($x, $y)
@@ -366,12 +372,37 @@ try {
         # 選單剛出現就選，收合會掉格；人的手沒這麼快，所以停一下再選。
         Start-Sleep -Milliseconds 300
         $script:menuNames = @(Get-MenuItems) -join ','
-        if ($script:menuNames -cne '開新視窗,以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…') { return $false }
+        $script:menuWanted = (@(Get-ProbeOrder | ForEach-Object { Get-ProbeTitle $_ }) + '開新視窗,以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,扇形底板,只有圖示,設定…') -join ','
+        if ($script:menuNames -cne $script:menuWanted) { return $false }
         $null = Select-MenuItem '開新視窗'
         Wait-Closed '開發'
     }
     $launched = Wait-Launched $before
-    Check '開著的 App 的右鍵選單第一項是「開新視窗」，選了會多啟動一次' ($closed -and $launched) "選單=$($script:menuNames)，收合=$closed，啟動 $((Get-Launches) - $before) 次"
+    Check '開著的 App 的右鍵選單先由前到後列出兩個視窗，再來是「開新視窗」，選了會多啟動一次' ($closed -and $launched) "選單=$($script:menuNames)，預期=$($script:menuWanted)，收合=$closed，啟動 $((Get-Launches) - $before) 次"
+    Close-Pop '開發'
+
+    # 清單的第二個排在後面，不會是目前最前面的視窗，所以切過去才看得出來。
+    $before = Get-Launches
+    $script:picked = 0L
+    $script:pickedTitle = ''
+    $closed = Invoke-Probe -Mouse {
+        param($x, $y)
+        [PopVerify]::RightClick($x, $y)
+        if (-not (Wait-Until { @(Get-MenuItems).Count -gt 0 })) { return $false }
+        # 選單剛出現就選，收合會掉格；人的手沒這麼快，所以停一下再選。
+        Start-Sleep -Milliseconds 300
+        $order = Get-ProbeOrder
+        if ($order.Count -ne 2) { return $false }
+        $script:picked = $order[1]
+        $script:pickedTitle = Get-ProbeTitle $order[1]
+        if (@(Get-MenuItems)[1] -cne $script:pickedTitle) { return $false }
+        $null = Select-MenuItem $script:pickedTitle
+        Wait-Closed '開發'
+    }
+    $front = $script:picked -ne 0 -and (Wait-Front $script:picked)
+    # 多等一下，才看得出沒有另外啟動。
+    Start-Sleep -Milliseconds 500
+    Check '從選單選第二個視窗會切過去，不會啟動' ($closed -and $front -and (Get-Launches) -eq $before) "選了=$($script:pickedTitle)，收合=$closed，在最前面=$front，啟動 $((Get-Launches) - $before) 次"
     Close-Pop '開發'
 
     $before = Get-Launches

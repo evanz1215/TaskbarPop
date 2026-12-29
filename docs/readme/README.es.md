@@ -58,12 +58,13 @@ Abre TaskbarPop desde el menú Inicio, selecciona un grupo y marca “Mostrar en
 | Abrir o cerrar un grupo | Haz clic en su icono. También se cierra con Esc o al hacer clic en otro lugar. |
 | Abrir una aplicación | Haz clic en ella, o selecciónala con las flechas izquierda y derecha y pulsa Entrar. Si ya está abierta, se muestra su ventana. |
 | Iniciar de nuevo una aplicación abierta | Haz clic en ella con el botón derecho y elige “Abrir ventana nueva”. También puedes hacer clic en ella con la tecla Mayús pulsada o con el botón central. |
+| Elegir una ventana de una aplicación | Haz clic en ella con el botón derecho y elige la ventana al principio del menú. Las ventanas aparecen cuando la aplicación tiene dos o más, hasta 9, empezando por la última que usaste. |
 | Ejecutar una aplicación como administrador | Haz clic en ella con el botón derecho y elige “Ejecutar como administrador”. Para hacerlo siempre, elige “Ejecutar siempre como administrador” o haz clic en el escudo junto a la aplicación en la configuración. Es posible que Windows te pida confirmación. Solo aparece en las aplicaciones compatibles. |
 | Cambiar el estilo | Haz clic con el botón derecho en una aplicación de un grupo abierto y elige “Círculos”, “Arco” o “Solo iconos”. |
 | Abrir la configuración | Haz clic en el icono de TaskbarPop en el extremo derecho de la barra de tareas, o abre TaskbarPop desde el menú Inicio. |
 | Salir | Haz clic con el botón derecho en el icono de TaskbarPop en el extremo derecho de la barra de tareas y elige “Salir”. Al hacer clic en cualquier grupo se inicia de nuevo. |
 
-Un pequeño punto debajo de una aplicación indica que tiene una ventana abierta. Si tiene varias, vuelves a la última que usaste, y al hacer clic de nuevo pasas por las demás una tras otra. Una aplicación que solo tiene un icono en el extremo derecho de la barra de tareas, sin ninguna ventana, no tiene punto. Al hacer clic en ella, se inicia como siempre.
+Un pequeño punto debajo de una aplicación indica que tiene una ventana abierta. Si tiene varias, vuelves a la última que usaste, y al hacer clic de nuevo pasas por las demás una tras otra. Con dos ventanas hay dos puntos, y con tres o más, tres. Una aplicación que solo tiene un icono en el extremo derecho de la barra de tareas, sin ninguna ventana, no tiene punto. Al hacer clic en ella, se inicia como siempre.
 
 ## Configuración
 
