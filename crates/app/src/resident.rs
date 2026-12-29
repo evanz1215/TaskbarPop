@@ -569,7 +569,7 @@ impl Resident {
         // 等待期間改過設定檔時，記住的圖示已經清掉了。
         let icons = group.items.iter().map(|item| self.lookup.icons.get(item).cloned().unwrap_or_else(|| Arc::new(shell_icon::for_fan(item))));
         let icons = icons.collect();
-        let frame = Frame::compute(group.items.len(), &anchor);
+        let frame = Frame::compute(settings.layout, group.items.len(), &anchor);
         let mut fan = Fan::new(group, icons, settings, theme, frame, appearance::animates());
         if opening.by_hotkey {
             fan.focus_first();

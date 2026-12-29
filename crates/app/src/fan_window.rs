@@ -4,6 +4,7 @@ use taskbarpop_core::texts::Texts;
 use taskbarpop_pop::fan::{Action, Fan, Phase};
 use taskbarpop_pop::frame::Anchor;
 use taskbarpop_pop::raster::Canvas;
+use taskbarpop_pop::view::Move;
 use taskbarpop_shell::com::to_io;
 use taskbarpop_shell::screens;
 use windows::Win32::Foundation::*;
@@ -368,11 +369,13 @@ impl FanWindow {
             return Vec::new();
         }
         let view = &mut self.fan.view;
+        if let Some(to) = focus_move(key, key_down(VK_SHIFT)) {
+            view.move_focus(to);
+            self.dirty = true;
+            return Vec::new();
+        }
         match key {
             VK_ESCAPE => self.collapse(),
-            VK_LEFT => view.move_focus(-1),
-            VK_RIGHT => view.move_focus(1),
-            VK_TAB => view.move_focus(if key_down(VK_SHIFT) { -1 } else { 1 }),
             VK_RETURN => {
                 if let Some(index) = view.focused() {
                     return self.choose(index);
@@ -421,6 +424,18 @@ impl FanWindow {
     }
 }
 
+/// 這個鍵怎麼移動焦點；不是移動焦點的鍵是 None。
+fn focus_move(key: VIRTUAL_KEY, shift: bool) -> Option<Move> {
+    match key {
+        VK_LEFT => Some(Move::Item(-1)),
+        VK_RIGHT => Some(Move::Item(1)),
+        VK_TAB => Some(Move::Item(if shift { -1 } else { 1 })),
+        VK_UP => Some(Move::Row(-1)),
+        VK_DOWN => Some(Move::Row(1)),
+        _ => None,
+    }
+}
+
 /// 滑鼠下方是不是這個程式自己的視窗，例如右鍵選單。
 fn is_own_window_under_cursor() -> bool {
     let cursor = screens::cursor();
@@ -451,6 +466,16 @@ fn status(texts: Texts, windows: usize) -> String {
 mod tests {
     use super::*;
     use taskbarpop_core::language::Language;
+
+    #[test]
+    fn arrow_keys_and_tab_move_the_focus_and_other_keys_do_not() {
+        for shift in [false, true] {
+            let moves = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN].map(|key| focus_move(key, shift));
+            assert_eq!(moves, [Some(Move::Item(-1)), Some(Move::Item(1)), Some(Move::Row(-1)), Some(Move::Row(1))]);
+            assert_eq!([VK_ESCAPE, VK_RETURN, VK_SPACE, VK_F10].map(|key| focus_move(key, shift)), [None; 4]);
+        }
+        assert_eq!([false, true].map(|shift| focus_move(VK_TAB, shift)), [Some(Move::Item(1)), Some(Move::Item(-1))]);
+    }
 
     #[test]
     fn status_tells_how_many_windows_are_open() {

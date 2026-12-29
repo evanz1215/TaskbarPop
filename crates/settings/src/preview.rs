@@ -137,7 +137,7 @@ impl Preview {
         let (width, height) = (WIDTH as f64 * scale, HEIGHT as f64 * scale);
         let area = |bottom| Area { left: 0., top: 0., right: width, bottom };
         let screen = Screen { bounds: area(height), work: area(height - TASKBAR as f64 * scale), scale, refresh_ms: 0. };
-        let frame = Frame::compute(self.icons.len(), &Anchor::from_cursor(At::new(width / 2., 0.), screen));
+        let frame = Frame::compute(settings.layout, self.icons.len(), &Anchor::from_cursor(At::new(width / 2., 0.), screen));
         let animates = appearance::animates();
         let mut view = View::new(&self.items, &self.icons, &settings, theme, &frame, animates);
         if std::mem::take(&mut self.play_when_ready) && animates {

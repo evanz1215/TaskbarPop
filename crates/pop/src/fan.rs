@@ -362,7 +362,9 @@ fn window_label(title: &str, item_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view::tests::{frame, icon};
+    use crate::view::Move;
+    use crate::view::tests::{frame, frame_of, icon};
+    use taskbarpop_core::settings::LayoutKind;
 
     fn item(name: &str) -> Item {
         Item::app(name, name)
@@ -615,7 +617,7 @@ mod tests {
             if result_first {
                 fan.set_running(only_first(), 0.0);
             }
-            fan.view.move_focus(1);
+            fan.view.move_focus(Move::Item(1));
             assert_eq!(fan.command(0, Command::Style(Style::Fan), 0.0), [Action::SaveStyle(Style::Fan)]);
             assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(0), true));
             if !result_first {
@@ -628,6 +630,40 @@ mod tests {
     }
 
     #[test]
+    fn grid_only_moves_the_items_and_everything_else_works_as_before() {
+        const ACCENT: u32 = 0xFF0067C0;
+        let items: Vec<Item> = ["甲", "乙", "丙", "丁", "戊"].map(item).to_vec();
+        let group = Group { id: "dev".into(), name: "開發".into(), items, icon: None };
+        let settings = Settings { layout: LayoutKind::Grid, ..Default::default() };
+        let theme = Theme { light: false, accent: ACCENT };
+        let frame = frame_of(LayoutKind::Grid, 5, 1000.0, 48.0, 1.0);
+        let mut fan = Fan::new(group, vec![icon(FIRST_ICON); 5], settings, theme, frame.clone(), false);
+        fan.set_running(HashMap::from([(item("戊"), 15)]), 0.0);
+        assert_eq!(menu(&fan, 0), with(&[]));
+        assert_eq!(menu(&fan, 4), with(&[NEW_WINDOW]));
+
+        // 上列的第 3 個往下是第 5 個；換風格之後焦點、小點與位置都留著。
+        fan.view.focus(Some(2));
+        fan.view.move_focus(Move::Row(1));
+        for (style, dot) in [(Style::Circle, 21.0), (Style::Fan, 21.0), (Style::Bare, 26.0)] {
+            let expected = if style == Style::Circle { vec![] } else { vec![Action::SaveStyle(style)] };
+            assert_eq!(fan.command(4, Command::Style(style), 0.0), expected);
+            assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(4), true));
+            assert_eq!(fan.frame, frame);
+            for (i, c) in frame.centers.iter().enumerate() {
+                assert_eq!(fan.view.item_at(c.x, c.y), Some(i));
+                assert_eq!(fan.view.item_at(c.x - 28.0, c.y), Some(i));
+                assert_eq!(fan.view.item_at(c.x - 22.0, c.y - 22.0), None, "the corners between items are outside");
+            }
+            let mut image = Bitmap::new(frame.pixels.width as usize, frame.pixels.height as usize);
+            fan.view.render(&mut image.canvas());
+            let dots: Vec<bool> = frame.centers.iter().map(|c| image.at(c.x as usize, (c.y + dot) as usize) == ACCENT).collect();
+            assert_eq!(dots, [false, false, false, false, true], "{style:?}");
+        }
+        assert_eq!(fan.choose(4, false, 0.0), chosen(item("戊"), Some(15)));
+    }
+
+    #[test]
     fn opened_by_hotkey_the_first_item_has_the_focus_ring_and_by_mouse_nothing_has() {
         for animate in [false, true] {
             // 用滑鼠點工作列展開的：沒有焦點，也沒有焦點框。
@@ -637,7 +673,7 @@ mod tests {
             fan.focus_first();
             assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(0), true));
             // 從第一個往右走是第二個，Enter 選到的是有焦點的那一個。
-            fan.view.move_focus(1);
+            fan.view.move_focus(Move::Item(1));
             assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(1), true));
             // 改用滑鼠之後焦點框就收起來。
             fan.press(None);
