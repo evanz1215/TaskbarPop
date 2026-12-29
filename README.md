@@ -75,7 +75,7 @@ Hotkeys work only while TaskbarPop is running, so it's best to turn on “Start 
 
 Changes are saved automatically and apply the next time you open a group.
 
-- **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut. Choose “Add website…” to add a website: the name and icon are optional, and without an icon TaskbarPop tries to use the website's icon. Items that can't be found are marked, and you can choose “Locate…” to point them to the new place. To give a group a hotkey, click the field next to “Hotkey” and press the keys you want, for example Ctrl+Alt+1. The hotkey is saved right away; press Esc to cancel. Letters and digits need two of Ctrl, Alt and Shift, and F1 to F12 need Ctrl or Alt. Alt+F4 and the Windows key can't be used.
+- **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut. Choose “Add website…” to add a website: the name and icon are optional, and without an icon TaskbarPop tries to use the website's icon. Items that can't be found are marked, and you can choose “Locate…” to point them to the new place. To give a group a hotkey, click the small “Hotkey” button below the group's name. In the box that opens, click the field and press the keys you want, for example Ctrl+Alt+1. The hotkey is saved right away; press Esc to cancel. The button then shows the hotkey. To turn the hotkey off without losing it, click the button and clear “Enable hotkey”. Letters and digits need two of Ctrl, Alt and Shift, and F1 to F12 need Ctrl or Alt. Alt+F4 and the Windows key can't be used.
 - **Appearance:** choose the style, animation and theme, with a live preview.
 - **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically. Under “Problem reports” you can open the log file, copy diagnostic info and report a problem.
 
@@ -107,6 +107,7 @@ You can also edit your groups as text in `%USERPROFILE%\.taskbarpop\groups.json`
 - `admin`: optional, in an item. `true` always runs that app as administrator.
 - `icon`: added to a group or an item when you choose your own image in settings. It is the name of a file in `%USERPROFILE%\.taskbarpop\custom-icons`. Remove it to go back to the original icon.
 - `hotkey`: optional, in a group. It is the hotkey that opens the group, such as `"Ctrl+Alt+1"`. It follows the same rules as in settings, and a hotkey that doesn't follow them is ignored. If two groups have the same hotkey, only the first one gets it.
+- `hotkeyOff`: optional, in a group. `true` turns the group's hotkey off but keeps it in the file. Another group can then use the same hotkey.
 
 To find an `appId`, replace `code` with part of the app's name:
 
