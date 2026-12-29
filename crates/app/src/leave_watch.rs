@@ -34,7 +34,18 @@ impl LeaveWatch {
     /// 按過移動焦點的鍵，或選單開著：等滑鼠動過才重新算。
     pub fn wait_for_move(&mut self) {
         self.waiting = Waiting::Unread;
+        self.restart();
+    }
+
+    /// 重新算離開多久，不用等滑鼠動過。
+    pub fn restart(&mut self) {
         self.away_since = None;
+    }
+
+    /// 測試換成假的滑鼠位置。
+    #[cfg(test)]
+    pub fn read_from(&mut self, cursor: fn() -> Point) {
+        self.cursor = cursor;
     }
 
     /// 要不要收合，只會回報一次；held 是有滑鼠鍵按著。
