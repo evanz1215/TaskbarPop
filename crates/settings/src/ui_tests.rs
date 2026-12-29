@@ -22,6 +22,7 @@ use taskbarpop_shell::com::in_sta;
 use taskbarpop_shell::presence::{self, Presence};
 use taskbarpop_shell::taskbar::PinState;
 
+use crate::diagnostics::{self, LogSummary, Screen, System};
 use crate::name_box::NameBox;
 use crate::outside::{Choose, Open, Outside};
 use crate::testing::{Bench, hold, names_in, red_png, write_shortcut};
@@ -56,6 +57,9 @@ struct Calls {
     site_icons: RefCell<VecDeque<futures::channel::oneshot::Receiver<Option<PathBuf>>>>,
     /// 真的去看項目的檔案在不在；平常當成都在。
     checks_presence: Cell<bool>,
+    /// 診斷資訊裡關於這台電腦的部分。
+    system: RefCell<System>,
+    described: Cell<usize>,
 }
 
 struct Ui {
@@ -258,7 +262,7 @@ impl Ui {
 }
 
 fn outside(calls: &Rc<Calls>) -> Outside {
-    let [a, b, c, d, e, f, g] = std::array::from_fn(|_| calls.clone());
+    let [a, b, c, d, e, f, g, h] = std::array::from_fn(|_| calls.clone());
     Outside {
         choose: Rc::new(move |what, _, cx| {
             a.asked.borrow_mut().push(what);
@@ -287,6 +291,10 @@ fn outside(calls: &Rc<Calls>) -> Outside {
         check_presence: Rc::new(move |targets, _| {
             let real = g.checks_presence.get();
             Task::ready(if real { in_sta(|| presence::check_all(&targets)) } else { vec![Presence::Present; targets.len()] })
+        }),
+        describe_system: Rc::new(move |_| {
+            h.described.set(h.described.get() + 1);
+            Task::ready(h.system.borrow().clone())
         }),
     }
 }
@@ -976,6 +984,80 @@ fn update_state_is_followed_and_stays_while_the_file_cannot_be_read(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn problem_reports_open_the_log_copy_diagnostics_and_open_the_issue_page(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    let log = ui.bench.home.0.file("error.log");
+    // 開視窗時可能已經寫過記錄，先拿掉才知道按鈕是照檔案在不在決定的。
+    let _ = std::fs::remove_file(&log);
+    *ui.calls.system.borrow_mut() = System {
+        windows: "Windows 11 24H2 (build 26100.4061)".into(),
+        screens: vec![Screen { width: 2560, height: 1440, scale: 150 }, Screen { width: 1920, height: 1080, scale: 100 }],
+        error_log: LogSummary { entries: 2, last: Some("2026-01-02 03:04:05".into()) },
+    };
+    ui.go_to(Page::General);
+    let texts = Texts::current();
+    let labels = ui.labels();
+    for text in ["打開記錄檔", "複製診斷資訊", "回報問題"] {
+        assert!(labels.contains(&text.to_string()), "沒有「{text}」：{labels:?}");
+    }
+    // 列的標題不是控制項，從說明的識別碼看得出它是「問題回報」這一列。
+    assert_eq!(texts.problem_reports(), "問題回報");
+    let hint = gpui_kit::SharedString::from("hint-問題回報");
+    assert_eq!(ui.find(hint).value().map(str::to_string), Some(texts.problem_reports_hint()));
+    assert_eq!(ui.find("open-log").label(), Some("打開記錄檔"));
+    assert_eq!(ui.find("copy-diagnostics").label(), Some("複製診斷資訊"));
+    assert_eq!(ui.find("report-problem").label(), Some("回報問題"));
+
+    // 沒有記錄檔時不能按，按了也不會打開任何東西。
+    assert_eq!(ui.find("open-log").disabled(), Some(true));
+    ui.click("open-log");
+    assert_eq!(*ui.calls.opened.borrow(), []);
+    std::fs::write(&log, "2026-01-02 03:04:05 讀不到 C:\\Users\\someone\n\n").unwrap();
+    ui.go_to(Page::Look);
+    ui.go_to(Page::General);
+    assert_ne!(ui.find("open-log").disabled(), Some(true));
+    ui.click("open-log");
+    assert_eq!(*ui.calls.opened.borrow(), [Open::ErrorLog]);
+
+    assert_eq!(ui.bench.cx.read_from_clipboard().and_then(|item| item.text()), None);
+    assert_eq!(ui.notice(), None);
+    ui.click("copy-diagnostics");
+    assert_eq!(ui.calls.described.get(), 1);
+    assert_eq!(ui.notice(), Some("已複製".to_string()));
+    let expected = format!(
+        "TaskbarPop {}\n\
+         Windows: Windows 11 24H2 (build 26100.4061)\n\
+         Language: zh-Hant (setting: system)\n\
+         Screens: 2\n\
+         \x20 1: 2560x1440, 150%\n\
+         \x20 2: 1920x1080, 100%\n\
+         Pinning: asks Windows\n\
+         Groups: 3\n\
+         \x20 1: 3 items\n\
+         \x20 2: 1 item\n\
+         \x20 3: 0 items\n\
+         Style: circle\n\
+         Feel: soft\n\
+         Theme: system\n\
+         Auto start: off\n\
+         Auto update: not available\n\
+         error.log: 2 entries, last 2026-01-02 03:04:05\n",
+        taskbarpop_core::version::CURRENT
+    );
+    let copied = ui.bench.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied, Some(expected));
+    // 群組與項目的名稱、路徑都不在裡面。
+    for private in ["開發", "通訊", "甲", "丁", "D:\\x"] {
+        assert!(!copied.as_deref().unwrap().contains(private), "{private}");
+    }
+
+    ui.click("report-problem");
+    assert_eq!(diagnostics::REPORT_PAGE, "https://github.com/evanz1215/TaskbarPop/issues/new");
+    let page = Open::Page("回報問題".into(), "https://github.com/evanz1215/TaskbarPop/issues/new".into());
+    assert_eq!(*ui.calls.opened.borrow(), [Open::ErrorLog, page]);
+}
+
+#[gpui_kit::test]
 fn every_language_translates_every_page(cx: &mut TestAppContext) {
     let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
     for language in Language::ALL {
@@ -990,6 +1072,9 @@ fn every_language_translates_every_page(cx: &mut TestAppContext) {
         has(&mut ui, texts.appearance_page());
         has(&mut ui, texts.switch_to_open_windows());
         has(&mut ui, texts.check_for_updates());
+        has(&mut ui, texts.open_log_file());
+        has(&mut ui, texts.copy_diagnostics());
+        has(&mut ui, texts.report_problem());
         ui.go_to(Page::Look);
         has(&mut ui, texts.style_circle());
         has(&mut ui, texts.play_again());
@@ -1041,8 +1126,21 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
     assert_eq!(order[21..], ["加入 App", "瀏覽檔案…", "加入網站…"]);
     ui.go_to(Page::Look);
     assert_eq!(tab_order(&mut ui), ["外觀", "圓形底", "絲滑微彈", "跟隨系統", "再播一次"]);
+    // 有記錄檔時「打開記錄檔」才能按。
+    std::fs::write(ui.bench.home.0.file("error.log"), "2026-01-02 03:04:05 壞了\n\n").unwrap();
     ui.go_to(Page::General);
-    let order = ["一般", "語言（Language）", "切換到已開的視窗", "打開資料夾", "打開 groups.json", "自動更新", "檢查更新"];
+    let order = [
+        "一般",
+        "語言（Language）",
+        "切換到已開的視窗",
+        "打開資料夾",
+        "打開 groups.json",
+        "自動更新",
+        "檢查更新",
+        "打開記錄檔",
+        "複製診斷資訊",
+        "回報問題",
+    ];
     assert_eq!(tab_order(&mut ui), order);
     drop(ui);
     let mut ui = welcome(cx, browsers());

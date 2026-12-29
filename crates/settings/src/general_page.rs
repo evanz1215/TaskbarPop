@@ -1,4 +1,4 @@
-//! 一般頁：語言、開機時自動啟動、切換到已開的視窗、打開捷徑資料夾與設定檔，以及更新。
+//! 一般頁：語言、開機時自動啟動、切換到已開的視窗、打開捷徑資料夾與設定檔、問題回報，以及更新。
 
 use std::io;
 
@@ -13,11 +13,12 @@ use gpui_kit::*;
 use taskbarpop_core::language::{Language, LanguageChoice};
 use taskbarpop_core::settings::{AutoUpdate, Change, WhenRunning};
 use taskbarpop_core::texts::Texts;
-use taskbarpop_core::{safe_file, version};
+use taskbarpop_core::{paths, safe_file, version};
 use taskbarpop_shell::auto_start::{self, AutoStart};
 use taskbarpop_shell::error_log;
 use taskbarpop_update::state::{State, Status};
 
+use crate::diagnostics::{self, Facts, Pinning, System};
 use crate::files::Files;
 use crate::look_settings::{LookChanged, LookSettings};
 use crate::outside::{Open, Outside};
@@ -27,6 +28,7 @@ use crate::update_look::UpdateLook;
 use crate::watch::Watch;
 
 pub struct GeneralPage {
+    session: Entity<Session>,
     files: Files,
     auto_start: AutoStart,
     look: Entity<LookSettings>,
@@ -93,6 +95,7 @@ impl GeneralPage {
         // 在 Windows 設定或工作管理員裡也能改。
         let watches = [&auto_start.run_key, &auto_start.approved_key].map(|key| logged(Watch::registry(key, cx, refresh.clone())));
         let mut page = Self {
+            session: session.clone(),
             files,
             auto_start,
             look,
@@ -193,6 +196,38 @@ impl GeneralPage {
         .detach();
     }
 
+    /// 現在的診斷資訊；system 是向 Windows 與磁碟問來的部分。
+    fn diagnostics(&self, system: &System, cx: &App) -> String {
+        let session = self.session.read(cx);
+        let pinning = match (session.can_put_on_taskbar(), session.pins_directly()) {
+            (false, _) => Pinning::Manual,
+            (true, true) => Pinning::Direct,
+            (true, false) => Pinning::Request,
+        };
+        diagnostics::text(&Facts {
+            version: version::CURRENT,
+            language: Texts::current().0,
+            settings: self.look.read(cx).current(),
+            pinning,
+            groups: session.groups(),
+            auto_start: self.auto_start_on,
+            can_update: self.files.update_state.is_some(),
+            system,
+        })
+    }
+
+    fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let system = (self.outside.describe_system)(cx);
+        cx.spawn(async move |this, cx| {
+            let system = system.await;
+            let _ = this.update(cx, |page, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(page.diagnostics(&system, cx)));
+                cx.emit(Notice::new(Texts::current().diagnostics_copied()));
+            });
+        })
+        .detach();
+    }
+
     fn on_update(&mut self, cx: &mut Context<Self>) {
         let (false, Some(request)) = (self.sending, self.update_look(cx).request) else { return };
         self.sending = true;
@@ -235,6 +270,28 @@ impl GeneralPage {
         let hint = hint.map(|hint| style::small_readable(SharedString::from(format!("hint-{title}")), hint, cx));
         let text = div().flex_1().min_w_0().child(title).children(hint);
         style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.)).child(text).child(div().flex_none().child(control))
+    }
+
+    /// 按鈕有三顆，放不下一行時會換行，所以放在說明的下面。這一列是一般頁的最後一列，不留下邊距。
+    fn report_row(&self, cx: &mut Context<Self>) -> Div {
+        let texts = Texts::current();
+        let title = texts.problem_reports();
+        let hint = style::small_readable(SharedString::from(format!("hint-{title}")), texts.problem_reports_hint(), cx);
+        let log = Button::new("open-log")
+            .outline()
+            .label(texts.open_log_file())
+            .disabled(!paths::error_log_file().exists())
+            .on_click(cx.listener(|page, _, _, cx| page.open(Open::ErrorLog, cx)));
+        let copy = Button::new("copy-diagnostics")
+            .outline()
+            .label(texts.copy_diagnostics())
+            .on_click(cx.listener(|page, _, _, cx| page.copy_diagnostics(cx)));
+        let report = Button::new("report-problem").outline().label(texts.report_problem()).on_click(cx.listener(|page, _, _, cx| {
+            page.open(Open::Page(Texts::current().report_problem(), diagnostics::REPORT_PAGE.into()), cx);
+        }));
+        let buttons = div().flex().flex_wrap().gap(px(8.)).child(log).child(copy).child(report);
+        let text = div().min_w_0().child(title).child(hint);
+        style::card(cx).rounded(px(6.)).px(px(16.)).py(px(14.)).flex().flex_col().gap(px(10.)).child(text).child(buttons)
     }
 
     fn update_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -298,7 +355,8 @@ impl Render for GeneralPage {
                 page.save(Change::AutoUpdate(if *on { AutoUpdate::On } else { AutoUpdate::Off }), cx);
             }));
             let auto = self.row(texts.auto_update(), Some(texts.auto_update_hint()), update_box.child(update_switch), cx);
-            div().child(auto).child(self.update_row(window, cx))
+            // 更新那一列自己沒有下邊距，和後面的「問題回報」隔開。
+            div().mb(px(6.)).child(auto).child(self.update_row(window, cx))
         });
         let rows = div()
             .w_full()
@@ -312,7 +370,8 @@ impl Render for GeneralPage {
             ))
             .child(self.row(texts.group_shortcuts(), Some(texts.group_shortcuts_hint()), shortcuts, cx))
             .child(self.row(texts.settings_file(), Some(texts.settings_file_hint()), groups, cx))
-            .children(update);
+            .children(update)
+            .child(self.report_row(cx));
         div()
             .size_full()
             .flex()

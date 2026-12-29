@@ -427,6 +427,24 @@ impl Texts {
     pub fn settings_file_hint(self) -> String {
         self.say("settingsFileHint", &[], None)
     }
+    pub fn problem_reports(self) -> String {
+        self.say("problemReports", &[], None)
+    }
+    pub fn problem_reports_hint(self) -> String {
+        self.say("problemReportsHint", &[], None)
+    }
+    pub fn open_log_file(self) -> String {
+        self.say("openLogFile", &[], None)
+    }
+    pub fn copy_diagnostics(self) -> String {
+        self.say("copyDiagnostics", &[], None)
+    }
+    pub fn diagnostics_copied(self) -> String {
+        self.say("diagnosticsCopied", &[], None)
+    }
+    pub fn report_problem(self) -> String {
+        self.say("reportProblem", &[], None)
+    }
 
     // 歡迎畫面
     pub fn step_of(self, step: i32, total: i32) -> String {

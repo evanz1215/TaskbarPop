@@ -18,6 +18,7 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows_core::{HSTRING, PCWSTR};
 
+use crate::diagnostics::System;
 use crate::files::Files;
 use crate::worker::Worker;
 use crate::{open_target, site_icon, update_look, window_handle};
@@ -36,6 +37,8 @@ pub enum Choose {
 pub enum Open {
     GroupsFile,
     ShortcutsFolder,
+    /// error.log。
+    ErrorLog,
     /// 連結的文字與網址。
     Page(String, String),
 }
@@ -57,6 +60,8 @@ pub struct Outside {
     pub fetch_site_icon: Rc<dyn Fn(String, &App) -> Later<Option<PathBuf>>>,
     /// 檢查這些目標還在不在，結果照同樣的順序。
     pub check_presence: Rc<dyn Fn(Vec<Target>, &App) -> Later<Vec<Presence>>>,
+    /// 診斷資訊裡要向 Windows 與磁碟問的部分。
+    pub describe_system: Rc<dyn Fn(&App) -> Later<System>>,
 }
 
 impl Outside {
@@ -72,6 +77,7 @@ impl Outside {
                 in_sta_thread(cx, move || match what {
                     Open::GroupsFile => open_target::groups_file(&files),
                     Open::ShortcutsFolder => open_target::shortcuts_folder(&files),
+                    Open::ErrorLog => open_target::error_log(),
                     Open::Page(name, address) => open_target::page(&name, &address),
                 })
             }),
@@ -101,6 +107,8 @@ impl Outside {
             fetch_site_icon: Rc::new(|address, cx| in_sta_thread(cx, move || site_icon::fetch_to_file(&WinHttp, &address))),
             // 磁碟剛喚醒時會等一下，所以用自己的執行緒，不占用取圖示的那一個。
             check_presence: Rc::new(|targets, cx| in_sta_thread(cx, move || presence::check_all(&targets))),
+            // 記錄檔可能很大，不在畫面的執行緒讀。
+            describe_system: Rc::new(|cx| in_sta_thread(cx, System::read)),
         }
     }
 }
