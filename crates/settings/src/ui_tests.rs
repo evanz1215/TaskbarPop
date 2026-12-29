@@ -764,6 +764,13 @@ impl Ui {
         assert!(!self.recording().is_running());
     }
 
+    /// 輔助工具對欄位做 Click 動作。gpui 沒有讓測試送出這種動作的方法，所以直接呼叫欄位收到它時呼叫的函式。
+    fn click_field_by_tool(&mut self) {
+        let page = self.see(|view, _| view.groups_page.clone());
+        self.act(|window, cx| page.update(cx, |page, cx| page.toggle_recording(window, cx)));
+        self.settle();
+    }
+
     /// 用 Tab 把焦點移到快捷鍵欄位。
     fn tab_to_hotkey_field(&mut self) {
         for _ in 0..40 {
@@ -1119,6 +1126,42 @@ fn field_says_so_when_recording_cannot_start(cx: &mut TestAppContext) {
     ui.calls.recording_fails.set(false);
     ui.click("hotkey-field");
     assert_eq!((ui.text("hotkey-refused"), ui.is_recording(), ui.recordings().len()), (None, true, 1));
+}
+
+#[gpui_kit::test]
+fn recording_does_not_start_while_the_window_is_in_the_background(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(RECORD_GROUPS), false, |_, calls| calls.recording_fails.set(true));
+    // 先讓欄位下方有一句說明，焦點放在名稱欄；沒有開始錄製的話，這兩樣都不會變。
+    ui.click("hotkey-field");
+    ui.click("group-name-box");
+    ui.calls.recording_fails.set(false);
+    ui.deactivate();
+    let mut seen = Vec::new();
+    for way in ["輔助工具", "滑鼠", "Enter"] {
+        match way {
+            "輔助工具" => ui.click_field_by_tool(),
+            "滑鼠" => ui.click("hotkey-field"),
+            _ => ui.press("enter"),
+        }
+        let note = ui.text("hotkey-refused").unwrap_or_default();
+        seen.push((way, ui.recordings().len(), ui.field_value(), note, ui.find("hotkey-field").focused()));
+        // 不該開始的卻開始了就取消，才看得出另外兩種會不會也開始。
+        if ui.is_recording() {
+            ui.send_key(Input::Down(ESCAPE));
+        }
+    }
+    // 開始錄製的次數都是 0。用滑鼠按下時焦點本來就會移到欄位，和錄製無關。
+    let untouched = |way, focused| (way, 0, CLICK_TO_SET.to_string(), CANNOT_RECORD.to_string(), Some(focused));
+    assert_eq!(seen, [untouched("輔助工具", false), untouched("滑鼠", true), untouched("Enter", true)]);
+
+    // 視窗回到作用中：不會自己開始，同樣的動作就會開始。
+    ui.activate();
+    assert_eq!((ui.recordings().len(), ui.is_recording()), (0, false));
+    ui.click_field_by_tool();
+    assert_eq!((ui.recordings().len(), ui.is_recording(), ui.field_value().as_str()), (1, true, PRESS_KEYS));
+    assert_eq!((ui.text("hotkey-refused"), ui.find("hotkey-field").focused()), (None, Some(true)));
+    assert_eq!(ui.groups_text(), RECORD_GROUPS);
+    assert_eq!(ui.sent(), []);
 }
 
 #[gpui_kit::test]

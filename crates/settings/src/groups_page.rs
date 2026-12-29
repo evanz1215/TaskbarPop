@@ -32,6 +32,7 @@ use crate::outside::{Choose, Open, Outside};
 use crate::row_drag;
 use crate::session::{Event, Notice, Session};
 use crate::style::{self, Colors, glyph, glyph_text, icon_button, small};
+use crate::window_handle;
 
 const ROW_HEIGHT: f32 = 42.;
 const SCROLL_EDGE: f32 = 24.;
@@ -388,8 +389,8 @@ impl GroupsPage {
         self.recording.as_ref().is_some_and(|recording| recording.waiting)
     }
 
-    /// 按了欄位：沒在錄製就開始，正在錄製就結束。
-    fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// 按了欄位，用滑鼠或輔助工具的 Click 動作：沒在錄製就開始，正在錄製就結束。
+    pub fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_recording() {
             self.stop_recording(cx);
         } else {
@@ -397,8 +398,18 @@ impl GroupsPage {
         }
     }
 
+    /// 視窗是不是作用中。按一下背景的視窗時，滑鼠按下比 gpui 更新 is_window_active 還早到，只看它的話第一下會沒有反應，
+    /// 所以直接問 Windows；測試的視窗沒有代號，才看 gpui 的。
+    fn window_is_active(window: &Window) -> bool {
+        window_handle::of(window).map_or_else(|| window.is_window_active(), window_handle::is_foreground)
+    }
+
     /// 開始錄製選到的群組的快捷鍵。之後整台電腦的按鍵都由 outside 的錄製收走，結果一個個送回來。
+    /// 滑鼠、鍵盤與輔助工具都從這裡開始；視窗在背景時（輔助工具按得到）不開始，不然會攔走別的程式的按鍵。
     fn start_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !Self::window_is_active(window) {
+            return;
+        }
         let Some(group) = self.selected(cx).map(|group| group.id) else { return };
         // 同一時間只能有一個攔截：上一次的可能錄到了還在等按鍵放開，要先停掉它。
         self.recording = None;
