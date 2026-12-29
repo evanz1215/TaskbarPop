@@ -157,6 +157,32 @@ pub fn small(text: impl Into<SharedString>, cx: &App) -> Div {
     div().text_size(px(12.)).line_height(px(18.)).text_color(cx.theme().muted_foreground).child(text.into())
 }
 
+/// 畫面上的一段字，測試可以用識別碼找到。沒有角色，所以輔助工具不讀它：包著它的元件要把同樣的話放進自己的名稱、值或說明。
+pub fn shown(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Observed {
+    let text = text.into();
+    div().id(id).test_support().aria_value(text.clone()).child(text)
+}
+
+/// 鍵盤上的一個鍵，例如 Ctrl；和 shown 一樣只給人看、給測試找。
+pub fn keycap(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App) -> Observed {
+    let colors = Colors::of(cx);
+    shown(id, name)
+        .flex_none()
+        .h(px(22.))
+        .min_w(px(22.))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .border_1()
+        .border_b_2()
+        .border_color(colors.card_border)
+        .bg(colors.hover)
+        .text_size(px(12.))
+        .line_height(px(16.))
+}
+
 pub fn page_title(text: String) -> impl IntoElement {
     div()
         .id("page-title")

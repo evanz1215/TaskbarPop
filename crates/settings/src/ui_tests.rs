@@ -4,16 +4,18 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
-use gpui_kit::component::{IndexPath, Root};
+use futures::channel::mpsc::UnboundedSender;
+use gpui_kit::component::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestInput, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, MouseButton,
-    PlatformInput, Task, TestAppContext, Window, point, px, size,
+    PlatformInput, Task, TestAppContext, VisualTestContext, Window, point, px, size,
 };
 use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::document::GroupDocument;
-use taskbarpop_core::hotkey::{self, Hotkey, Key, Unavailable};
+use taskbarpop_core::hotkey::{self, Hotkey, Unavailable};
 use taskbarpop_core::language::{Language, LanguageChoice};
 use taskbarpop_core::request::Request;
 use taskbarpop_core::settings::{self, Settings, Style, Theme, WhenRunning};
@@ -27,6 +29,8 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
 use windows_core::{GUID, HSTRING};
 
 use crate::diagnostics::{self, LogSummary, Screen, System};
+use crate::hotkey_recorder::{Input, Limits, Recorder, Report};
+use crate::key_hook::Stop;
 use crate::name_box::NameBox;
 use crate::outside::{Choose, Open, Outside};
 use crate::testing::{Bench, hold, names_in, red_png, write_shortcut};
@@ -40,6 +44,35 @@ const GROUPS: &str = r#"{ "groups": [
   { "id": "chat", "name": "通訊", "items": [ { "name": "丁", "path": "D:\\x\\d.exe" } ] },
   { "id": "empty", "name": "空的", "items": [] }
 ] }"#;
+
+/// 假的錄製來源做的一次錄製。按鍵由測試送進去，走的是和真的攔截相同的那一份規則，所以不碰真的鍵盤。
+struct FakeRecording {
+    /// 開始時交給規則的：別的群組用掉的快捷鍵與群組的名稱。
+    taken: Vec<(Hotkey, String)>,
+    recorder: RefCell<Recorder>,
+    reports: UnboundedSender<Report>,
+    /// 規則還沒結束時，畫面要求停止了幾次。
+    stop_requests: Cell<usize>,
+    /// 畫面已經放掉這一次，不再收它的結果。
+    released: Cell<bool>,
+}
+
+impl FakeRecording {
+    /// 開始錄製後一秒，離規則的兩個期限都還很遠。
+    const SOON: Duration = Duration::from_secs(1);
+
+    /// 還攔著按鍵。
+    fn is_running(&self) -> bool {
+        self.recorder.borrow().remaining(Self::SOON).is_some()
+    }
+
+    /// 把規則剛說的結果交給畫面。
+    fn forward(&self) {
+        for report in self.recorder.borrow_mut().take_reports() {
+            let _ = self.reports.unbounded_send(report);
+        }
+    }
+}
 
 /// 對外的事都只記下來，結果由測試決定。
 #[derive(Default)]
@@ -66,9 +99,14 @@ struct Calls {
     described: Cell<usize>,
     /// 開機自動啟動要看的登錄機碼；沒有指定時用大家共用、沒有人會寫的那一個。
     auto_start_key: RefCell<Option<String>>,
-    /// 每開始錄製一次快捷鍵記一筆：那時別的群組用掉的快捷鍵與群組的名稱、把結果送給畫面的那一頭（測試用它假裝按了鍵）、
-    /// 畫面要求停止了沒。
-    recordings: RefCell<Vec<(Vec<(Hotkey, String)>, futures::channel::mpsc::UnboundedSender<crate::hotkey_recorder::Report>, Rc<Cell<bool>>)>>,
+    /// 每開始錄製一次快捷鍵記一筆；啟動不了的不算。
+    recordings: RefCell<Vec<Rc<FakeRecording>>>,
+    /// 同一時間最多有幾次錄製還攔著按鍵。
+    most_running: Cell<usize>,
+    /// 開始錄製時已經按著的鍵，例如用 Enter 開始時的 Enter。
+    down_at_start: RefCell<Vec<u32>>,
+    /// 攔截裝不起來。
+    recording_fails: Cell<bool>,
 }
 
 struct Ui {
@@ -314,9 +352,28 @@ fn outside(calls: &Rc<Calls>) -> Outside {
         }),
         record_hotkey: Rc::new(move |taken| {
             let (reports, received) = futures::channel::mpsc::unbounded();
-            let stopped = Rc::new(Cell::new(false));
-            i.recordings.borrow_mut().push((taken, reports, stopped.clone()));
-            (received, crate::key_hook::Stop::new(move || stopped.set(true)))
+            if i.recording_fails.get() {
+                let _ = reports.unbounded_send(Report::Failed);
+                return (received, Stop::new(|| {}));
+            }
+            let mut recorder = Recorder::new(taken.clone(), Limits::USUAL);
+            recorder.already_down(&i.down_at_start.borrow());
+            let recording =
+                Rc::new(FakeRecording { taken, recorder: RefCell::new(recorder), reports, stop_requests: Cell::new(0), released: Cell::new(false) });
+            recording.forward();
+            i.recordings.borrow_mut().push(recording.clone());
+            let running = i.recordings.borrow().iter().filter(|one| one.is_running()).count();
+            i.most_running.set(i.most_running.get().max(running));
+            // 和真的一樣：畫面丟掉 Stop 就是要求停止，規則已經自己結束的話就沒有事要做。
+            let stop = Stop::new(move || {
+                recording.released.set(true);
+                if recording.is_running() {
+                    recording.stop_requests.set(recording.stop_requests.get() + 1);
+                    recording.recorder.borrow_mut().stop();
+                    recording.forward();
+                }
+            });
+            (received, stop)
         }),
     }
 }
@@ -576,9 +633,38 @@ const HOTKEY_GROUPS: &str = r#"{ "groups": [
   { "id": "empty", "name": "空的", "items": [] }
 ] }"#;
 
+/// 「開發」還沒有快捷鍵，「聊天」用了 Ctrl+Alt+2。
+const RECORD_GROUPS: &str = r#"{ "groups": [
+  { "id": "dev", "name": "開發", "items": [ { "name": "甲", "path": "D:\\x\\a.exe" } ] },
+  { "id": "chat", "name": "聊天", "hotkey": "Ctrl+Alt+2", "items": [ { "name": "丁", "path": "D:\\x\\d.exe" } ] },
+  { "id": "empty", "name": "空的", "items": [] }
+] }"#;
+
+const CLICK_TO_SET: &str = "按一下設定";
+const PRESS_KEYS: &str = "請按下快捷鍵…";
+const ESC_CANCELS: &str = "按 Esc 取消";
+const USED_BY_CHAT: &str = "「聊天」已經用了這組快捷鍵。";
+const CANNOT_RECORD: &str = "現在沒辦法錄製快捷鍵。";
 const UNAVAILABLE: &str = "這組快捷鍵無法使用，可能已經被別的程式用了。";
 const UNREACHED: &str = "已經存好，但是通知不到 TaskbarPop，重新啟動它之後才會生效。";
 const NEEDS_AUTO_START: &str = "TaskbarPop 沒在執行時快捷鍵沒有作用，建議開啟「開機時自動啟動」。";
+
+// Windows 的虛擬鍵碼。
+const CTRL: u32 = 0xA2;
+const ALT: u32 = 0xA4;
+const SHIFT: u32 = 0xA0;
+const WIN: u32 = 0x5B;
+const ENTER: u32 = 0x0D;
+const SPACE: u32 = 0x20;
+const ESCAPE: u32 = 0x1B;
+const HOME: u32 = 0x24;
+const F1: u32 = 0x70;
+const F4: u32 = 0x73;
+
+/// 字母與數字的虛擬鍵碼就是它的字元。
+fn vk(character: char) -> u32 {
+    character as u32
+}
 
 /// 這個測試自己的登錄機碼，在 HKEY_CURRENT_USER 底下；丟掉時刪除。
 struct TestKey(String);
@@ -612,27 +698,92 @@ fn unavailable(list: &[(&str, &str)]) -> Vec<Unavailable> {
 
 impl Ui {
     /// 畫面上那一段文字；沒有顯示時是 None。
-    fn text(&mut self, id: &'static str) -> Option<String> {
-        self.has(id).then(|| self.find(id).value().unwrap_or_default().to_string())
+    fn text(&mut self, id: impl Into<ElementId>) -> Option<String> {
+        let id = id.into();
+        self.has(id.clone()).then(|| self.find(id).value().unwrap_or_default().to_string())
     }
 
-    /// 在快捷鍵的面板裡把三個輔助鍵勾成這樣，再從下拉選單選按鍵。
-    fn choose_hotkey(&mut self, ctrl: bool, alt: bool, shift: bool, key: &str) {
-        for (id, wanted) in [("hotkey-ctrl", ctrl), ("hotkey-alt", alt), ("hotkey-shift", shift)] {
-            if self.find(id).checked() != Some(wanted) {
-                self.click(id);
-            }
-            assert_eq!(self.find(id).checked(), Some(wanted), "{id}");
+    /// 快捷鍵欄位給輔助工具的值：現在的組合，或欄位裡的那句話。
+    fn field_value(&mut self) -> String {
+        self.find("hotkey-field").value().unwrap_or_default().to_string()
+    }
+
+    /// 欄位裡現在畫的鍵帽，照順序。
+    fn keycaps(&mut self) -> Vec<String> {
+        let mut caps = Vec::new();
+        while let Some(cap) = self.text(("hotkey-cap", caps.len())) {
+            caps.push(cap);
         }
-        let keys = self.see(|view, cx| view.hotkey_box.as_ref().expect("面板開著").read(cx).keys.clone());
-        let at = Key::all().iter().position(|one| one.to_string() == key).expect("選單裡有這個按鍵");
-        self.act(|window, cx| keys.update(cx, |keys, cx| keys.set_selected_index(Some(IndexPath::default().row(at)), window, cx)));
+        caps
+    }
+
+    /// 欄位正在等使用者按快捷鍵。
+    fn is_recording(&mut self) -> bool {
+        self.has("hotkey-prompt")
+    }
+
+    /// 到現在開始過的錄製。
+    fn recordings(&self) -> Vec<Rc<FakeRecording>> {
+        self.calls.recordings.borrow().clone()
+    }
+
+    /// 最近開始的那一次錄製。
+    fn recording(&self) -> Rc<FakeRecording> {
+        self.calls.recordings.borrow().last().cloned().expect("開始過錄製")
+    }
+
+    /// 假裝使用者按下或放開一個鍵：交給最近那一次錄製的規則，結果送給畫面。回傳這個鍵有沒有被攔下；攔下的到不了視窗。
+    fn send_key(&mut self, input: Input) -> bool {
+        let recording = self.recording();
+        let swallowed = recording.recorder.borrow_mut().key(input, FakeRecording::SOON);
+        recording.forward();
+        self.settle();
+        swallowed
+    }
+
+    /// 照順序按下這些鍵，都不放開。還攔著按鍵時每一個都會被攔下。
+    fn hold_keys(&mut self, keys: &[u32]) {
+        for key in keys {
+            assert!(self.send_key(Input::Down(*key)), "按下 {key:#x} 沒有被攔下");
+        }
+    }
+
+    /// 把按著的鍵反過來一個個放開。
+    fn release_keys(&mut self, keys: &[u32]) {
+        for key in keys.iter().rev() {
+            self.send_key(Input::Up(*key));
+        }
+    }
+
+    /// 按欄位開始錄製，按下這組快捷鍵再全部放開。
+    fn record(&mut self, keys: &[u32]) {
+        self.click("hotkey-field");
+        assert!(self.is_recording());
+        self.hold_keys(keys);
+        self.release_keys(keys);
+        assert!(!self.recording().is_running());
+    }
+
+    /// 用 Tab 把焦點移到快捷鍵欄位。
+    fn tab_to_hotkey_field(&mut self) {
+        for _ in 0..40 {
+            if self.find("hotkey-field").focused() == Some(true) {
+                return;
+            }
+            self.press("tab");
+        }
+        panic!("按 Tab 到不了快捷鍵欄位");
+    }
+
+    /// 視窗不再是作用中的，例如使用者切到別的程式。
+    fn deactivate(&mut self) {
+        VisualTestContext::from_window(self.window, &self.bench.cx).deactivate_window();
         self.settle();
     }
 
-    /// 面板裡三個輔助鍵現在勾了哪些。
-    fn ticked(&mut self) -> [Option<bool>; 3] {
-        ["hotkey-ctrl", "hotkey-alt", "hotkey-shift"].map(|id| self.find(id).checked())
+    fn activate(&mut self) {
+        self.act(|window, _| window.activate_window());
+        self.settle();
     }
 
     fn groups_text(&self) -> String {
@@ -652,45 +803,56 @@ impl Ui {
 }
 
 #[gpui_kit::test]
-fn hotkey_is_chosen_in_the_panel_saved_and_the_resident_is_told(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx, Some(GROUPS));
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("未設定"));
-    assert_eq!(ui.find("hotkey-set").label(), Some("設定…"));
-    assert!(!ui.has("hotkey-clear"));
+fn hotkey_is_recorded_in_the_field_saved_at_once_and_the_resident_is_told(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(RECORD_GROUPS));
+    // 還沒設定：欄位裡是一句提示，沒有鍵帽，也沒有清除鈕。
+    assert_eq!(ui.find("hotkey-field").label(), Some("快捷鍵"));
+    assert_eq!(ui.field_value(), CLICK_TO_SET);
+    assert_eq!(ui.text("hotkey-empty").as_deref(), Some(CLICK_TO_SET));
+    assert!(ui.keycaps().is_empty());
+    assert!(!ui.has("hotkey-clear") && !ui.is_recording());
+    // 以前指定用的面板與打開它的按鈕都不在了。
+    assert!(!ui.has("hotkey-set") && !ui.has("hotkey-save"));
 
-    // 按「取消」或 Esc：什麼都不改，也不通知。
-    for leave in ["hotkey-cancel", "escape"] {
-        ui.click("hotkey-set");
-        assert_eq!(ui.text("hotkey-title").as_deref(), Some("「開發」的快捷鍵"));
-        // 打開時是空的：沒有勾輔助鍵、沒有選按鍵，還不能存，也沒有說明。
-        assert_eq!(ui.ticked(), [Some(false); 3], "{leave}");
-        assert_eq!((ui.find("hotkey-save").disabled(), ui.text("hotkey-problem")), (Some(true), None), "{leave}");
-        ui.choose_hotkey(true, true, false, "1");
-        assert_ne!(ui.find("hotkey-save").disabled(), Some(true), "{leave}");
-        if leave == "escape" {
-            ui.press(leave);
-        } else {
-            ui.click(leave);
-        }
-        assert!(!ui.has("hotkey-save"), "{leave}");
-        assert_eq!(ui.text("hotkey-value").as_deref(), Some("未設定"), "{leave}");
-        assert_eq!(ui.find("hotkey-set").focused(), Some(true), "{leave}");
-    }
-    assert!(ui.saved_hotkeys().is_empty());
-    assert_eq!(ui.groups_text(), GROUPS);
+    // 按欄位就開始錄製，並把別的群組用掉的快捷鍵與群組的名稱交給規則。
+    ui.click("hotkey-field");
+    assert_eq!(ui.text("hotkey-prompt").as_deref(), Some(PRESS_KEYS));
+    assert_eq!(ui.text("hotkey-escape").as_deref(), Some(ESC_CANCELS));
+    assert_eq!(ui.field_value(), PRESS_KEYS);
+    assert_eq!(ui.find("hotkey-field").description(), Some(ESC_CANCELS));
+    assert_eq!(ui.text("hotkey-empty"), None);
+    assert_eq!(ui.recordings().len(), 1);
+    assert_eq!(ui.recording().taken, [(Hotkey::parse("Ctrl+Alt+2").unwrap(), "聊天".to_string())]);
+    assert!(!ui.has("hotkey-set") && !ui.has("hotkey-save"));
+
+    // 按著的輔助鍵馬上畫成鍵帽。
+    assert!(ui.send_key(Input::Down(CTRL)));
+    assert_eq!(ui.keycaps(), ["Ctrl"]);
+    assert!(ui.send_key(Input::Down(ALT)));
+    assert_eq!(ui.keycaps(), ["Ctrl", "Alt"]);
+    assert!(ui.is_recording());
+    assert_eq!(ui.groups_text(), RECORD_GROUPS);
     assert_eq!(ui.sent(), []);
 
-    // 勾 Ctrl 與 Alt、選 1、按「儲存」：馬上寫進檔案並通知一次。
-    ui.click("hotkey-set");
-    ui.choose_hotkey(true, true, false, "1");
-    assert_eq!(ui.text("hotkey-problem"), None);
-    ui.click("hotkey-save");
-    assert!(!ui.has("hotkey-save"));
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
-    assert_eq!(ui.find("hotkey-set").focused(), Some(true));
-    assert!(ui.groups_text().contains("Ctrl+Alt+1"), "{}", ui.groups_text());
+    // 再按下 1：錄到了，馬上寫進檔案並通知一次，不用另外按儲存。
+    assert!(ui.send_key(Input::Down(vk('1'))));
+    assert_eq!(ui.keycaps(), ["Ctrl", "Alt", "1"]);
+    assert_eq!(ui.field_value(), "Ctrl+Alt+1");
+    assert!(!ui.is_recording());
+    assert!(ui.groups_text().contains(r#""hotkey": "Ctrl+Alt+1""#), "{}", ui.groups_text());
     assert_eq!(ui.sent(), [Request::Refresh]);
-    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1"]);
+    // 攔截留到按鍵都放開；先拆掉的話，Windows 會只看到這幾個鍵放開。
+    assert!(ui.recording().is_running());
+    for (key, still_running) in [(vk('1'), true), (ALT, true), (CTRL, false)] {
+        assert!(ui.send_key(Input::Up(key)), "放開 {key:#x} 也要攔下");
+        assert_eq!(ui.recording().is_running(), still_running, "{key:#x}");
+    }
+    // 是規則自己結束的，畫面沒有要求停止，只是放掉了這一次。
+    assert_eq!((ui.recording().released.get(), ui.recording().stop_requests.get()), (true, 0));
+    assert_eq!((ui.field_value().as_str(), ui.keycaps().len(), ui.is_recording()), ("Ctrl+Alt+1", 3, false));
+    assert_eq!(ui.recordings().len(), 1);
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1", "chat=Ctrl+Alt+2"]);
+    assert_eq!(ui.sent(), [Request::Refresh]);
 
     // 改名、加 App 都不影響快捷鍵，存檔後不用通知。
     ui.type_group_name("新名字");
@@ -699,25 +861,270 @@ fn hotkey_is_chosen_in_the_panel_saved_and_the_resident_is_told(cx: &mut TestApp
     std::fs::write(&file, "").unwrap();
     ui.calls.chosen.borrow_mut().push_back(vec![file]);
     ui.click("browse");
-    assert_eq!(ui.items(), ["甲", "乙", "丙", "一"]);
-    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1"]);
+    assert_eq!(ui.items(), ["甲", "一"]);
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1", "chat=Ctrl+Alt+2"]);
     assert_eq!(ui.sent(), [Request::Refresh]);
 
-    // 清除：回到未設定，欄位從檔案消失，再通知一次。
+    // 清除：回到還沒設定的樣子，欄位從檔案消失，再通知一次。焦點交給快捷鍵欄位，但是不開始錄製。
     assert_eq!(ui.find("hotkey-clear").label(), Some("清除"));
     ui.click("hotkey-clear");
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("未設定"));
+    assert_eq!(ui.field_value(), CLICK_TO_SET);
+    assert!(ui.keycaps().is_empty());
     assert!(!ui.has("hotkey-clear"));
-    assert!(!ui.groups_text().contains("hotkey"), "{}", ui.groups_text());
+    assert_eq!(ui.find("hotkey-field").focused(), Some(true));
+    assert_eq!((ui.is_recording(), ui.recordings().len()), (false, 1));
+    assert!(!ui.groups_text().contains("Ctrl+Alt+1"), "{}", ui.groups_text());
     assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
-    assert!(ui.saved_hotkeys().is_empty());
+    assert_eq!(ui.saved_hotkeys(), ["chat=Ctrl+Alt+2"]);
     assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
+    assert!(!ui.has("hotkey-set") && !ui.has("hotkey-save"));
+}
+
+#[gpui_kit::test]
+fn enter_or_space_on_the_field_starts_recording_and_holding_the_key_starts_it_only_once(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(RECORD_GROUPS));
+    ui.tab_to_hotkey_field();
+    assert!(!ui.is_recording() && ui.recordings().is_empty());
+    for (count, (name, code)) in [("enter", ENTER), ("space", SPACE)].into_iter().enumerate() {
+        // 開始錄製的那個鍵這時還按著，攔截一裝好就知道。
+        *ui.calls.down_at_start.borrow_mut() = vec![code];
+        ui.act(|window, cx| window.key_down(name, false, cx));
+        ui.settle();
+        assert_eq!((ui.is_recording(), ui.field_value().as_str(), ui.recordings().len()), (true, PRESS_KEYS, count + 1), "{name}");
+        // 按著不放：重複的按下被攔下、到不了欄位，也不算按了一組快捷鍵。
+        for _ in 0..3 {
+            assert!(ui.send_key(Input::Down(code)), "{name}");
+        }
+        assert_eq!((ui.is_recording(), ui.text("hotkey-refused"), ui.recordings().len()), (true, None, count + 1), "{name}");
+        // 放開沒有被攔下，視窗會收到；不能當成又按了一次欄位而結束錄製。
+        assert!(!ui.send_key(Input::Up(code)), "{name}");
+        ui.act(|window, cx| window.key_up(name, cx));
+        ui.settle();
+        assert_eq!((ui.is_recording(), ui.recording().is_running(), ui.recordings().len()), (true, true, count + 1), "{name}");
+        // 取消之後攔截已經拆掉。這時同一個鍵按著不放的重複會到欄位，不能又開始一次。
+        assert!(ui.send_key(Input::Down(ESCAPE)), "{name}");
+        assert_eq!((ui.is_recording(), ui.recording().is_running()), (false, false), "{name}");
+        ui.act(|window, cx| window.key_down(name, true, cx));
+        ui.settle();
+        assert_eq!((ui.is_recording(), ui.recordings().len()), (false, count + 1), "{name}");
+        ui.act(|window, cx| window.key_up(name, cx));
+        ui.settle();
+        assert_eq!(ui.find("hotkey-field").focused(), Some(true), "{name}");
+    }
+    assert_eq!(ui.calls.most_running.get(), 1);
+    assert_eq!(ui.groups_text(), RECORD_GROUPS);
+    assert_eq!(ui.sent(), []);
+}
+
+#[gpui_kit::test]
+fn recording_ends_without_saving_when_it_is_cancelled_or_left(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(RECORD_GROUPS));
+    // 開始錄製並按著一個輔助鍵，再用各種方式離開。
+    let start = |ui: &mut Ui, how: &str| {
+        let before = ui.recordings().len();
+        ui.click("hotkey-field");
+        ui.hold_keys(&[CTRL]);
+        assert_eq!((ui.is_recording(), ui.keycaps(), ui.recordings().len()), (true, vec!["Ctrl".to_string()], before + 1), "{how}");
+    };
+    // 每一種都一樣：攔截拆掉了、沒有留下說明、檔案沒變、沒有通知。stop_requests 是畫面要求停止的次數。
+    let ended = |ui: &mut Ui, how: &str, stop_requests: usize| {
+        let recording = ui.recording();
+        assert_eq!((recording.is_running(), recording.released.get(), recording.stop_requests.get()), (false, true, stop_requests), "{how}");
+        assert_eq!((ui.is_recording(), ui.text("hotkey-refused")), (false, None), "{how}");
+        assert_eq!(ui.groups_text(), RECORD_GROUPS, "{how}");
+        assert_eq!(ui.sent(), [], "{how}");
+    };
+
+    // Esc：規則自己取消，畫面不用要求停止。
+    start(&mut ui, "Esc");
+    assert!(ui.send_key(Input::Down(ESCAPE)));
+    ended(&mut ui, "Esc", 0);
+    assert_eq!((ui.field_value().as_str(), ui.find("hotkey-field").focused()), (CLICK_TO_SET, Some(true)));
+
+    // 點名稱欄，焦點離開了欄位。
+    start(&mut ui, "點名稱欄");
+    ui.click("group-name-box");
+    ended(&mut ui, "點名稱欄", 1);
+    assert_eq!((ui.field_value().as_str(), ui.find("hotkey-field").focused()), (CLICK_TO_SET, Some(false)));
+
+    // 沒有按滑鼠，焦點被移到別處。
+    start(&mut ui, "焦點移走");
+    let name = ui.group_name();
+    ui.act(|window, cx| name.update(cx, |name, cx| name.focus_and_select_all(window, cx)));
+    ui.settle();
+    ended(&mut ui, "焦點移走", 1);
+    assert_eq!(ui.field_value(), CLICK_TO_SET);
+
+    // 視窗不再是作用中的。
+    start(&mut ui, "視窗不在最上層");
+    ui.deactivate();
+    ended(&mut ui, "視窗不在最上層", 1);
+    assert_eq!(ui.field_value(), CLICK_TO_SET);
+    ui.activate();
+
+    // 選到另一個群組，例如從工作列打開了另一組的設定。
+    start(&mut ui, "換群組");
+    let view = ui.view.clone();
+    ui.act(|window, cx| view.update(cx, |view, cx| view.show_group(Some("chat"), window, cx)));
+    ui.settle();
+    ended(&mut ui, "換群組", 1);
+    assert_eq!((ui.shown_group_name().as_str(), ui.field_value().as_str()), ("聊天", "Ctrl+Alt+2"));
+    ui.click(("group", 0usize));
+    assert_eq!((ui.shown_group_name().as_str(), ui.field_value().as_str()), ("開發", CLICK_TO_SET));
+
+    // 錄製中再按一次欄位。
+    start(&mut ui, "再按一次欄位");
+    ui.click("hotkey-field");
+    ended(&mut ui, "再按一次欄位", 1);
+    assert_eq!((ui.field_value().as_str(), ui.find("hotkey-field").focused()), (CLICK_TO_SET, Some(true)));
+
+    // 在 App 清單下面的空白處按下滑鼠：那裡不能取得焦點，焦點還在欄位上，照樣要結束。
+    start(&mut ui, "按空白處");
+    let (below, above) = (f32::from(ui.find(("grip", 0usize)).bounds().bottom()), f32::from(ui.find("add-apps").bounds().top()));
+    assert!(above - below > 40., "清單下面沒有空白：{below} 到 {above}");
+    let blank = point(ui.find("detail").bounds().center().x, px((below + above) / 2.));
+    ui.act(|window, cx| {
+        window.pointer_down(blank, MouseButton::Left, cx);
+        window.pointer_up(blank, MouseButton::Left, cx);
+    });
+    ui.settle();
+    ended(&mut ui, "按空白處", 1);
+    assert_eq!((ui.field_value().as_str(), ui.find("hotkey-field").focused()), (CLICK_TO_SET, Some(true)));
+
+    // 關閉視窗：關的當下就拆掉，不等畫面再畫一次。
+    start(&mut ui, "關閉視窗");
+    assert!(ui.act(|_, cx| view.update(cx, |view, cx| view.close(false, cx))));
+    let last = ui.recording();
+    assert_eq!((last.is_running(), last.released.get(), last.stop_requests.get()), (false, true, 1));
+    assert_eq!(ui.groups_text(), RECORD_GROUPS);
+    assert_eq!(ui.sent(), []);
+    // 從頭到尾同一時間最多只有一個攔截，也沒有哪一個留著。
+    assert_eq!(ui.calls.most_running.get(), 1);
+    assert_eq!(ui.recordings().iter().filter(|one| one.is_running() || !one.released.get()).count(), 0);
+    assert_eq!(ui.recordings().len(), 8);
+}
+
+#[gpui_kit::test]
+fn keys_stay_intercepted_after_recording_until_they_are_released_or_the_field_is_left(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(RECORD_GROUPS));
+    // 錄到之後還沒放開就再按欄位：先停掉舊的攔截，再開始新的，同一時間只有一個。
+    ui.click("hotkey-field");
+    ui.hold_keys(&[CTRL, ALT, vk('7')]);
+    let first = ui.recording();
+    assert_eq!((ui.field_value().as_str(), first.is_running(), first.stop_requests.get()), ("Ctrl+Alt+7", true, 0));
+    ui.click("hotkey-field");
+    assert_eq!((first.is_running(), first.released.get(), first.stop_requests.get()), (false, true, 1));
+    assert_eq!((ui.recordings().len(), ui.is_recording(), ui.recording().is_running()), (2, true, true));
+    assert_eq!(ui.calls.most_running.get(), 1);
+    // 新的這一次按 Esc 取消，剛才存好的還在。
+    assert!(ui.send_key(Input::Down(ESCAPE)));
+    assert_eq!((ui.field_value().as_str(), ui.keycaps(), ui.is_recording()), ("Ctrl+Alt+7", vec!["Ctrl".to_string(), "Alt".into(), "7".into()], false));
+    assert_eq!(ui.sent(), [Request::Refresh]);
+
+    // 錄到之後還沒放開，視窗就不再是作用中的：攔截馬上拆掉，快捷鍵已經存好了。
+    ui.click("hotkey-field");
+    ui.hold_keys(&[CTRL, ALT, vk('8')]);
+    let third = ui.recording();
+    assert_eq!((third.is_running(), third.stop_requests.get()), (true, 0));
+    ui.deactivate();
+    assert_eq!((third.is_running(), third.released.get(), third.stop_requests.get()), (false, true, 1));
+    assert_eq!(ui.field_value(), "Ctrl+Alt+8");
+    assert!(ui.groups_text().contains(r#""hotkey": "Ctrl+Alt+8""#), "{}", ui.groups_text());
+    assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
+    assert_eq!((ui.recordings().len(), ui.calls.most_running.get()), (3, 1));
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+8", "chat=Ctrl+Alt+2"]);
+}
+
+#[gpui_kit::test]
+fn field_says_why_a_combination_cannot_be_used_and_keeps_recording(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(RECORD_GROUPS));
+    ui.click("hotkey-field");
+    assert_eq!(ui.text("hotkey-refused"), None);
+    for (keys, reason) in [
+        (vec![SHIFT, vk('A')], "字母與數字要搭配兩個輔助鍵，其中要有 Ctrl 或 Alt。"),
+        (vec![CTRL, ALT, vk('2')], USED_BY_CHAT),
+        (vec![CTRL, ALT, HOME], "只能用字母、數字與 F1 到 F12。"),
+        (vec![WIN, CTRL, ALT, vk('D')], "不能使用 Win 鍵。"),
+        (vec![ALT, F4], "Alt+F4 是關閉視窗用的，不能當快捷鍵。"),
+        (vec![SHIFT, F1], "要搭配 Ctrl 或 Alt。"),
+    ] {
+        ui.hold_keys(&keys);
+        assert_eq!((ui.text("hotkey-refused").as_deref(), ui.is_recording()), (Some(reason), true));
+        // 放開之後原因還在，也還在錄製，可以直接再按一次。
+        ui.release_keys(&keys);
+        assert_eq!((ui.text("hotkey-refused").as_deref(), ui.is_recording()), (Some(reason), true));
+        assert_eq!(ui.field_value(), PRESS_KEYS, "{reason}");
+        assert_eq!(ui.groups_text(), RECORD_GROUPS, "{reason}");
+    }
+    let recording = ui.recording();
+    assert_eq!((ui.recordings().len(), recording.is_running(), recording.stop_requests.get()), (1, true, 0));
+    assert_eq!(ui.sent(), []);
+
+    // 換成沒有人用的組合：存檔，原因消失，錄製結束。
+    ui.hold_keys(&[CTRL, ALT, vk('3')]);
+    assert_eq!((ui.field_value().as_str(), ui.text("hotkey-refused"), ui.is_recording()), ("Ctrl+Alt+3", None, false));
+    assert!(ui.groups_text().contains(r#""hotkey": "Ctrl+Alt+3""#), "{}", ui.groups_text());
+    ui.release_keys(&[CTRL, ALT, vk('3')]);
+    assert_eq!((recording.is_running(), recording.released.get(), recording.stop_requests.get()), (false, true, 0));
+    assert_eq!(ui.text("hotkey-refused"), None);
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+3", "chat=Ctrl+Alt+2"]);
+    assert_eq!(ui.sent(), [Request::Refresh]);
+}
+
+#[gpui_kit::test]
+fn combination_taken_elsewhere_during_recording_is_refused_when_it_is_saved(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(RECORD_GROUPS));
+    ui.click("hotkey-field");
+    assert_eq!(ui.recording().taken, [(Hotkey::parse("Ctrl+Alt+2").unwrap(), "聊天".to_string())]);
+    // 開始錄製之後，別處把「聊天」改成 Ctrl+Alt+5；規則手上的清單還是開始時的。
+    let elsewhere = RECORD_GROUPS.replace("Ctrl+Alt+2", "Ctrl+Alt+5");
+    std::fs::write(&ui.bench.files.groups, &elsewhere).unwrap();
+    ui.come_back();
+    assert!(ui.is_recording());
+    // 規則放行了，存檔時才發現重複：不改，原因寫在欄位下方，錄製結束。
+    ui.hold_keys(&[CTRL, ALT, vk('5')]);
+    assert_eq!(ui.text("hotkey-refused").as_deref(), Some(USED_BY_CHAT));
+    assert_eq!((ui.field_value().as_str(), ui.is_recording()), (CLICK_TO_SET, false));
+    ui.release_keys(&[CTRL, ALT, vk('5')]);
+    let recording = ui.recording();
+    assert_eq!((recording.is_running(), recording.released.get(), recording.stop_requests.get()), (false, true, 0));
+    // 按鍵放開後原因還在，使用者才看得到。
+    assert_eq!(ui.text("hotkey-refused").as_deref(), Some(USED_BY_CHAT));
+    assert_eq!(ui.groups_text(), elsewhere);
+    assert_eq!(ui.saved_hotkeys(), ["chat=Ctrl+Alt+5"]);
+    assert_eq!(ui.sent(), []);
+    // 再按一次欄位重新開始，原因就消失。
+    ui.click("hotkey-field");
+    assert_eq!((ui.text("hotkey-refused"), ui.is_recording()), (None, true));
+    assert_eq!(ui.recording().taken, [(Hotkey::parse("Ctrl+Alt+5").unwrap(), "聊天".to_string())]);
+}
+
+#[gpui_kit::test]
+fn field_says_so_when_recording_cannot_start(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(RECORD_GROUPS), false, |_, calls| calls.recording_fails.set(true));
+    ui.click("hotkey-field");
+    assert_eq!(ui.text("hotkey-refused").as_deref(), Some(CANNOT_RECORD));
+    assert_eq!((ui.field_value().as_str(), ui.is_recording(), ui.recordings().len()), (CLICK_TO_SET, false, 0));
+    assert_eq!(ui.find("hotkey-field").focused(), Some(true));
+    // 用鍵盤開始也一樣。
+    ui.act(|window, cx| {
+        window.key_down("enter", false, cx);
+        window.key_up("enter", cx);
+    });
+    ui.settle();
+    assert_eq!((ui.text("hotkey-refused").as_deref(), ui.is_recording()), (Some(CANNOT_RECORD), false));
+    assert_eq!(ui.groups_text(), RECORD_GROUPS);
+    assert_eq!(ui.sent(), []);
+    // 之後裝得起來了：說明消失，可以錄製。
+    ui.calls.recording_fails.set(false);
+    ui.click("hotkey-field");
+    assert_eq!((ui.text("hotkey-refused"), ui.is_recording(), ui.recordings().len()), (None, true, 1));
 }
 
 #[gpui_kit::test]
 fn deleting_a_group_with_a_hotkey_and_undoing_it_both_tell_the_resident(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx, Some(HOTKEY_GROUPS));
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    assert_eq!((ui.field_value().as_str(), ui.keycaps()), ("Ctrl+Alt+1", vec!["Ctrl".to_string(), "Alt".into(), "1".into()]));
     ui.click("delete-group");
     // 還沒存檔，常駐程式讀到的還是舊的，所以還不通知。
     assert_eq!(ui.sent(), []);
@@ -726,65 +1133,30 @@ fn deleting_a_group_with_a_hotkey_and_undoing_it_both_tell_the_resident(cx: &mut
     ui.click("notice-button");
     assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1", "chat=Ctrl+Shift+K"]);
     assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    assert_eq!(ui.field_value(), "Ctrl+Alt+1");
     // 沒有再變就不再通知。
     ui.saved();
     assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
 }
 
 #[gpui_kit::test]
-fn panel_refuses_combinations_that_cannot_be_used_and_says_why(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx, Some(HOTKEY_GROUPS));
-    ui.click(("group", 2usize));
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("未設定"));
-    ui.click("hotkey-set");
-    assert_eq!(ui.text("hotkey-title").as_deref(), Some("「空的」的快捷鍵"));
-    for (ctrl, alt, shift, key, reason) in [
-        (true, false, false, "C", "字母與數字要搭配兩個輔助鍵，其中要有 Ctrl 或 Alt。"),
-        (false, true, false, "F4", "Alt+F4 是關閉視窗用的，不能當快捷鍵。"),
-        (false, false, false, "F1", "要搭配 Ctrl 或 Alt。"),
-        (true, false, true, "K", "「聊天」已經用了這組快捷鍵。"),
-    ] {
-        ui.choose_hotkey(ctrl, alt, shift, key);
-        assert_eq!((ui.find("hotkey-save").disabled(), ui.text("hotkey-problem").as_deref()), (Some(true), Some(reason)), "{key}");
-        // 不能按的時候按了也不會存。
-        ui.click("hotkey-save");
-        assert!(ui.has("hotkey-save"), "{key}");
-        assert_eq!(ui.groups_text(), HOTKEY_GROUPS, "{key}");
-    }
-    // 換成沒有人用的組合，說明就消失，可以存了。
-    ui.choose_hotkey(true, false, true, "J");
-    assert_ne!(ui.find("hotkey-save").disabled(), Some(true));
-    assert_eq!(ui.text("hotkey-problem"), None);
-    ui.click("hotkey-cancel");
-    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1", "chat=Ctrl+Shift+K"]);
-    assert_eq!(ui.groups_text(), HOTKEY_GROUPS);
-    assert_eq!(ui.sent(), []);
-}
-
-#[gpui_kit::test]
 fn hotkey_is_saved_even_when_the_resident_cannot_be_told(cx: &mut TestAppContext) {
     let mut ui = Ui::with(cx, Some(GROUPS), false, |_, calls| calls.answers.borrow_mut().push_back(Task::ready(false)));
     assert_eq!(ui.text("hotkey-unreached"), None);
-    ui.click("hotkey-set");
-    ui.choose_hotkey(true, true, false, "1");
-    ui.click("hotkey-save");
+    ui.record(&[CTRL, ALT, vk('1')]);
     assert_eq!(ui.sent(), [Request::Refresh]);
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    assert_eq!(ui.field_value(), "Ctrl+Alt+1");
     assert_eq!(ui.text("hotkey-unreached").as_deref(), Some(UNREACHED));
+    assert!(ui.groups_text().contains(r#""hotkey": "Ctrl+Alt+1""#), "{}", ui.groups_text());
     assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+1"]);
     assert_eq!(ui.sent(), [Request::Refresh]);
 
-    // 再存一次，這次送到了，說明就消失。面板打開時照現在的快捷鍵勾好。
-    ui.click("hotkey-set");
-    assert_eq!(ui.ticked(), [Some(true), Some(true), Some(false)]);
-    assert_ne!(ui.find("hotkey-save").disabled(), Some(true));
-    ui.choose_hotkey(true, true, false, "2");
-    ui.click("hotkey-save");
+    // 再存一次，這次送到了，說明就消失。
+    ui.record(&[CTRL, ALT, vk('3')]);
     assert_eq!(ui.sent(), [Request::Refresh, Request::Refresh]);
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+2"));
+    assert_eq!(ui.field_value(), "Ctrl+Alt+3");
     assert_eq!(ui.text("hotkey-unreached"), None);
-    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+2"]);
+    assert_eq!(ui.saved_hotkeys(), ["dev=Ctrl+Alt+3"]);
 }
 
 #[gpui_kit::test]
@@ -799,7 +1171,7 @@ fn hotkey_that_could_not_be_registered_is_marked_while_the_status_file_lists_it(
     assert_eq!(ui.text("hotkey-unavailable").as_deref(), Some(UNAVAILABLE));
     // 只標示那一個群組。
     ui.click(("group", 1usize));
-    assert_eq!((ui.text("hotkey-value").as_deref(), ui.text("hotkey-unavailable")), (Some("Ctrl+Shift+K"), None));
+    assert_eq!((ui.field_value().as_str(), ui.text("hotkey-unavailable")), ("Ctrl+Shift+K", None));
     ui.click(("group", 0usize));
     assert_eq!(ui.text("hotkey-unavailable").as_deref(), Some(UNAVAILABLE));
 
@@ -815,7 +1187,7 @@ fn hotkey_that_could_not_be_registered_is_marked_while_the_status_file_lists_it(
     // 不再列出後說明就消失，不用重開視窗。
     write(&[]);
     wait_for(&mut ui, "說明消失", |ui| !ui.has("hotkey-unavailable"));
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    assert_eq!(ui.field_value(), "Ctrl+Alt+1");
 }
 
 #[gpui_kit::test]
@@ -826,7 +1198,7 @@ fn auto_start_is_suggested_only_for_a_group_with_a_hotkey_while_it_is_off(cx: &m
     assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
     // 沒有快捷鍵的群組不用提醒。
     ui.click(("group", 2usize));
-    assert_eq!((ui.text("hotkey-value").as_deref(), ui.text("hotkey-auto-start")), (Some("未設定"), None));
+    assert_eq!((ui.field_value().as_str(), ui.text("hotkey-auto-start")), (CLICK_TO_SET, None));
     ui.click(("group", 0usize));
     assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
 
@@ -834,7 +1206,7 @@ fn auto_start_is_suggested_only_for_a_group_with_a_hotkey_while_it_is_off(cx: &m
     registry::write_text(HKEY_CURRENT_USER, &format!(r"{}\Run", key.0), VALUE_NAME, "x").unwrap();
     ui.go_to(Page::General);
     ui.go_to(Page::Groups);
-    assert_eq!((ui.text("hotkey-value").as_deref(), ui.text("hotkey-auto-start")), (Some("Ctrl+Alt+1"), None));
+    assert_eq!((ui.field_value().as_str(), ui.text("hotkey-auto-start")), ("Ctrl+Alt+1", None));
     // 又關掉。
     registry::delete(HKEY_CURRENT_USER, &format!(r"{}\Run", key.0), VALUE_NAME).unwrap();
     ui.go_to(Page::General);
@@ -848,7 +1220,7 @@ fn files_dropped_on_a_group_showing_its_hotkey_and_the_auto_start_note_are_added
     let mut ui = Ui::new(cx, Some(&groups));
     let file = ui.bench.home.0.file("一.txt");
     std::fs::write(&file, "").unwrap();
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
+    assert_eq!(ui.field_value(), "Ctrl+Alt+1");
     assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
     assert_eq!(ui.items(), ["甲", "乙", "丙"]);
     ui.drop_files(&[file.to_str().unwrap()]);
@@ -857,29 +1229,53 @@ fn files_dropped_on_a_group_showing_its_hotkey_and_the_auto_start_note_are_added
 }
 
 #[gpui_kit::test]
-fn hotkey_row_with_both_notes_keeps_every_control_inside_the_window(cx: &mut TestAppContext) {
+fn hotkey_row_with_every_note_keeps_every_control_inside_the_window(cx: &mut TestAppContext) {
     // 放滿 12 個 App：清單要自己縮短、可以捲，不能把下面的按鈕擠出視窗。
     let items: Vec<_> = (0..12).map(|n| format!(r#"{{ "name": "{n}", "path": "D:\\x\\{n}.exe" }}"#)).collect();
     let groups = format!(r#"{{ "groups": [ {{ "id": "dev", "name": "開發", "hotkey": "Ctrl+Alt+1", "items": [ {} ] }} ] }}"#, items.join(","));
-    let mut ui = Ui::with(cx, Some(&groups), false, |bench, _| {
+    let mut ui = Ui::with(cx, Some(&groups), false, |bench, calls| {
         hotkey::write_status(&bench.files.hotkeys, &unavailable(&[("dev", "Ctrl+Alt+1")])).unwrap();
+        calls.recording_fails.set(true);
     });
-    assert_eq!(ui.text("hotkey-value").as_deref(), Some("Ctrl+Alt+1"));
-    assert_eq!(ui.text("hotkey-unavailable").as_deref(), Some(UNAVAILABLE));
-    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
     let whole = ui.act(|window, _| window.viewport_size());
     assert_eq!((f32::from(whole.width), f32::from(whole.height)), (900., 640.));
-    let ids = ["group-name-box", "pin", "delete-group", "hotkey-set", "hotkey-clear", "hotkey-unavailable", "hotkey-auto-start", "add-apps", "browse", "add-site"];
-    for id in ids {
-        let bounds = ui.find(id).bounds();
-        let (bottom, height) = (f32::from(bounds.bottom()), f32::from(bounds.size.height));
-        assert!(height > 0. && bottom <= 640., "{id} 超出視窗或沒有畫出來：{bounds:?}");
-    }
-    // 這一列在名稱與「顯示在工作列」的下面、App 清單的上面。
+    let inside = |ui: &mut Ui, ids: &[&'static str]| {
+        for id in ids {
+            let bounds = ui.find(*id).bounds();
+            let (bottom, height) = (f32::from(bounds.bottom()), f32::from(bounds.size.height));
+            assert!(height > 0. && bottom <= 640., "{id} 超出視窗或沒有畫出來：{bounds:?}");
+        }
+    };
     let bottom_of = |ui: &mut Ui, id: &'static str| f32::from(ui.find(id).bounds().bottom());
     let top_of = |ui: &mut Ui, id: &'static str| f32::from(ui.find(id).bounds().top());
-    assert!(bottom_of(&mut ui, "pin") <= top_of(&mut ui, "hotkey-set"));
+    const ALWAYS: [&str; 9] =
+        ["group-name-box", "pin", "delete-group", "hotkey-field", "hotkey-unavailable", "hotkey-auto-start", "add-apps", "browse", "add-site"];
+
+    // 錄製啟動不了：欄位下面多一行原因，連同無法使用與自動啟動的說明一共三行，旁邊還有清除鈕。
+    ui.click("hotkey-field");
+    assert_eq!(ui.field_value(), "Ctrl+Alt+1");
+    assert_eq!(ui.text("hotkey-refused").as_deref(), Some(CANNOT_RECORD));
+    assert_eq!(ui.text("hotkey-unavailable").as_deref(), Some(UNAVAILABLE));
+    assert_eq!(ui.text("hotkey-auto-start").as_deref(), Some(NEEDS_AUTO_START));
+    inside(&mut ui, &ALWAYS);
+    inside(&mut ui, &["hotkey-clear", "hotkey-refused"]);
+    // 這一列在名稱與「顯示在工作列」的下面、App 清單的上面。
+    assert!(bottom_of(&mut ui, "pin") <= top_of(&mut ui, "hotkey-field"));
     assert!(bottom_of(&mut ui, "hotkey-auto-start") <= top_of(&mut ui, "add-apps"));
+
+    // 錄製中欄位最大：三個鍵帽加兩句提示，下面是按錯的原因。
+    ui.calls.recording_fails.set(false);
+    ui.click("hotkey-field");
+    ui.hold_keys(&[CTRL, ALT, SHIFT, HOME]);
+    assert_eq!(ui.keycaps(), ["Ctrl", "Alt", "Shift"]);
+    assert_eq!(ui.text("hotkey-refused").as_deref(), Some("只能用字母、數字與 F1 到 F12。"));
+    inside(&mut ui, &ALWAYS);
+    inside(&mut ui, &["hotkey-prompt", "hotkey-escape", "hotkey-refused"]);
+    assert!(bottom_of(&mut ui, "pin") <= top_of(&mut ui, "hotkey-field"));
+    assert!(bottom_of(&mut ui, "hotkey-auto-start") <= top_of(&mut ui, "add-apps"));
+    // 欄位沒有比右欄寬。
+    let (field, detail) = (ui.find("hotkey-field").bounds(), ui.find("detail").bounds());
+    assert!(field.left() >= detail.left() && field.right() <= detail.right(), "{field:?} 超出 {detail:?}");
 }
 
 /* ---------- 加入 App ---------- */
@@ -1462,7 +1858,7 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
     let order = tab_order(&mut ui);
     assert_eq!(order.len(), 25, "{order:?}");
     assert_eq!(order[..4], ["群組", "開發", "新增群組", "更換群組圖示"]);
-    assert_eq!(order[7..10], ["設定…", "調整「甲」的順序", "更換「甲」的圖示"]);
+    assert_eq!(order[7..10], ["快捷鍵", "調整「甲」的順序", "更換「甲」的圖示"]);
     assert_eq!(order[22..], ["加入 App", "瀏覽檔案…", "加入網站…"]);
     ui.go_to(Page::Look);
     assert_eq!(tab_order(&mut ui), ["外觀", "圓形底", "絲滑微彈", "跟隨系統", "再播一次"]);

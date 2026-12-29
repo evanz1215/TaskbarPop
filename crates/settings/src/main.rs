@@ -6,7 +6,6 @@ mod dropped_files;
 mod files;
 mod general_page;
 mod groups_page;
-mod hotkey_box;
 mod hotkey_recorder;
 mod icons;
 mod key_hook;

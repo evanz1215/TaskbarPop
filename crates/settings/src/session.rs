@@ -248,10 +248,10 @@ impl Session {
         self.hotkeys.iter().find(|(id, _)| id == group).map(|(_, hotkey)| *hotkey)
     }
 
-    /// 除了 group 以外，已經用了這組快捷鍵的群組的名稱。
-    pub fn hotkey_owner(&self, group: &str, hotkey: Hotkey) -> Option<String> {
-        let (id, _) = self.hotkeys.iter().find(|(id, used)| id != group && *used == hotkey)?;
-        Some(self.find(id).map_or_else(|| id.clone(), |owner| owner.name.clone()))
+    /// 除了 group 以外的群組有效的快捷鍵與群組的名稱，還沒存檔的也算；錄製時用來當場看有沒有重複。
+    pub fn hotkeys_of_others(&self, group: &str) -> Vec<(Hotkey, String)> {
+        let name = |id: &String| self.find(id).map_or_else(|| id.clone(), |owner| owner.name.clone());
+        self.hotkeys.iter().filter(|(id, _)| id != group).map(|(id, hotkey)| (*hotkey, name(id))).collect()
     }
 
     /// 設定群組的快捷鍵，None 是清除；有改到就馬上存檔，常駐程式才會跟著換。別的群組已經用了同一組時不改。

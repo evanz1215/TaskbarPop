@@ -210,15 +210,18 @@ impl Texts {
         self.say("hasMissingItems", &[], None)
     }
 
-    // 群組的快捷鍵：群組頁的那一列與指定用的面板
+    // 群組的快捷鍵：群組頁的那一列與錄製用的欄位
     pub fn hotkey(self) -> String {
         self.say("hotkey", &[], None)
     }
-    pub fn hotkey_not_set(self) -> String {
-        self.say("hotkeyNotSet", &[], None)
+    pub fn hotkey_click_to_set(self) -> String {
+        self.say("hotkeyClickToSet", &[], None)
     }
-    pub fn set_hotkey(self) -> String {
-        self.say("setHotkey", &[], None)
+    pub fn hotkey_press_keys(self) -> String {
+        self.say("hotkeyPressKeys", &[], None)
+    }
+    pub fn hotkey_esc_cancels(self) -> String {
+        self.say("hotkeyEscCancels", &[], None)
     }
     pub fn clear_hotkey(self) -> String {
         self.say("clearHotkey", &[], None)
@@ -232,14 +235,8 @@ impl Texts {
     pub fn hotkey_needs_auto_start(self) -> String {
         self.say("hotkeyNeedsAutoStart", &[], None)
     }
-    pub fn hotkey_for(self, group: &str) -> String {
-        self.say("hotkeyFor", &[("group", &group)], None)
-    }
-    pub fn hotkey_key(self) -> String {
-        self.say("hotkeyKey", &[], None)
-    }
-    pub fn save(self) -> String {
-        self.say("save", &[], None)
+    pub fn hotkey_open_general(self) -> String {
+        self.say("hotkeyOpenGeneral", &[], None)
     }
     pub fn hotkey_needs_two_modifiers(self) -> String {
         self.say("hotkeyNeedsTwoModifiers", &[], None)
@@ -252,6 +249,15 @@ impl Texts {
     }
     pub fn hotkey_used_by(self, group: &str) -> String {
         self.say("hotkeyUsedBy", &[("group", &group)], None)
+    }
+    pub fn hotkey_no_win(self) -> String {
+        self.say("hotkeyNoWin", &[], None)
+    }
+    pub fn hotkey_only_these_keys(self) -> String {
+        self.say("hotkeyOnlyTheseKeys", &[], None)
+    }
+    pub fn hotkey_cannot_record(self) -> String {
+        self.say("hotkeyCannotRecord", &[], None)
     }
 
     // 加入 App 的面板

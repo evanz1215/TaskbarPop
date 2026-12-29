@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use futures::StreamExt;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
@@ -15,14 +16,17 @@ use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use taskbarpop_core::config::{Group, Item, Target};
-use taskbarpop_core::document::MAX_GROUP_NAME_LENGTH;
+use taskbarpop_core::document::{HotkeyResult, MAX_GROUP_NAME_LENGTH};
+use taskbarpop_core::hotkey::Hotkey;
 use taskbarpop_core::layout::MAX_ITEMS;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::auto_start::AutoStart;
 use taskbarpop_shell::error_log;
 use taskbarpop_shell::taskbar::PinState;
 
+use crate::hotkey_recorder::{Modifiers as HeldModifiers, Refusal, Report};
 use crate::icons::{Icons, app_picture, group_tile};
+use crate::key_hook::Stop;
 use crate::name_box::{NameBox, NameEvent};
 use crate::outside::{Choose, Open, Outside};
 use crate::row_drag;
@@ -34,15 +38,35 @@ const SCROLL_EDGE: f32 = 24.;
 const SCROLL_STEP: f32 = 16.;
 /// 三角形裡有驚嘆號。
 const WARNING: char = '\u{E7BA}';
+/// 輔助鍵的名稱和存進 groups.json 的寫法相同，每種語言都一樣。
+const MODIFIER_NAMES: [&str; 3] = ["Ctrl", "Alt", "Shift"];
 
 pub enum PageEvent {
     /// 按了「加入 App」。
     PickRequested,
     /// 按了「加入網站」。
     SiteRequested,
-    /// 按了快捷鍵那一列的「設定…」。
-    HotkeyRequested,
     Noticed(Notice),
+}
+
+/// 一次錄製快捷鍵，從按下欄位到攔截拆掉為止。丟掉它就不再收結果，攔截也馬上拆掉。
+struct Recording {
+    /// 第幾次；收到的結果不是這一次的就不理。
+    number: usize,
+    /// 還在等使用者按快捷鍵。錄到之後是 false，這時只是在等按鍵放開。
+    waiting: bool,
+    /// 現在按著的輔助鍵。
+    held: HeldModifiers,
+    _reports: Task<()>,
+    _stop: Stop,
+}
+
+/// 快捷鍵欄位下方要說的話。
+enum HotkeyNote {
+    /// 按到的組合不能用，或存檔時才發現別的群組剛用了同一組。
+    Refused(Refusal),
+    /// 錄製啟動不了。
+    CannotRecord,
 }
 
 /// 右欄的一個 App；重畫時照目標沿用，焦點與正在輸入的名稱才會留著。
@@ -87,7 +111,12 @@ pub struct GroupsPage {
     auto_start: AutoStart,
     /// 「開機時自動啟動」開著；常駐程式沒在執行時快捷鍵沒有作用，關著就要提醒。
     auto_start_on: bool,
-    set_hotkey: FocusHandle,
+    /// 快捷鍵欄位的焦點。
+    hotkey_focus: FocusHandle,
+    recording: Option<Recording>,
+    /// 到現在開始過幾次錄製。
+    recordings: usize,
+    hotkey_note: Option<HotkeyNote>,
 }
 
 impl EventEmitter<PageEvent> for GroupsPage {}
@@ -111,6 +140,15 @@ impl GroupsPage {
         // 快捷鍵變了要通知常駐程式，怎麼送也由 outside 決定。
         let send = outside.send.clone();
         session.update(cx, |session, _| session.use_resident(send));
+        let hotkey_focus = cx.focus_handle().tab_stop(true);
+        // 錄製時整台電腦的按鍵都被攔著，焦點離開欄位或視窗不在最上層就不能再攔。
+        cx.on_blur(&hotkey_focus, window, |page, _, cx| page.stop_recording(cx)).detach();
+        cx.observe_window_activation(window, |page, window, cx| {
+            if !window.is_window_active() {
+                page.stop_recording(cx);
+            }
+        })
+        .detach();
         let mut page = Self {
             session,
             icons,
@@ -130,7 +168,10 @@ impl GroupsPage {
             browsing: Rc::default(),
             auto_start,
             auto_start_on: false,
-            set_hotkey: cx.focus_handle(),
+            hotkey_focus,
+            recording: None,
+            recordings: 0,
+            hotkey_note: None,
         };
         page.redraw(window, cx);
         page.refresh_auto_start(cx);
@@ -152,11 +193,6 @@ impl GroupsPage {
         }
     }
 
-    /// 快捷鍵的面板關閉後，焦點回到打開它的按鈕。
-    pub fn focus_after_hotkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_hotkey.focus(window, cx);
-        cx.notify();
-    }
 
     /// 重讀「開機時自動啟動」開著沒有；在一般頁、Windows 設定或工作管理員裡都能改。
     pub fn refresh_auto_start(&mut self, cx: &mut Context<Self>) {
@@ -204,6 +240,9 @@ impl GroupsPage {
         if id != self.shown_group {
             old.clear();
             self.item_scroll.set_offset(Point::default());
+            // 欄位換成另一個群組的了。
+            self.stop_recording(cx);
+            self.hotkey_note = None;
         }
         let items = group.as_ref().map(|g| g.items.clone()).unwrap_or_default();
         self.rows = items.into_iter().map(|item| self.row_for(item, &mut old, window, cx)).collect();
@@ -338,6 +377,101 @@ impl GroupsPage {
     /// 請使用者選一個檔案，讓找不到的那一項改指到它。
     fn relocate(&mut self, group: String, item: Item, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.choose(Choose::Target, window, cx, move |session, files, cx| session.relocate_item(&group, &item, at, &files[0], cx));
+    }
+
+    /* ---------- 錄製快捷鍵 ---------- */
+
+    /// 正在等使用者按快捷鍵。
+    fn is_recording(&self) -> bool {
+        self.recording.as_ref().is_some_and(|recording| recording.waiting)
+    }
+
+    /// 按了欄位：沒在錄製就開始，正在錄製就結束。
+    fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_recording() {
+            self.stop_recording(cx);
+        } else {
+            self.start_recording(window, cx);
+        }
+    }
+
+    /// 開始錄製選到的群組的快捷鍵。之後整台電腦的按鍵都由 outside 的錄製收走，結果一個個送回來。
+    fn start_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(group) = self.selected(cx).map(|group| group.id) else { return };
+        // 同一時間只能有一個攔截：上一次的可能錄到了還在等按鍵放開，要先停掉它。
+        self.recording = None;
+        self.hotkey_note = None;
+        // 焦點要在欄位上，離開時才知道要結束。
+        self.hotkey_focus.focus(window, cx);
+        self.recordings += 1;
+        let number = self.recordings;
+        let taken = self.session.read(cx).hotkeys_of_others(&group);
+        let (mut reports, stop) = (self.outside.record_hotkey)(taken);
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(report) = reports.next().await {
+                let more = this.update(cx, |page, cx| page.on_report(number, &group, report, cx));
+                if !more.unwrap_or(false) {
+                    return;
+                }
+            }
+            // 沒有說結束就不再送了，例如收按鍵的執行緒出了錯；當成已經停止。
+            let _ = this.update(cx, |page, cx| page.on_report(number, &group, Report::Stopped, cx));
+        });
+        self.recording = Some(Recording { number, waiting: true, held: HeldModifiers::default(), _reports: task, _stop: stop });
+        cx.notify();
+    }
+
+    /// 錄製送來一個結果；回傳之後還會不會有別的。
+    fn on_report(&mut self, number: usize, group: &str, report: Report, cx: &mut Context<Self>) -> bool {
+        let Some(recording) = self.recording.as_mut().filter(|recording| recording.number == number) else { return false };
+        cx.notify();
+        match report {
+            Report::Held(held) => recording.held = held,
+            // 留在錄製狀態，使用者可以直接再按一次。
+            Report::Refused(refusal) => self.hotkey_note = Some(HotkeyNote::Refused(refusal)),
+            Report::Recorded(hotkey) => {
+                // 攔截會留到按鍵都放開，所以這一次還沒完，只是不再等按鍵。
+                recording.waiting = false;
+                self.save_recorded(group, hotkey, cx);
+            }
+            Report::Cancelled | Report::Stopped => {
+                // 還沒錄到就結束了，回到原本的樣子；已經錄到的話，存檔時的說明要留著。
+                if recording.waiting {
+                    self.hotkey_note = None;
+                }
+                self.recording = None;
+                return false;
+            }
+            Report::Failed => {
+                self.recording = None;
+                self.hotkey_note = Some(HotkeyNote::CannotRecord);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// 錄到的組合馬上存檔。規則放行之後檔案可能在別處改過、剛好被別的群組用了；那時不改，原因寫在欄位下方。
+    fn save_recorded(&mut self, group: &str, hotkey: Hotkey, cx: &mut Context<Self>) {
+        let result = self.session.update(cx, |session, cx| session.set_hotkey(group, Some(hotkey), cx));
+        self.hotkey_note = match result {
+            HotkeyResult::UsedBy(owner) => {
+                let name = self.session.read(cx).groups().iter().find(|g| g.id == owner).map(|g| g.name.clone());
+                Some(HotkeyNote::Refused(Refusal::UsedBy(name.unwrap_or(owner))))
+            }
+            HotkeyResult::Changed | HotkeyResult::NoGroup => None,
+        };
+    }
+
+    /// 馬上結束錄製、拆掉攔截，不等按鍵放開；沒在錄製時什麼都不做。焦點離開欄位、在欄位以外按下滑鼠、
+    /// 視窗不在最上層、換群組、關視窗，或錄製中再按一次欄位時呼叫。
+    pub fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        let Some(recording) = self.recording.take() else { return };
+        // 還沒錄到就結束，回到原本的樣子；已經錄到的只是不再等按鍵放開，存檔時的說明要留著。
+        if recording.waiting {
+            self.hotkey_note = None;
+        }
+        cx.notify();
     }
 
     /* ---------- 調整順序 ---------- */
@@ -566,30 +700,111 @@ impl GroupsPage {
             .child(hotkey)
     }
 
-    /// 快捷鍵的一列：目前的組合、指定與清除，下面是常駐程式那一邊的狀況。
+    /// 錄製快捷鍵的欄位：平常顯示目前的組合，按一下（或按 Enter、空白鍵）開始錄製。
+    fn hotkey_field(&self, hotkey: Option<Hotkey>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (texts, colors) = (Texts::current(), Colors::of(cx));
+        let held = self.recording.as_ref().filter(|recording| recording.waiting).map(|recording| recording.held);
+        let is_recording = held.is_some();
+        // value 是給輔助工具的值，和畫面上說的相同；keys 是要畫成鍵帽的鍵。
+        let (value, keys): (String, Vec<String>) = match (held, hotkey) {
+            (Some(held), _) => {
+                let down = MODIFIER_NAMES.iter().zip([held.ctrl, held.alt, held.shift]).filter(|(_, down)| *down);
+                (texts.hotkey_press_keys(), down.map(|(name, _)| name.to_string()).collect())
+            }
+            (None, Some(hotkey)) => (hotkey.to_string(), hotkey.to_string().split('+').map(str::to_string).collect()),
+            (None, None) => (texts.hotkey_click_to_set(), Vec::new()),
+        };
+        let caps: Vec<_> = keys.into_iter().enumerate().map(|(at, key)| style::keycap(("hotkey-cap", at), key, cx)).collect();
+        let prompt = is_recording.then(|| style::shown("hotkey-prompt", texts.hotkey_press_keys()));
+        let escape = is_recording.then(|| {
+            style::shown("hotkey-escape", texts.hotkey_esc_cancels()).text_size(px(12.)).line_height(px(18.)).text_color(colors.secondary)
+        });
+        let empty = (!is_recording && hotkey.is_none()).then(|| style::shown("hotkey-empty", texts.hotkey_click_to_set()).text_color(colors.secondary));
+        let toggle = Rc::new(cx.listener(|page: &mut Self, _: &(), window, cx| page.toggle_recording(window, cx)));
+        let by_tool = toggle.clone();
+        div()
+            .id("hotkey-field")
+            .test_support()
+            .role(Role::Button)
+            .aria_label(texts.hotkey())
+            .aria_value(value)
+            .when(is_recording, |field| field.aria_description(texts.hotkey_esc_cancels()))
+            .track_focus(&self.hotkey_focus)
+            .min_w(px(170.))
+            .min_h(px(32.))
+            .px(px(8.))
+            .py(px(4.))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(6.))
+            .gap_y(px(2.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(if is_recording { colors.accent } else { cx.theme().input })
+            .bg(colors.card)
+            .cursor_pointer()
+            // 錄製中外框一直是強調色，不換成焦點框。
+            .when(!is_recording, |field| field.hover(move |style| style.bg(colors.hover)).focus_visible(move |style| style.border_color(colors.text)))
+            // 按下就算，不等放開：用 Enter 開始時，放開 Enter 不能又當成按了一次。
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| toggle(&(), window, cx))
+            .on_a11y_action(accesskit::Action::Click, move |_, window, cx| by_tool(&(), window, cx))
+            // 不能取得焦點的空白處也算，那裡按了焦點不會動。
+            .on_mouse_down_out(cx.listener(|page, _, _, cx| page.stop_recording(cx)))
+            .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if page.is_recording() {
+                    // 錄製時按鍵都被攔截收走，到不了這裡；攔截還沒裝好的那一瞬間才會。
+                    if key == "escape" {
+                        cx.stop_propagation();
+                        page.stop_recording(cx);
+                    }
+                } else if matches!(key, "enter" | "space") && !event.is_held && !event.keystroke.modifiers.modified() {
+                    // 按著不放的重複不算，錄製結束時還按著才不會又開始一次。
+                    cx.stop_propagation();
+                    page.start_recording(window, cx);
+                }
+            }))
+            .children(caps)
+            .children(prompt)
+            .children(escape)
+            .children(empty)
+    }
+
+    /// 快捷鍵的一列：錄製用的欄位與清除，下面是不能用的原因與常駐程式那一邊的狀況。
     fn hotkey_row(&self, group: &Group, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let texts = Texts::current();
         let session = self.session.read(cx);
         let hotkey = session.hotkey(&group.id);
         let (unavailable, unreached) = (session.hotkey_is_unavailable(&group.id), session.hotkeys_unreached());
-        let value = hotkey.map_or_else(|| texts.hotkey_not_set(), |hotkey| hotkey.to_string());
-        let set = Button::new("hotkey-set")
-            .outline()
-            .track_focus(&self.set_hotkey)
-            .label(texts.set_hotkey())
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(PageEvent::HotkeyRequested)));
-        let clear = hotkey.is_some().then(|| {
+        let field = self.hotkey_field(hotkey, cx);
+        let clear = (hotkey.is_some() && !self.is_recording()).then(|| {
             let id = group.id.clone();
-            Button::new("hotkey-clear").outline().label(texts.clear_hotkey()).on_click(cx.listener(move |page, _, window, cx| {
-                page.session.update(cx, |session, cx| session.set_hotkey(&id, None, cx));
-                // 清除後這顆按鈕就不在了，焦點交給旁邊那一顆。
-                page.set_hotkey.focus(window, cx);
-                cx.notify();
-            }))
+            icon_button("hotkey-clear", texts.clear_hotkey(), texts.clear_hotkey(), glyph('\u{E711}')).on_click(cx.listener(
+                move |page, _, window, cx| {
+                    page.session.update(cx, |session, cx| session.set_hotkey(&id, None, cx));
+                    page.hotkey_note = None;
+                    // 清除後這顆按鈕就不在了，焦點交給欄位；只是移過去，不開始錄製。
+                    page.hotkey_focus.focus(window, cx);
+                    cx.notify();
+                },
+            ))
         });
-        let unavailable = unavailable.then(|| {
-            style::readable("hotkey-unavailable", texts.hotkey_unavailable()).text_size(px(12.)).line_height(px(18.)).text_color(cx.theme().danger)
+        let danger = cx.theme().danger;
+        let warning = |id: &'static str, text: String| style::readable(id, text).text_size(px(12.)).line_height(px(18.)).text_color(danger);
+        let refused = self.hotkey_note.as_ref().map(|note| {
+            let text = match note {
+                HotkeyNote::Refused(Refusal::NeedsTwoModifiers) => texts.hotkey_needs_two_modifiers(),
+                HotkeyNote::Refused(Refusal::NeedsCtrlOrAlt) => texts.hotkey_needs_ctrl_or_alt(),
+                HotkeyNote::Refused(Refusal::AltF4) => texts.hotkey_alt_f4(),
+                HotkeyNote::Refused(Refusal::UnsupportedKey) => texts.hotkey_only_these_keys(),
+                HotkeyNote::Refused(Refusal::WinKey) => texts.hotkey_no_win(),
+                HotkeyNote::Refused(Refusal::UsedBy(owner)) => texts.hotkey_used_by(owner),
+                HotkeyNote::CannotRecord => texts.hotkey_cannot_record(),
+            };
+            warning("hotkey-refused", text)
         });
+        let unavailable = unavailable.then(|| warning("hotkey-unavailable", texts.hotkey_unavailable()));
         let unreached = unreached.then(|| style::small_readable("hotkey-unreached", texts.hotkey_not_sent(), cx));
         // 常駐程式沒在執行時快捷鍵沒有作用。
         let needs_auto_start = hotkey.is_some() && !self.auto_start_on;
@@ -604,10 +819,9 @@ impl GroupsPage {
                     .gap_x(px(12.))
                     .gap_y(px(4.))
                     .child(div().flex_none().text_color(cx.theme().muted_foreground).child(texts.hotkey()))
-                    .child(style::readable("hotkey-value", value))
-                    .child(set)
-                    .children(clear),
+                    .child(div().flex().items_center().gap(px(4.)).max_w_full().child(field).children(clear)),
             )
+            .children(refused)
             .children(unavailable)
             .children(unreached)
             .children(auto_start)
