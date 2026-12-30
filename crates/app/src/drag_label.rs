@@ -160,6 +160,8 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taskbarpop_core::language::Language;
+    use taskbarpop_core::layout::Rect;
 
     #[test]
     fn label_never_takes_the_mouse_or_the_focus() {
@@ -177,6 +179,39 @@ mod tests {
         assert_eq!(held, held.clone());
         assert_ne!(held, Held { style: Style::Bare, ..held.clone() });
         assert_ne!(held, Held { icon: icon(), ..held.clone() });
+    }
+
+    #[test]
+    fn labels_for_another_group_stay_on_the_screen_in_every_language() {
+        let (theme, icon) = (Theme { light: false, accent: 0xFF0067C0 }, Icon { image: Bitmap::new(96, 96), pale: false });
+        for (width, height, scale) in [(1920.0, 1080.0, 1.0), (1920.0, 1080.0, 1.5), (1366.0, 768.0, 1.5)] {
+            // 第二個螢幕，原點不在 0。
+            let bounds = Rect { left: -width, top: 100.0, right: 0.0, bottom: 100.0 + height };
+            let screen = Screen { bounds, work: bounds, scale, refresh_ms: 8.33 };
+            let wide = Screen { bounds: Rect { left: -9000.0, ..bounds }, ..screen };
+            let picture = view::carried_icon(&icon, Style::Fan, &screen);
+            for language in Language::ALL {
+                let texts = Texts(language);
+                // 群組名稱最長 40 個字，手寫的設定檔可以更長。
+                for (name, whole) in [("工作與開發".to_string(), true), ("開".repeat(40), false), ("長".repeat(200), false)] {
+                    for text in [texts.move_to_group(&name), texts.already_in_that_group(&name)] {
+                        let words = view::label(&text, language.font(), &theme, &screen);
+                        // 一般的名稱不能截斷：和放在很寬的螢幕上一樣。
+                        assert!(!whole || words == view::label(&text, language.font(), &theme, &wide), "{language:?} {scale}：{text}");
+                        // 工作列的按鈕在螢幕最下面。
+                        for x in [bounds.left, bounds.left + width / 2.0, bounds.right - 1.0] {
+                            for y in [bounds.bottom - 24.0 * scale, bounds.bottom - 1.0] {
+                                let place = place(Point::new(x, y), Some(&picture), &words, &screen);
+                                let (left, top) = ((place.at.0 + place.label.0) as f64, (place.at.1 + place.label.1) as f64);
+                                let (right, bottom) = (left + words.width as f64, top + words.height as f64);
+                                assert!(left >= bounds.left && right <= bounds.right, "{language:?} {scale} {x}：{text}");
+                                assert!(top >= bounds.top && bottom <= bounds.bottom, "{language:?} {scale} {y}：{text}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

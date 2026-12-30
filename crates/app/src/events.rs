@@ -12,6 +12,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::Performance::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::drag::Target;
 use crate::drop_target::Drag;
 use crate::lookup::Plan;
 
@@ -59,6 +60,8 @@ pub enum Event {
     Focus { window: isize, index: usize },
     /// 檔案拖到展開的視窗上。
     Dragged { window: isize, drag: Drag },
+    /// 拿著的第 index 個項目可以拖到哪些群組。
+    Targets { number: u64, index: usize, targets: Vec<Target> },
     Quit,
 }
 

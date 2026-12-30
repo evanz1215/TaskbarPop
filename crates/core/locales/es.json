@@ -209,6 +209,8 @@
   "tooManyFiles": "Demasiados archivos a la vez. Ábrelos por partes.",
   "moveHere": "Mover aquí",
   "putBack": "Devolver a su lugar",
+  "moveToGroup": "Mover a “{group}”",
+  "alreadyInThatGroup": "Ya está en “{group}”",
   "runAsAdmin": "Ejecutar como administrador",
   "alwaysRunAsAdmin": "Ejecutar siempre como administrador",
   "settingsCommand": "Configuración…",

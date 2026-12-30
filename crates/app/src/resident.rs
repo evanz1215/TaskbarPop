@@ -37,7 +37,7 @@ use crate::fan_window::{self, FanWindow, Outcome};
 use crate::lookup::Lookup;
 use crate::rebuild::Rebuilder;
 use crate::tray::{self, Notice, Tray};
-use crate::{cli, menu, save};
+use crate::{cli, drag, menu, save};
 
 // 由點群組啟動時，先讓第一次展開跑完。
 const START_DELAY: Duration = Duration::from_secs(3);
@@ -65,6 +65,15 @@ thread_local! {
 enum Menu {
     Fan { number: u64, index: usize, x: i32, y: i32 },
     Tray { x: i32, y: i32 },
+}
+
+/// 展開的群組換成新內容的原因，決定焦點留在哪裡。
+enum Changed {
+    /// 從桌面拖入：不取得焦點。
+    Added,
+    Reordered { from: usize, to: usize },
+    /// 第 index 個搬到別的群組了。
+    MovedAway { index: usize },
 }
 
 struct Resident {
@@ -372,6 +381,9 @@ impl Resident {
             }
         } else if let Some(i) = self.fan_of(m.window) {
             let outcomes = self.fans[i].message(m.message, m.wparam, m.lparam, MENU_OPEN.get());
+            if let Some(index) = self.fans[i].take_lifted() {
+                self.find_targets(i, index);
+            }
             self.outcomes(i, outcomes);
         }
     }
@@ -458,6 +470,11 @@ impl Resident {
                 if let Some(i) = self.fan_of(HWND(window as *mut _)) {
                     let outcomes = self.fans[i].dragged(drag);
                     self.outcomes(i, outcomes);
+                }
+            }
+            Event::Targets { number, index, targets } => {
+                if let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == number) {
+                    fan.set_targets(index, targets);
                 }
             }
             Event::Quit => self.quit = true,
@@ -656,6 +673,7 @@ impl Resident {
                 }
                 Outcome::Add(paths) => self.add(i, &paths),
                 Outcome::Reorder { from, to } => self.reorder(i, from, to),
+                Outcome::MoveTo { index, group } => self.move_to(i, index, &group),
                 Outcome::Open { name, opener, files } => self.start(move || launcher::open_with(&name, &opener, &files)),
                 Outcome::Menu { index, x, y } => {
                     self.menu = Some(Menu::Fan { number: self.fans[i].number, index, x, y });
@@ -671,7 +689,7 @@ impl Resident {
             Ok(added) => {
                 self.rebuilder.request(&added.before);
                 self.refresh();
-                self.replace(i, added.group, None);
+                self.replace(i, added.group, Changed::Added);
                 if let Some(text) = added.message {
                     self.show(text, Then::Nothing);
                 }
@@ -686,11 +704,37 @@ impl Resident {
     /// 把第 i 個視窗的第 from 個項目移到第 to 個，存成之後馬上換成新的順序；沒有存成就回到原位。
     fn reorder(&mut self, i: usize, from: usize, to: usize) {
         let shown = self.fans[i].fan.shown_group();
-        match save::reorder(&paths::groups_file(), &shown, from, to, &mut self.backup, |error| error_log::write(error)) {
+        let result = save::reorder(&paths::groups_file(), &shown, from, to, &mut self.backup, |error| error_log::write(error));
+        self.dragged(i, result, Changed::Reordered { from, to });
+    }
+
+    /// 在背景查第 i 個視窗的第 index 個項目可以拖到哪些群組的按鈕上。
+    fn find_targets(&self, i: usize, index: usize) {
+        let (number, shown, poster) = (self.fans[i].number, self.fans[i].fan.shown_group(), self.poster.clone());
+        std::thread::spawn(move || {
+            let targets = drag::targets(&paths::groups_file(), &shown, index, taskbar::locate_groups);
+            poster.post(Event::Targets { number, index, targets });
+        });
+    }
+
+    /// 把第 i 個視窗的第 index 個項目搬到另一個群組，存成之後馬上換成剩下的內容；沒有存成就回到原位。
+    fn move_to(&mut self, i: usize, index: usize, group: &str) {
+        let shown = self.fans[i].fan.shown_group();
+        let result = save::move_to(&paths::groups_file(), &shown, index, group, &mut self.backup, |error| error_log::write(error));
+        self.dragged(i, result, Changed::MovedAway { index });
+    }
+
+    /// 拖圖示存檔之後：換成新內容，沒有剩下項目時收合。
+    fn dragged(&mut self, i: usize, result: Result<save::Saved, String>, changed: Changed) {
+        match result {
             Ok(saved) => {
                 self.rebuilder.request(&saved.before);
                 self.refresh();
-                self.replace(i, saved.group, Some((from, to)));
+                if saved.group.items.is_empty() {
+                    self.fans[i].collapse();
+                } else {
+                    self.replace(i, saved.group, changed);
+                }
             }
             Err(text) => {
                 self.fans[i].put_back();
@@ -701,13 +745,15 @@ impl Resident {
     }
 
     /// 第 i 個視窗換成顯示 group；新項目的圖示與執行中的小點在背景查，查好再換上去。
-    /// moved 是排序時從第幾個移到第幾個：原本的焦點留著。None 是從桌面拖入，不取得焦點。
-    fn replace(&mut self, i: usize, group: Group, moved: Option<(usize, usize)>) {
+    /// 排序與搬走之後原本的焦點留著，從桌面拖入時不取得焦點。
+    fn replace(&mut self, i: usize, group: Group, changed: Changed) {
         self.interrupt();
         let number = self.number;
-        let replaced = match moved {
-            Some((from, to)) => self.fans[i].reordered(number, group, from, to, self.poster.clone()),
-            None => self.fans[i].replaced(number, group, self.poster.clone()),
+        let (old, poster) = (&self.fans[i], self.poster.clone());
+        let replaced = match changed {
+            Changed::Added => old.replaced(number, group, poster),
+            Changed::Reordered { from, to } => old.reordered(number, group, from, to, poster),
+            Changed::MovedAway { index } => old.without(number, group, index, poster),
         };
         let mut fan = match replaced {
             Ok(fan) => fan,
@@ -718,7 +764,7 @@ impl Resident {
         };
         // 重讀設定檔時清掉了，這一組的還能用。
         self.lookup.icons.extend(self.fans[i].fan.icons());
-        if moved.is_some() && self.fans[i].is_foreground() {
+        if !matches!(changed, Changed::Added) && self.fans[i].is_foreground() {
             fan.open(self.poster.clone());
         } else {
             fan.open_quietly(self.poster.clone());

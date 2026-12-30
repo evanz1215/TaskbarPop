@@ -698,6 +698,14 @@ impl Texts {
     pub fn put_back(self) -> String {
         self.say("putBack", &[], None)
     }
+    /// 拖圖示到另一個群組的按鈕上：放開就搬過去。
+    pub fn move_to_group(self, group: &str) -> String {
+        self.say("moveToGroup", &[("group", &group)], None)
+    }
+    /// 拖圖示到另一個群組的按鈕上，但是那一組已經有同一個。
+    pub fn already_in_that_group(self, group: &str) -> String {
+        self.say("alreadyInThatGroup", &[("group", &group)], None)
+    }
 
     // 系統管理員身分；第二句也用在設定視窗
     pub fn run_as_admin(self) -> String {

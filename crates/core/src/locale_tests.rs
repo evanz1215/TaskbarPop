@@ -341,3 +341,17 @@ fn drag_labels_name_the_group_and_have_no_full_stop() {
     assert_eq!(seen[..5], ["加入「開發」", "只能放檔案、捷徑或資料夾", "用「記事本」開啟", "移到這裡", "放回原位"]);
     assert_eq!(seen[5..10], ["Add to “開發”", "Only files, shortcuts, and folders", "Open with “記事本”", "Move here", "Put back"]);
 }
+
+#[test]
+fn labels_for_another_group_name_it_and_have_no_full_stop() {
+    let labels = |language| [Texts(language).move_to_group("聊天"), Texts(language).already_in_that_group("聊天")];
+    for language in Language::ALL {
+        let [to, there] = labels(language);
+        assert_ne!(to, there, "{language:?}");
+        for text in [to, there] {
+            assert!(text.contains(&quoted(language, "聊天")) && !text.ends_with(['.', '。']), "{language:?}：{text}");
+        }
+    }
+    assert_eq!(labels(Language::ZhHant), ["移到「聊天」", "「聊天」裡已經有了"]);
+    assert_eq!(labels(Language::En), ["Move to “聊天”", "Already in “聊天”"]);
+}

@@ -209,6 +209,8 @@
   "tooManyFiles": "한 번에 여는 파일이 너무 많습니다. 여러 번에 나누어 여세요.",
   "moveHere": "여기로 이동",
   "putBack": "원래 위치로 되돌리기",
+  "moveToGroup": "“{group}” 그룹으로 이동",
+  "alreadyInThatGroup": "“{group}” 그룹에 이미 있음",
   "runAsAdmin": "관리자 권한으로 실행",
   "alwaysRunAsAdmin": "항상 관리자 권한으로 실행",
   "settingsCommand": "설정…",

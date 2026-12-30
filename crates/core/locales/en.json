@@ -209,6 +209,8 @@
   "tooManyFiles": "Too many files at once. Open them in smaller batches.",
   "moveHere": "Move here",
   "putBack": "Put back",
+  "moveToGroup": "Move to “{group}”",
+  "alreadyInThatGroup": "Already in “{group}”",
   "runAsAdmin": "Run as administrator",
   "alwaysRunAsAdmin": "Always run as administrator",
   "settingsCommand": "Settings…",

@@ -322,6 +322,31 @@ impl GroupDocument {
         true
     }
 
+    /// 把 from 的第 index 個項目搬到 to 的最後面會怎樣，不改任何東西；找不到項目或群組時是 NoGroup。
+    pub fn move_offer(&self, from: &str, index: usize, to: &str) -> AddResult {
+        let items = |group: &str| self.element(group)?.get("items")?.as_array();
+        let (Some(content), Some(there)) = (items(from).and_then(|items| items.get(index)), items(to)) else {
+            return AddResult::NoGroup;
+        };
+        if count_same_as(there, content) > 0 {
+            AddResult::AlreadyThere
+        } else if there.len() >= MAX_ITEMS {
+            AddResult::Full
+        } else {
+            AddResult::Added
+        }
+    }
+
+    /// 把項目原本的內容整個搬到另一個群組的最後面，不認得的屬性也跟著走；結果不是 Added 時不改任何東西。
+    pub fn move_to_group(&mut self, from: &str, index: usize, to: &str) -> AddResult {
+        let result = self.move_offer(from, index, to);
+        if result == AddResult::Added {
+            let content = self.items(from).expect("move_offer checked it").remove(index);
+            self.items(to).expect("move_offer checked it").push(content);
+        }
+        result
+    }
+
     pub fn remove_item(&mut self, group: &str, index: usize) -> Option<RemovedItem> {
         let items = self.items(group).filter(|items| index < items.len())?;
         let content = items.remove(index);
@@ -775,6 +800,50 @@ mod tests {
             assert!(document.move_item("dev", from, to));
             assert!(matches!(document.save_dragged(&mut DayBackup::default()), SaveResult::Saved));
             assert_eq!(text(&temp), serialize(&json::parse_lenient(&file(expected)).unwrap()), "{from} {to}");
+        }
+    }
+
+    #[test]
+    fn item_moves_to_the_end_of_another_group_with_everything_written_in_it() {
+        const FIRST: &str = r#"{ "name": "甲", "appId": "a", "icon": "i.png", "admin": true, "mine": [1, 2.0] }"#;
+        let file = |dev: &str, chat: &str| {
+            format!(r#"{{ "groups": [{{ "id": "dev", "items": [{dev}] }}, {{ "id": "chat", "note": 3.0, "items": [{chat}] }}], "x": 1.0 }}"#)
+        };
+        let (second, there) = (r#"{ "appId": "b" }"#, r#"{ "path": "D:\\c.exe", "note": 1.0 }"#);
+        // 搬完要和手寫的檔案逐字相同；搬走最後一個時群組留著。
+        for (dev, chat, after_dev, after_chat) in [
+            (format!("{FIRST}, {second}"), there.to_string(), second, format!("{there}, {FIRST}")),
+            (FIRST.to_string(), String::new(), "", FIRST.to_string()),
+        ] {
+            let (temp, mut document) = open(&file(&dev, &chat));
+            assert_eq!(document.move_offer("dev", 0, "chat"), AddResult::Added);
+            assert!(matches!(document.save(), SaveResult::Unchanged));
+            assert_eq!(document.move_to_group("dev", 0, "chat"), AddResult::Added);
+            assert!(matches!(document.save(), SaveResult::Saved));
+            assert_eq!(text(&temp), serialize(&json::parse_lenient(&file(after_dev, &after_chat)).unwrap()));
+        }
+    }
+
+    #[test]
+    fn item_does_not_move_to_a_group_that_has_it_or_is_full_or_is_gone() {
+        let many = |count: usize| (0..count).map(|i| format!(r#"{{ "appId": "n{i}" }}"#)).collect::<Vec<_>>().join(",");
+        let path = r#"{ "path": "%SystemRoot%\\c.exe" }"#;
+        let same_path = format!(r#"{{ "path": "{}\\C.EXE" }}"#, std::env::var("SystemRoot").unwrap().replace('\\', "\\\\"));
+        let app = r#"{ "appId": "a" }"#;
+        for (item, chat, to, expected) in [
+            (app, r#"{ "name": "別的名稱", "appId": "A" }"#.to_string(), "chat", AddResult::AlreadyThere),
+            (path, same_path, "chat", AddResult::AlreadyThere),
+            (app, many(12), "chat", AddResult::Full),
+            (app, many(11), "gone", AddResult::NoGroup),
+            (app, many(11), "dev", AddResult::AlreadyThere),
+        ] {
+            let content = format!(r#"{{ "groups": [{{ "id": "dev", "items": [{item}] }}, {{ "id": "chat", "items": [{chat}] }}] }}"#);
+            let (temp, mut document) = open(&content);
+            assert_eq!(document.errors, [""; 0]);
+            assert_eq!((document.move_offer("dev", 0, to), document.move_to_group("dev", 0, to)), (expected, expected), "{chat}");
+            assert_eq!(document.move_to_group("dev", 1, "chat"), AddResult::NoGroup, "沒有第 2 個項目");
+            assert!(matches!(document.save(), SaveResult::Unchanged));
+            assert_eq!(text(&temp), content);
         }
     }
 

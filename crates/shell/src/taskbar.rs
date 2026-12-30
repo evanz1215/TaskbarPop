@@ -18,6 +18,11 @@ use crate::{screens, shortcuts};
 const LOCATE_TIMEOUT: Duration = Duration::from_millis(400);
 /// 沒有人在等畫面，可以比展開時多等一點，剛啟動時才不會常常查不到。
 pub const PIN_TIMEOUT: Duration = Duration::from_secs(2);
+/// UI Automation 偶爾會回 E_FAIL，兩個查詢同時進行時特別容易，再查一次就好。
+const ATTEMPTS: usize = 5;
+const RETRY_PAUSE: Duration = Duration::from_millis(20);
+/// Windows 11 的按鈕識別碼是這個加上 AppUserModelID。
+const WINDOWS_11_PREFIX: &str = "Appid: ";
 const TASKBARS: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +78,25 @@ fn pin_state_from(timeout: Duration, search: impl FnOnce() -> io::Result<Search>
     }
 }
 
+/// 這些群組在工作列上看得到的按鈕，一次查完；沒有釘選、捲到看不見、逾時或出錯的都沒有。
+pub fn locate_groups(groups: &[String]) -> Vec<(String, Rect)> {
+    locate_groups_from(LOCATE_TIMEOUT, groups, find_all_buttons)
+}
+
+/// search 收到的與回傳的都是 AppUserModelID。
+fn locate_groups_from(
+    timeout: Duration, groups: &[String], search: impl FnOnce(&[String]) -> io::Result<Vec<(String, Rect)>> + Send + 'static,
+) -> Vec<(String, Rect)> {
+    if groups.is_empty() {
+        return Vec::new();
+    }
+    let ids: Vec<String> = groups.iter().map(|group| shortcuts::app_id_for(group)).collect();
+    let wanted = ids.clone();
+    let found = within(timeout, move || search(&wanted)).and_then(Result::ok).unwrap_or_default();
+    let visible = found.into_iter().filter(|(_, button)| button.right > button.left && button.bottom > button.top);
+    visible.filter_map(|(id, button)| Some((groups[ids.iter().position(|own| *own == id)?].clone(), button))).collect()
+}
+
 /// 跨程序查詢可能一直沒有回應，所以在別的執行緒做，時間到了就不等它。
 fn within<T: Send + 'static>(timeout: Duration, run: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (sender, receiver) = channel();
@@ -84,33 +108,88 @@ fn within<T: Send + 'static>(timeout: Duration, run: impl FnOnce() -> T + Send +
 }
 
 pub fn find_buttons(app_id: &str) -> io::Result<Search> {
-    let find = || unsafe {
-        let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+    let (taskbars, buttons) = retrying(|buttons| {
+        let automation = automation()?;
+        visit_buttons(&automation, &is_button_of(&automation, app_id)?, |_, area| {
+            buttons.push(area);
+            Ok(())
+        })
+    })?;
+    Ok(Search { taskbars, buttons })
+}
+
+/// 同 find_buttons，一次找很多個；每個按鈕連同它的 AppUserModelID。
+fn find_all_buttons(app_ids: &[String]) -> io::Result<Vec<(String, Rect)>> {
+    let Some((first, others)) = app_ids.split_first() else { return Ok(Vec::new()) };
+    let (_, buttons) = retrying(|buttons| {
+        let automation = automation()?;
+        let mut condition = is_button_of(&automation, first)?;
+        for app_id in others {
+            condition = unsafe { automation.CreateOrCondition(&condition, &is_button_of(&automation, app_id)?) }?;
+        }
+        visit_buttons(&automation, &condition, |button, area| {
+            let id = String::from_utf16_lossy(&unsafe { button.CurrentAutomationId() }?);
+            buttons.push((id.strip_prefix(WINDOWS_11_PREFIX).unwrap_or(&id).to_string(), area));
+            Ok(())
+        })
+    })?;
+    Ok(buttons)
+}
+
+/// 出錯就停一下再查，最多 ATTEMPTS 次。search 把按鈕放進收到的清單，每次都是空的，不會混入上一次查到一半的。
+fn retrying<B, T>(mut search: impl FnMut(&mut Vec<B>) -> windows_core::Result<T>) -> io::Result<(T, Vec<B>)> {
+    let mut attempt = 1;
+    loop {
+        let mut buttons = Vec::new();
+        match search(&mut buttons) {
+            Ok(found) => return Ok((found, buttons)),
+            Err(error) if attempt == ATTEMPTS => return Err(to_io(error)),
+            Err(_) => std::thread::sleep(RETRY_PAUSE),
+        }
+        attempt += 1;
+    }
+}
+
+fn automation() -> windows_core::Result<IUIAutomation> {
+    unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+}
+
+fn is_button_of(automation: &IUIAutomation, app_id: &str) -> windows_core::Result<IUIAutomationCondition> {
+    unsafe {
         let is = |property, value: &str| automation.CreatePropertyCondition(property, &VARIANT::from(BSTR::from(value)));
         let windows11 = automation.CreateAndCondition(
             &is(UIA_ClassNamePropertyId, "Taskbar.TaskListButtonAutomationPeer")?,
-            &is(UIA_AutomationIdPropertyId, &format!("Appid: {app_id}"))?,
+            &is(UIA_AutomationIdPropertyId, &format!("{WINDOWS_11_PREFIX}{app_id}"))?,
         )?;
         // Windows 10 的按鈕直接用 AppUserModelID 當識別碼。
         let button = automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ButtonControlTypeId.0))?;
         let windows10 = automation.CreateAndCondition(&button, &is(UIA_AutomationIdPropertyId, app_id)?)?;
-        let condition = automation.CreateOrCondition(&windows11, &windows10)?;
-        let mut search = Search::default();
-        for class in TASKBARS {
-            let class = HSTRING::from(class);
-            let mut taskbar = None;
-            while let Ok(found) = FindWindowExW(None, taskbar, &class, PCWSTR::null()) {
-                taskbar = Some(found);
-                search.taskbars += 1;
-                let buttons = automation.ElementFromHandle(found)?.FindAll(TreeScope_Descendants, &condition)?;
+        automation.CreateOrCondition(&windows11, &windows10)
+    }
+}
+
+/// 對每條工作列上符合的按鈕呼叫 each，回傳有幾條工作列。
+fn visit_buttons(
+    automation: &IUIAutomation, condition: &IUIAutomationCondition,
+    mut each: impl FnMut(&IUIAutomationElement, Rect) -> windows_core::Result<()>,
+) -> windows_core::Result<usize> {
+    let mut taskbars = 0;
+    for class in TASKBARS {
+        let class = HSTRING::from(class);
+        let mut taskbar = None;
+        while let Ok(found) = unsafe { FindWindowExW(None, taskbar, &class, PCWSTR::null()) } {
+            taskbar = Some(found);
+            taskbars += 1;
+            unsafe {
+                let buttons = automation.ElementFromHandle(found)?.FindAll(TreeScope_Descendants, condition)?;
                 for i in 0..buttons.Length()? {
-                    search.buttons.push(screens::rect(buttons.GetElement(i)?.CurrentBoundingRectangle()?));
+                    let button = buttons.GetElement(i)?;
+                    each(&button, screens::rect(button.CurrentBoundingRectangle()?))?;
                 }
             }
         }
-        Ok(search)
-    };
-    find().map_err(to_io)
+    }
+    Ok(taskbars)
 }
 
 #[cfg(test)]
@@ -169,6 +248,68 @@ mod tests {
         };
         let late = locate_from(Duration::from_millis(50), slow, cursor, screen, |_, screen| Anchor::from_screen(screen));
         assert_eq!(late, centre);
+    }
+
+    #[test]
+    fn only_buttons_that_can_be_seen_are_places_to_drop() {
+        let groups = ["dev", "chat", "gone"].map(String::from);
+        let at = |left: f64| Rect { left, top: 1034.0, right: left + 44.0, bottom: 1078.0 };
+        let hidden = Rect { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+        let found = [("chat", at(100.0)), ("dev", hidden), ("chat", at(2020.0)), ("dev", at(300.0)), ("別的", at(400.0))];
+        let search = move |ids: &[String]| {
+            assert_eq!(ids, ["dev", "chat", "gone"].map(shortcuts::app_id_for));
+            Ok(found.map(|(group, area)| (shortcuts::app_id_for(group), area)).to_vec())
+        };
+        let expected = [("chat", at(100.0)), ("chat", at(2020.0)), ("dev", at(300.0))].map(|(group, area)| (group.to_string(), area));
+        assert_eq!(locate_groups_from(LONG, &groups, search), expected);
+        assert_eq!(locate_groups_from(LONG, &groups, |_| Err(io::Error::other("x"))), []);
+        assert_eq!(locate_groups_from(LONG, &[], |_| panic!("沒有要查的")), []);
+        let slow = move |_: &[String]| {
+            std::thread::sleep(Duration::from_secs(1));
+            Ok(vec![(shortcuts::app_id_for("dev"), at(0.0))])
+        };
+        assert_eq!(locate_groups_from(Duration::from_millis(50), &groups, slow), []);
+    }
+
+    /// 前 failures 次各放進一個按鈕之後才失敗，之後放進兩個並成功；回傳結果與查了幾次。
+    fn search_failing(failures: usize) -> (io::Result<(usize, Vec<usize>)>, usize) {
+        let mut calls = 0;
+        let result = retrying(|buttons| {
+            calls += 1;
+            buttons.push(calls * 10);
+            if calls <= failures {
+                return Err(windows::Win32::Foundation::E_FAIL.into());
+            }
+            buttons.push(calls * 10 + 1);
+            Ok(2)
+        });
+        (result, calls)
+    }
+
+    #[test]
+    fn failed_search_is_tried_again_from_an_empty_list() {
+        let (result, calls) = search_failing(0);
+        assert_eq!((result.unwrap(), calls), ((2, vec![10, 11]), 1));
+        let (result, calls) = search_failing(2);
+        assert_eq!((result.unwrap(), calls), ((2, vec![30, 31]), 3));
+        let (result, calls) = search_failing(4);
+        assert_eq!((result.unwrap(), calls), ((2, vec![50, 51]), 5));
+    }
+
+    #[test]
+    fn search_that_keeps_failing_reports_the_error_after_five_tries() {
+        let start = std::time::Instant::now();
+        let (result, calls) = search_failing(usize::MAX);
+        assert_eq!(calls, 5);
+        assert_eq!(result.unwrap_err().raw_os_error(), Some(-2147467259));
+        // 中間停了四次。
+        assert!(start.elapsed() >= Duration::from_millis(80));
+    }
+
+    #[test]
+    fn several_groups_that_were_never_pinned_have_no_buttons() {
+        let ids = ["A", "B", "C"].map(|name| format!("TaskbarPop.Tests.NeverPinned{name}"));
+        assert_eq!(within(LONG, move || find_all_buttons(&ids)).unwrap().unwrap(), []);
     }
 
     #[test]

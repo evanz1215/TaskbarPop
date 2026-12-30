@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::automation::{self, Automation};
-use crate::drag::{self, ItemDrag};
+use crate::drag::{self, ItemDrag, Target};
 use crate::drag_label::{Held, Said};
 use crate::drop_target::{Drag, Landing, Registration, Spot, Spots};
 use crate::events::Poster;
@@ -105,6 +105,8 @@ pub enum Outcome {
     Add(Vec<String>),
     /// 把第 from 個項目移到第 to 個。沒有存成時要呼叫 put_back。
     Reorder { from: usize, to: usize },
+    /// 把第 index 個項目搬到群組 group 的最後面。沒有存成時要呼叫 put_back。
+    MoveTo { index: usize, group: String },
     /// 用這個 App 開啟這些檔案；name 是它的名稱。
     Open { name: String, opener: Opener, files: Vec<String> },
 }
@@ -126,7 +128,7 @@ pub struct FanWindow {
     /// 顯示之後才登記；登記不了就只是不能拖進來。
     drops: Option<Registration>,
     leave: LeaveWatch,
-    /// 按下左鍵之後：點選，或拖圖示排順序。
+    /// 按下左鍵之後：點選，或拖圖示排順序與搬到另一個群組。
     drag: ItemDrag,
     /// Esc 現在的狀態；沒有拿到焦點時也要能取消拖曳。
     escape: fn() -> i16,
@@ -261,6 +263,29 @@ impl FanWindow {
         new.fan.keep_focus(&self.fan, from, to);
         new.draw();
         Ok(new)
+    }
+
+    /// 同 replaced，group 是搬走第 index 個之後的內容；焦點在搬走的那個時，換到補上來的項目。
+    pub fn without(&self, number: u64, group: Group, index: usize, poster: Poster) -> std::io::Result<Self> {
+        let mut new = self.replaced(number, group, poster)?;
+        let (view, last) = (&self.fan.view, new.fan.view.len().saturating_sub(1));
+        let focused = view.focused().map(|focused| if focused > index { focused - 1 } else { focused.min(last) });
+        new.fan.view.focus(focused);
+        new.fan.view.set_keyboard(view.keyboard());
+        new.draw();
+        Ok(new)
+    }
+
+    /// 剛拿起第幾個項目，要去查它可以拖到哪些群組；每次拿起只回報一次。
+    pub fn take_lifted(&mut self) -> Option<usize> {
+        self.drag.take_lifted()
+    }
+
+    /// 第 index 個項目可以拖到的群組查好了；已經放開時不理會。
+    pub fn set_targets(&mut self, index: usize, targets: Vec<Target>) {
+        if self.drag.set_targets(index, targets) {
+            self.make_room();
+        }
     }
 
     pub fn is_foreground(&self) -> bool {
@@ -535,21 +560,30 @@ impl FanWindow {
         Some(Vec::new())
     }
 
-    /// 拿著的圖示跟到這裡，其他的讓位；拖到整組外面時回到原位。
+    /// 拿著的圖示跟到這裡，其他的讓位；拖到整組外面或另一個群組的按鈕上時回到原位。
     fn carry(&mut self, (x, y): (i32, i32)) {
         let Some(index) = self.drag.carrying().map(|carrying| carrying.index) else { return };
         let to = self.fan.view.slot_at(x as f64, y as f64).unwrap_or(index);
         let pixels = self.fan.frame.pixels;
         self.drag.carry(to, (pixels.x + x, pixels.y + y));
-        self.fan.view.make_room(to, crate::events::now());
-        self.dirty = true;
+        self.make_room();
     }
 
-    /// 放開了：位置有變才要存檔。存檔期間畫面維持讓位後的樣子，換成新內容時才不會跳動。
+    fn make_room(&mut self) {
+        if let Some(carrying) = self.drag.carrying() {
+            self.fan.view.make_room(carrying.to, crate::events::now());
+            self.dirty = true;
+        }
+    }
+
+    /// 放開了：位置有變，或在收得下的群組按鈕上，才要存檔。存檔期間畫面維持讓位後的樣子，換成新內容時才不會跳動。
     fn put_down(&mut self) -> Vec<Outcome> {
         let Some(carrying) = self.drag.finish() else { return Vec::new() };
         self.release_mouse();
         self.leave.restart();
+        if let Some(target) = carrying.target().filter(|target| target.accepts) {
+            return vec![Outcome::MoveTo { index: carrying.index, group: target.group.clone() }];
+        }
         if carrying.to == carrying.index {
             self.put_back();
             return Vec::new();
@@ -1743,6 +1777,104 @@ mod tests {
         assert_eq!(SHOWN.take(), [Some(SW_SHOW), None]);
         with_fakes(window.replaced(3, saved.group.clone(), poster()).unwrap()).open_quietly(poster());
         assert_eq!(SHOWN.take(), [Some(SW_SHOWNOACTIVATE)]);
+    }
+
+    /// 「開發」有 names 這些 App，「聊天」有 chat 這些；甲帶著不認得的屬性。
+    fn two_groups(names: &[&str], chat: &[&str]) -> String {
+        let item = |name: &&str| {
+            let more = if *name == "甲" { r#","icon":"i.png","admin":true,"mine":2.0"# } else { "" };
+            format!(r#"{{"name":"{name}","appId":"{name}"{more}}}"#)
+        };
+        let items = |names: &[&str]| names.iter().map(item).collect::<Vec<_>>().join(",");
+        format!(r#"{{"groups":[{{"id":"dev","name":"開發","items":[{}]}},{{"id":"chat","name":"聊天","items":[{}]}}]}}"#, items(names), items(chat))
+    }
+
+    /// 展開的視窗下方、工作列上的按鈕，與按鈕的中心在視窗裡的像素。
+    fn chat_button(window: &FanWindow) -> (Rect, (i32, i32)) {
+        let pixels = window.fan.frame.pixels;
+        let (x, y) = (pixels.width / 2 + 200, pixels.height + 24);
+        let (left, top) = ((pixels.x + x - 20) as f64, (pixels.y + y - 20) as f64);
+        (Rect { left, top, right: left + 40.0, bottom: top + 40.0 }, (x, y))
+    }
+
+    /// 拿起第 index 個，查好落點；按鈕的位置是假的，found 是有沒有查到。
+    fn lift_and_find(window: &mut FanWindow, groups: &std::path::Path, index: usize, found: bool) -> (i32, i32) {
+        let (button, at) = chat_button(window);
+        carry_to(window, index, FAR);
+        assert_eq!((window.take_lifted(), window.take_lifted()), (Some(index), None));
+        let locate = |ids: &[String]| {
+            assert_eq!(ids, ["chat"]);
+            if found { vec![("chat".to_string(), button)] } else { Vec::new() }
+        };
+        let targets = drag::targets(groups, &window.fan.shown_group(), index, locate);
+        window.set_targets(index, targets);
+        at
+    }
+
+    #[test]
+    fn icon_dropped_on_the_button_of_another_group_moves_there() {
+        let log = |error: &std::io::Error| panic!("{error}");
+        for (names, focused, after) in [(&["甲", "乙", "丙"][..], 2, Some(1)), (&["甲", "乙"], 0, Some(0)), (&["甲"], 0, None)] {
+            let temp = TempFolder::new();
+            let groups = temp.file("groups.json");
+            std::fs::write(&groups, two_groups(names, &["丁"])).unwrap();
+            let mut window = with_fakes(window_of(GroupDocument::load(&groups).group("dev").unwrap(), Settings::default()));
+            window.fan.view.focus(Some(focused));
+            let at = lift_and_find(&mut window, &groups, 0, true);
+            assert_eq!(window.said().unwrap().text, PUT_BACK);
+            mouse(&mut window, WM_MOUSEMOVE, at);
+            assert_eq!(window.said().unwrap().text, "移到「聊天」");
+            let outcomes = mouse(&mut window, WM_LBUTTONUP, at);
+            assert_eq!(outcomes, [Outcome::MoveTo { index: 0, group: "chat".into() }]);
+            assert_eq!((window.said(), window.fan.is_closing()), (None, false));
+
+            let saved = save::move_to(&groups, &window.fan.shown_group(), 0, "chat", &mut DayBackup::default(), log).unwrap();
+            // 和照新的樣子手寫的相同，不認得的屬性也是。
+            let value = |text: &str| taskbarpop_core::json::parse_lenient(text).unwrap().to_pretty();
+            assert_eq!(value(&std::fs::read_to_string(&groups).unwrap()), value(&two_groups(&names[1..], &["丁", "甲"])));
+            assert_eq!(saved.group.items.len(), names.len() - 1);
+            let Some(after) = after else { continue };
+            let new = window.without(2, saved.group.clone(), 0, Poster::new(channel().0, HWND::default())).unwrap();
+            assert_eq!((&new.fan.group, new.fan.phase(), new.fan.view.focused()), (&saved.group, Phase::Open, Some(after)));
+        }
+    }
+
+    #[test]
+    fn icon_goes_back_when_the_other_group_cannot_take_it_or_has_no_button() {
+        let full: Vec<String> = (0..12).map(|i| format!("n{i}")).collect();
+        let full: Vec<&str> = full.iter().map(String::as_str).collect();
+        for (chat, found, text) in [
+            (&["甲"][..], true, "「聊天」裡已經有了"),
+            (&full, true, "已經放滿 12 個"),
+            (&["丁"], false, PUT_BACK),
+        ] {
+            let temp = TempFolder::new();
+            let (groups, content) = (temp.file("groups.json"), two_groups(&["甲", "乙"], chat));
+            std::fs::write(&groups, &content).unwrap();
+            let mut window = with_fakes(window_of(GroupDocument::load(&groups).group("dev").unwrap(), Settings::default()));
+            let at = lift_and_find(&mut window, &groups, 0, found);
+            mouse(&mut window, WM_MOUSEMOVE, at);
+            assert_eq!(window.said().unwrap().text, text);
+            assert_eq!(mouse(&mut window, WM_LBUTTONUP, at), [], "{text}");
+            assert_eq!((window.said(), window.fan.is_closing(), places(&window)), (None, false, vec![Some(0), Some(1)]), "{text}");
+            assert_eq!(std::fs::read_to_string(&groups).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn escape_over_the_button_of_another_group_cancels_and_late_results_are_ignored() {
+        let temp = TempFolder::new();
+        let groups = temp.file("groups.json");
+        std::fs::write(&groups, two_groups(&["甲", "乙"], &["丁"])).unwrap();
+        let mut window = with_fakes(window_of(GroupDocument::load(&groups).group("dev").unwrap(), Settings::default()));
+        let at = lift_and_find(&mut window, &groups, 0, true);
+        mouse(&mut window, WM_MOUSEMOVE, at);
+        ESCAPE.set(DOWN);
+        assert_eq!(window.poll_at(Foreground::Other, false, 1.0), []);
+        let (button, _) = chat_button(&window);
+        window.set_targets(0, drag::targets(&groups, &window.fan.shown_group(), 0, |_| vec![("chat".into(), button)]));
+        assert_eq!((window.said(), mouse(&mut window, WM_LBUTTONUP, at)), (None, vec![]));
+        assert_eq!(places(&window), [Some(0), Some(1)]);
     }
 
     #[test]

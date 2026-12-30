@@ -209,6 +209,8 @@
   "tooManyFiles": "一次放的文件太多，请分批打开。",
   "moveHere": "移到这里",
   "putBack": "放回原位",
+  "moveToGroup": "移到“{group}”",
+  "alreadyInThatGroup": "“{group}”里已经有了",
   "runAsAdmin": "以管理员身份运行",
   "alwaysRunAsAdmin": "始终以管理员身份运行",
   "settingsCommand": "设置…",

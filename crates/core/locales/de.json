@@ -209,6 +209,8 @@
   "tooManyFiles": "Zu viele Dateien auf einmal. Öffnen Sie sie nach und nach.",
   "moveHere": "Hierher verschieben",
   "putBack": "An den alten Platz zurücklegen",
+  "moveToGroup": "In „{group}“ verschieben",
+  "alreadyInThatGroup": "Bereits in „{group}“",
   "runAsAdmin": "Als Administrator ausführen",
   "alwaysRunAsAdmin": "Immer als Administrator ausführen",
   "settingsCommand": "Einstellungen…",

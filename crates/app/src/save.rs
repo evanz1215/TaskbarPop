@@ -4,7 +4,8 @@ use std::path::Path;
 
 use taskbarpop_core::backups::DayBackup;
 use taskbarpop_core::config::{Group, Item};
-use taskbarpop_core::document::{GroupDocument, SaveResult};
+use taskbarpop_core::document::{AddResult, GroupDocument, SaveResult};
+use taskbarpop_core::layout::MAX_ITEMS;
 use taskbarpop_core::settings::{self, Change, Style};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{dropped, paths, safe_file};
@@ -59,7 +60,7 @@ pub fn add(
     file: &Path, shown: &Group, paths: &[String], backup: &mut DayBackup, log: impl Fn(&std::io::Error),
 ) -> Result<Saved, String> {
     let items: Vec<Item> = paths.iter().map(|path| dropped::to_item(path)).collect();
-    change(file, shown, backup, log, |document| dropped::add(document, &shown.id, &items))
+    change(file, shown, backup, log, |document| Ok(dropped::add(document, &shown.id, &items)))
 }
 
 /// 把群組的第 from 個項目移到第 to 個，其他和 add 相同。
@@ -68,14 +69,31 @@ pub fn reorder(
 ) -> Result<Saved, String> {
     change(file, shown, backup, log, |document| {
         document.move_item(&shown.id, from, to);
-        None
+        Ok(None)
     })
 }
 
-/// 重新載入，確認群組和畫面上的相同，用 edit 改了再存；edit 回傳要告訴使用者的話。
+/// 把群組的第 index 個項目搬到群組 to 的最後面，兩組在同一次存檔裡改；其他和 add 相同。
+pub fn move_to(
+    file: &Path, shown: &Group, index: usize, to: &str, backup: &mut DayBackup, log: impl Fn(&std::io::Error),
+) -> Result<Saved, String> {
+    change(file, shown, backup, log, |document| {
+        let name = document.group(to).map(|group| group.name).unwrap_or_default();
+        let texts = Texts::current();
+        // 拖曳途中那一組可能在別處改過，所以存檔前再看一次。
+        match document.move_to_group(&shown.id, index, to) {
+            AddResult::Added => Ok(None),
+            AddResult::AlreadyThere => Err(texts.already_in_that_group(&name)),
+            AddResult::Full => Err(texts.group_is_full(MAX_ITEMS as i32)),
+            AddResult::NoGroup => Err(texts.changed_elsewhere()),
+        }
+    })
+}
+
+/// 重新載入，確認群組和畫面上的相同，用 edit 改了再存；edit 回傳要告訴使用者的話，Err 是不存的原因。
 fn change(
     file: &Path, shown: &Group, backup: &mut DayBackup, log: impl Fn(&std::io::Error),
-    edit: impl FnOnce(&mut GroupDocument) -> Option<String>,
+    edit: impl FnOnce(&mut GroupDocument) -> Result<Option<String>, String>,
 ) -> Result<Saved, String> {
     let mut document = GroupDocument::load(file);
     let texts = Texts::reload();
@@ -89,7 +107,7 @@ fn change(
     if !groups.contains(shown) {
         return Err(texts.changed_elsewhere());
     }
-    let message = edit(&mut document);
+    let message = edit(&mut document)?;
     match document.save_dragged(backup) {
         SaveResult::Saved | SaveResult::Unchanged => {
             let group = document.group(&shown.id).unwrap_or_else(|| shown.clone());
@@ -237,6 +255,51 @@ mod tests {
         let result = reorder(&file, &shown, 0, 2, &mut backup, no_log);
         assert_eq!(result, Err("設定檔在別處改過，已重新載入，剛才的改動沒有存。".into()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    }
+
+    #[test]
+    fn moving_to_another_group_changes_both_in_one_save() {
+        let temp = TempFolder::new();
+        let (file, shown) = file_with(&temp, 2);
+        let (mut backup, original) = (DayBackup::default(), std::fs::read(&file).unwrap());
+        let before = Content::of(GroupDocument::load(&file).groups().iter());
+        let saved = move_to(&file, &shown, 0, "other", &mut backup, no_log).unwrap();
+        assert_eq!((&saved.group.items[..], &saved.message, &saved.before), (&shown.items[1..], &None, &before));
+        let document = GroupDocument::load(&file);
+        assert_eq!(document.group("dev"), Some(saved.group.clone()));
+        assert_eq!(document.group("other").unwrap().items, [Item::app("B", "B"), shown.items[0].clone()]);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.matches("1.0").count() == 2 && text.contains(r#""mine""#) && text.contains("2.0"), "{text}");
+        assert_eq!(std::fs::read(temp.file("backups/groups-original.json")).unwrap(), original);
+
+        // 搬走最後一個：群組留在檔案裡，沒有項目。
+        let saved = move_to(&file, &saved.group, 0, "other", &mut backup, no_log).unwrap();
+        assert_eq!((saved.group.id.as_str(), saved.group.items.len()), ("dev", 0));
+        let ids: Vec<(String, usize)> = GroupDocument::load(&file).groups().into_iter().map(|group| (group.id, group.items.len())).collect();
+        assert_eq!(ids, [("dev".to_string(), 0), ("other".to_string(), 3)]);
+    }
+
+    #[test]
+    fn moving_is_refused_without_writing_when_the_other_group_cannot_take_it() {
+        let full: Vec<String> = (0..12).map(|i| format!(r#"{{ "appId": "n{i}" }}"#)).collect();
+        for (items, to, expected) in [
+            (r#"{ "appId": "a0" }"#, "other", "「other」裡已經有了"),
+            (&full.join(","), "other", "已經放滿 12 個"),
+            (r#"{ "appId": "B" }"#, "gone", "設定檔在別處改過，已重新載入，剛才的改動沒有存。"),
+        ] {
+            let temp = TempFolder::new();
+            let (file, shown) = file_with(&temp, 2);
+            let text = std::fs::read_to_string(&file).unwrap().replace(r#"{ "appId": "B" }"#, items);
+            std::fs::write(&file, &text).unwrap();
+            assert_eq!(move_to(&file, &shown, 0, to, &mut DayBackup::default(), no_log), Err(expected.into()));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+            assert!(!temp.file("backups").exists());
+            // 畫面上的已經是舊的，也不寫。
+            let old = Group { name: "舊的".into(), ..shown };
+            let result = move_to(&file, &old, 0, "other", &mut DayBackup::default(), no_log);
+            assert_eq!(result, Err("設定檔在別處改過，已重新載入，剛才的改動沒有存。".into()));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
     }
 
     #[test]
