@@ -160,14 +160,14 @@ Anordnung, Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine g
 
 ## Größe und Ressourcen
 
-| Wert | Messung (Version 2.4.0) |
+| Wert | Messung (Version 2.5.0) |
 |---|---|
-| Arbeitsspeicher im Hintergrund | 10,5 MB in der Spalte „Arbeitsspeicher“ des Task-Managers (13,7 MB private Bytes) |
+| Arbeitsspeicher im Hintergrund | 10,6 MB in der Spalte „Arbeitsspeicher“ des Task-Managers (14,0 MB private Bytes) |
 | CPU im Leerlauf | 0 % (0 ms Prozessorzeit in 60 Sekunden) |
-| Installationsprogramm | 7,1 MB |
-| Installiert | 27,7 MB einschließlich Deinstallationsprogramm |
+| Installationsprogramm | 7,2 MB |
+| Installiert | 28,3 MB einschließlich Deinstallationsprogramm |
 
-Gemessen mit Version 2.4.0 nach 1 Stunde im Hintergrund, unter Windows 11 26H2 (Build 26300.10251) mit einem Intel Core i9-10900KF und 64 GB Arbeitsspeicher. Auf Ihrem PC können die Werte abweichen. Das Einstellungsfenster ist ein eigenes Programm, das nur läuft, solange es geöffnet ist, und wird deshalb nicht mitgezählt. Um auf Ihrem PC zu messen, führen Sie `pwsh scripts\measure.ps1` aus dem Quellcode aus.
+Gemessen mit Version 2.5.0 nach 6 Minuten im Hintergrund, unter Windows 11 26H2 (Build 26300.10251) mit einem Intel Core i9-10900KF und 64 GB Arbeitsspeicher. Auf Ihrem PC können die Werte abweichen. Das Einstellungsfenster ist ein eigenes Programm, das nur läuft, solange es geöffnet ist, und wird deshalb nicht mitgezählt. Um auf Ihrem PC zu messen, führen Sie `pwsh scripts\measure.ps1` aus dem Quellcode aus.
 
 ## Vergleich mit anderen Tools
 
