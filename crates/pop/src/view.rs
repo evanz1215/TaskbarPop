@@ -858,22 +858,32 @@ pub(crate) mod tests {
 
     #[test]
     fn names_follow_the_item_up_and_down_only_in_the_arc() {
+        let mut odd = [false; 2];
         for (kind, index) in [(LayoutKind::Arc, 0), (LayoutKind::Arc, 2), (LayoutKind::Grid, 0), (LayoutKind::Grid, 4)] {
-            let mut view = row(5, &frame_of(kind, 5, 1280.0, 48.0, 1.0));
-            view.hover(Some(index), 0.0);
-            let (left, top, _, height) = view.tags()[0].unwrap();
-            let center = view.frame.centers[index];
-            // 弧形在自己的項目上方 4，格狀在整組的底板上方 4。
-            let expected = if kind == LayoutKind::Arc { center.y - 33.0 } else { view.frame.highest() - 37.0 };
-            assert_eq!(top + height, expected, "{kind:?} {index}");
-            view.pose_opening(0.12);
-            let pose = view.poses[index];
-            assert!(pose.y > 1.0);
-            let moved = view.tags()[0].unwrap();
-            assert!((moved.0 - left - pose.x).abs() <= 0.5);
-            let down = if kind == LayoutKind::Arc { pose.y } else { 0.0 };
-            assert!((moved.1 - top - down).abs() <= if down == 0.0 { 0.0 } else { 0.5 }, "{kind:?} {index}");
+            // 每台電腦的字寬不同，多試幾個名稱，寬度是奇數與偶數都要測到。
+            for name in ["App", "Apps", "Apple", "Mail", "Music", "Notes", "iii", "iiii", "WWW", "WWWW"] {
+                let mut view = row(5, &frame_of(kind, 5, 1280.0, 48.0, 1.0));
+                view.sprites[index].name = name.into();
+                view.hover(Some(index), 0.0);
+                let (left, top, width, height) = view.tags()[0].unwrap();
+                odd[width as usize % 2] = true;
+                let center = view.frame.centers[index];
+                // 弧形在自己的項目上方 4，格狀在整組的底板上方 4。
+                let expected = if kind == LayoutKind::Arc { center.y - 33.0 } else { view.frame.highest() - 37.0 };
+                assert_eq!(top + height, expected, "{kind:?} {index} {name}");
+                view.pose_opening(0.12);
+                let pose = view.poses[index];
+                assert!(pose.y > 1.0);
+                let moved = view.tags()[0].unwrap();
+                // 位置會對齊像素，所以和對齊之前的位置比；不能拿兩個對齊過的相減，誤差會加倍。
+                let free = (center.x - width / 2.0).clamp(0.0, view.frame.width() - width);
+                assert!((left - free).abs() <= 0.5, "{kind:?} {index} {name}: {left} != {free}");
+                assert!((moved.0 - free - pose.x).abs() <= 0.5, "{kind:?} {index} {name}: {}", moved.0);
+                let down = if kind == LayoutKind::Arc { pose.y } else { 0.0 };
+                assert!((moved.1 - top - down).abs() <= if down == 0.0 { 0.0 } else { 0.5 }, "{kind:?} {index} {name}");
+            }
         }
+        assert_eq!(odd, [true; 2]);
     }
 
     /// 從 from 移動一次之後焦點在哪裡；序號從 0 起算。
