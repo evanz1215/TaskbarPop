@@ -160,14 +160,14 @@ La disposición, el estilo, la animación, el tema, el idioma, lo que ocurre al 
 
 ## Tamaño y recursos
 
-| Elemento | Medición (versión 2.4.0) |
+| Elemento | Medición (versión 2.5.0) |
 |---|---|
-| Memoria en segundo plano | 10,5 MB en la columna “Memoria” del Administrador de tareas (13,7 MB de bytes privados) |
+| Memoria en segundo plano | 10,6 MB en la columna “Memoria” del Administrador de tareas (14,0 MB de bytes privados) |
 | CPU en reposo | 0 % (0 ms de tiempo de procesador en 60 segundos) |
-| Instalador | 7,1 MB |
-| Instalado | 27,7 MB, incluido el desinstalador |
+| Instalador | 7,2 MB |
+| Instalado | 28,3 MB, incluido el desinstalador |
 
-Medido con la versión 2.4.0 tras 1 hora en segundo plano, en Windows 11 26H2 (compilación 26300.10251) con un Intel Core i9-10900KF y 64 GB de memoria. En tu PC los valores pueden ser distintos. La ventana de configuración es un programa aparte que solo se ejecuta mientras está abierta, así que no se incluye. Para medirlo en tu PC, ejecuta `pwsh scripts\measure.ps1` desde el código fuente.
+Medido con la versión 2.5.0 tras 6 minutos en segundo plano, en Windows 11 26H2 (compilación 26300.10251) con un Intel Core i9-10900KF y 64 GB de memoria. En tu PC los valores pueden ser distintos. La ventana de configuración es un programa aparte que solo se ejecuta mientras está abierta, así que no se incluye. Para medirlo en tu PC, ejecuta `pwsh scripts\measure.ps1` desde el código fuente.
 
 ## Comparación con otras herramientas
 
