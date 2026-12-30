@@ -6,18 +6,22 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{App, Entity, Task, TestAppContext};
+use taskbarpop_core::backup_file::{self, Backup};
 use taskbarpop_core::config::{Group, Item, Target};
 use taskbarpop_core::document::{GroupDocument, HotkeyResult};
 use taskbarpop_core::hotkey::Hotkey;
 use taskbarpop_core::request::Request;
 use taskbarpop_core::safe_file;
+use taskbarpop_core::settings::{self, AutoUpdate, Settings, Style, Theme};
 use taskbarpop_core::testing::TempFolder;
+use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::com::in_sta;
 use taskbarpop_shell::shortcuts;
 use taskbarpop_shell::taskbar::PinState;
 
 use crate::session::{Created, Event, Session, Undo};
-use crate::testing::{Bench, hold, names_in, write_shortcut};
+use crate::outside::write_icons;
+use crate::testing::{Bench, backup_text, backups_of, hold, names_in, red_png, write_shortcut};
 
 const TWO_GROUPS: &str = r#"{
   "groups": [
@@ -1289,4 +1293,205 @@ fn restored_group_makes_a_later_one_with_the_same_hotkey_ineffective(cx: &mut Te
     // 仍是啟用、組合也還在，但是由前面的「開發」使用。
     assert_eq!(test.see(|s| (s.is_hotkey_enabled("chat"), s.hotkey("chat"), s.stored_hotkey("chat"))), (true, None, Some(two)));
     assert_eq!(test.see(|s| s.hotkeys_of_others("chat")), [(two, "開發".to_string())]);
+}
+
+/* ---------- 匯入 ---------- */
+
+const IMPORTED: &str = r#"{"groups":[{"id":"dev","name":"匯入的","items":[{"name":"X","path":"D:\\x\\x.exe","admin":true}]},{"id":"new","items":[]}],"extra":1.0}"#;
+const DARK: &str = r#"{"theme":"dark","autoUpdate":"off","other":1}"#;
+const LIGHT: &str = r#","settings":{"theme":"light","style":"fan","layout":"neon","autoUpdate":"on"}"#;
+
+fn backup(groups: &str, rest: &str) -> Backup {
+    backup_file::parse(backup_text(groups, rest).as_bytes()).unwrap()
+}
+
+impl Test {
+    /// 匯入前的 settings.json 是 DARK。
+    fn before_import(cx: &mut TestAppContext) -> Self {
+        Self::with(cx, Some(TWO_GROUPS), |bench| std::fs::write(&bench.files.settings, DARK).unwrap())
+    }
+
+    fn import(&mut self, backup: Backup, keep_admin: bool) {
+        let write = Rc::new(|icons: Vec<(String, Vec<u8>)>, _: &App| {
+            in_sta(|| write_icons(&icons));
+            Task::ready(())
+        });
+        self.act(|session, cx| session.import(backup, keep_admin, write, cx).detach());
+        self.built();
+    }
+
+    fn settings_text(&self) -> String {
+        std::fs::read_to_string(&self.bench.files.settings).unwrap()
+    }
+
+    fn settings(&self) -> Settings {
+        settings::load(&self.bench.files.settings)
+    }
+
+    fn icon_files(&self) -> Vec<String> {
+        names_in(&self.bench.home.0.file("custom-icons"))
+    }
+}
+
+#[gpui_kit::test]
+fn import_replaces_everything_after_a_backup_and_can_be_undone(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    // 這次開啟後已經存過一次檔，也就備份過一次；另外還有沒存的改動。
+    test.rename("一");
+    test.save();
+    test.rename("二");
+    test.import(backup(IMPORTED, LIGHT), false);
+    assert_eq!(test.last_notice(), "已經匯入。舊的設定在 backups 資料夾裡。");
+    assert_eq!(test.group_names(), ["匯入的", "new"]);
+    assert_eq!(test.on_disk().iter().map(|group| group.name.clone()).collect::<Vec<_>>(), ["匯入的", "new"]);
+    assert!(test.content().contains("\"extra\": 1.0") && !test.content().contains("admin"));
+    // 不認得的 layout 與不能匯入的 autoUpdate 都不變。
+    let expected = Settings { theme: Theme::Light, style: Style::Fan, auto_update: AutoUpdate::Off, ..Default::default() };
+    assert_eq!(test.settings(), expected);
+    let groups = backups_of(&test.bench.home, "groups");
+    let before = groups.iter().find(|text| text.contains("\"二\"")).expect("匯入前的 groups.json 要有備份").clone();
+    assert!(before.contains("\"note\": \"留著\"") && before.contains("\"extra\": 1") && before.contains("chat"));
+    assert_eq!(backups_of(&test.bench.home, "settings"), [DARK]);
+
+    // 匯入後又改了，還沒存就復原。
+    test.rename("匯入後改的");
+    test.undo_last();
+    test.built();
+    assert_eq!(test.content(), before);
+    assert_eq!(test.group_names(), ["二", "通訊"]);
+    assert_eq!(test.settings(), Settings { theme: Theme::Dark, auto_update: AutoUpdate::Off, ..Default::default() });
+    assert!(test.settings_text().contains("\"other\": 1"));
+    let groups = backups_of(&test.bench.home, "groups");
+    assert!(groups.iter().any(|text| text.contains("\"匯入後改的\"")), "{groups:?}");
+}
+
+#[gpui_kit::test]
+fn import_with_the_same_groups_still_imports_the_settings(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    test.import(backup(TWO_GROUPS, LIGHT), true);
+    assert_eq!((test.content().as_str(), test.settings().theme), (TWO_GROUPS, Theme::Light));
+    assert_eq!(backups_of(&test.bench.home, "groups"), [""; 0]);
+    assert_eq!(backups_of(&test.bench.home, "settings"), [DARK]);
+    test.undo_last();
+    assert_eq!((test.content().as_str(), test.settings().theme), (TWO_GROUPS, Theme::Dark));
+}
+
+#[gpui_kit::test]
+fn settings_stay_when_the_groups_cannot_be_imported(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    let held = hold(&test.bench.files.groups);
+    test.import(backup(IMPORTED, LIGHT), false);
+    drop(held);
+    assert_eq!(test.last_notice(), format!("沒有匯入：{IN_USE}"));
+    assert!(test.bench.notices.borrow().last().unwrap().undo.is_none());
+    assert_eq!((test.content().as_str(), test.settings_text().as_str()), (TWO_GROUPS, DARK));
+
+    // 別處改過，但是這裡還沒重新載入。
+    test.act(|session, cx| session.check_file(cx));
+    test.write(PIN_GROUPS);
+    test.import(backup(IMPORTED, LIGHT), false);
+    assert_eq!(test.last_notice(), format!("沒有匯入：{ELSEWHERE}"));
+    assert_eq!((test.content().as_str(), test.settings_text().as_str()), (PIN_GROUPS, DARK));
+    assert_eq!(backups_of(&test.bench.home, "settings"), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn nothing_is_imported_when_the_last_change_cannot_be_saved(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    let mut file = backup(&IMPORTED.replace(r#""items":[]"#, r#""icon":"a.png","items":[]"#), LIGHT);
+    file.icons = vec![("a.png".into(), red_png())];
+    test.rename("還沒存");
+    let held = hold(&test.bench.files.groups);
+    test.import(file, false);
+    drop(held);
+    assert_eq!(test.last_notice(), format!("沒有匯入：沒有存下來：{IN_USE}"));
+    assert_eq!((test.content().as_str(), test.settings_text().as_str()), (TWO_GROUPS, DARK));
+    assert_eq!(test.icon_files(), [""; 0]);
+}
+
+#[gpui_kit::test]
+fn groups_are_kept_when_only_the_settings_cannot_be_imported(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    let held = hold(&test.bench.files.settings);
+    test.import(backup(IMPORTED, LIGHT), false);
+    drop(held);
+    assert_eq!(test.last_notice(), format!("群組已經匯入，但是外觀等設定沒有：{IN_USE}"));
+    assert_eq!((test.group_names(), test.settings_text().as_str()), (vec!["匯入的".to_string(), "new".into()], DARK));
+    let shown = test.bench.notices.borrow().len();
+    test.undo_last();
+    assert_eq!((test.group_names(), test.settings_text().as_str()), (vec!["開發".to_string(), "通訊".into()], DARK));
+    assert_eq!(test.on_disk()[0].name, "開發");
+    assert_eq!(test.bench.notices.borrow().len(), shown);
+}
+
+#[gpui_kit::test]
+fn undoing_an_import_says_why_it_failed(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    test.import(backup(IMPORTED, LIGHT), false);
+    let undo = test.bench.notices.borrow().last().unwrap().undo.clone().unwrap();
+    let (groups, settings) = (test.content(), test.settings_text());
+    let held = hold(&test.bench.files.groups);
+    test.act(|session, cx| session.undo(&undo, cx));
+    drop(held);
+    assert_eq!(test.last_notice(), format!("沒有復原，舊的設定在 backups 資料夾裡。{IN_USE}"));
+    assert_eq!((test.content(), test.settings_text()), (groups, settings.clone()));
+
+    test.act(|session, cx| session.check_file(cx));
+    let held = hold(&test.bench.files.settings);
+    test.act(|session, cx| session.undo(&undo, cx));
+    drop(held);
+    assert_eq!(test.last_notice(), format!("群組已經復原，但是外觀等設定沒有。舊的設定在 backups 資料夾裡。{IN_USE}"));
+    assert_eq!((test.on_disk()[0].name.as_str(), test.settings_text()), ("開發", settings));
+}
+
+#[gpui_kit::test]
+fn administrator_items_are_kept_only_when_asked(cx: &mut TestAppContext) {
+    for keep in [false, true] {
+        let mut test = Test::before_import(cx);
+        test.import(backup(IMPORTED, ""), keep);
+        assert_eq!(test.on_disk()[0].items[0].admin, keep);
+        // 檔案裡沒有設定時全部照舊。
+        assert_eq!(test.settings_text(), DARK);
+    }
+}
+
+#[gpui_kit::test]
+fn icons_that_cannot_be_used_are_skipped_and_existing_ones_stay(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    let folder = test.bench.home.0.file("custom-icons");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("old.png"), "原本的").unwrap();
+    let groups = r#"{"groups":[{"id":"g","icon":"good.png","items":[
+        {"appId":"a","icon":"text.png"},{"appId":"b","icon":"old.png"},{"appId":"c","icon":"..\\a.png"},{"appId":"d","icon":"broken.png"}]}]}"#;
+    let names = ["good.png", "text.png", "old.png"];
+    let mut file = backup(groups, r#","icons":{"..\\a.png":"AQI=","broken.png":"?"}"#);
+    assert_eq!(file.icons, []);
+    file.icons = names.iter().map(|name| (name.to_string(), if *name == "text.png" { b"text".to_vec() } else { red_png() })).collect();
+    let around = names_in(test.bench.home.0.path());
+    test.import(file, false);
+    assert_eq!(test.icon_files(), ["good.png", "old.png"]);
+    assert_eq!(std::fs::read(folder.join("good.png")).unwrap(), red_png());
+    assert_eq!(std::fs::read_to_string(folder.join("old.png")).unwrap(), "原本的");
+    assert_eq!(test.on_disk()[0].items.len(), 4);
+    let new: Vec<_> = names_in(test.bench.home.0.path()).into_iter().filter(|name| !around.contains(name)).collect();
+    // 圖示與捷徑是照新的群組重建的。
+    assert_eq!(new, ["backups", "error.log", "icons", "shortcuts"]);
+}
+
+#[gpui_kit::test]
+fn picture_still_being_copied_is_not_used_for_the_imported_group(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    let picture = test.bench.home.0.file("red.png");
+    std::fs::write(&picture, red_png()).unwrap();
+    test.act(|session, cx| session.change_icon("dev", None, 0, &picture, cx));
+    test.import(backup(IMPORTED, ""), false);
+    test.save();
+    assert_eq!((test.on_disk()[0].name.as_str(), test.on_disk()[0].icon.as_deref()), ("匯入的", None));
+}
+
+#[gpui_kit::test]
+fn notice_uses_the_imported_language(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    test.import(backup(IMPORTED, r#","settings":{"language":"en"}"#), false);
+    assert_eq!(test.last_notice(), Texts(taskbarpop_core::language::Language::En).imported());
 }

@@ -4,6 +4,7 @@ use crate::config::{ADMIN_PROPERTY, icon_of, trimmed_text};
 use crate::document;
 use crate::json::{self, Value, same_text};
 use crate::settings::{Change, Settings};
+use crate::win;
 
 /// 匯出檔最大的位元組數，超過的不匯入。讀檔前可以先用檔案大小判斷。
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -19,7 +20,7 @@ pub struct Backup {
     pub groups: Value,
     /// 認得的設定；檔案沒寫或值不認得的欄位不在裡面，要保留這台電腦原本的。
     pub settings: Vec<Change>,
-    /// groups 用到的自訂圖示：custom-icons 裡的檔名與內容。
+    /// groups 用到的自訂圖示：custom-icons 裡的檔名與內容。內容壞了的不在裡面；還沒檢查是不是圖片。
     pub icons: Vec<(String, Vec<u8>)>,
     /// 永遠以系統管理員身分啟動的項目有幾個。
     pub admin_items: usize,
@@ -45,8 +46,16 @@ pub enum BackupError {
     NewerVersion,
     /// 群組的內容有錯，文字和 groups.json 有錯時相同。
     Groups(Vec<String>),
-    /// 這個自訂圖示的內容壞了。
-    BrokenIcon(String),
+}
+
+/// 匯出檔預設的檔名，日期是今天。
+pub fn file_name() -> String {
+    format!("TaskbarPop-{}.json", &win::local_stamp()[..8])
+}
+
+/// 所有項目都不再永遠以系統管理員身分啟動。
+pub fn remove_admin(groups: &mut Value) {
+    items_mut(groups).for_each(|item| item.remove(ADMIN_PROPERTY));
 }
 
 /// groups 用到的自訂圖示的檔名，不重複。
@@ -74,11 +83,9 @@ pub fn build(mut groups: Value, settings: &Settings, icons: &[(String, Vec<u8>)]
     let settings = settings.exported().into_iter().map(Change::field);
     let settings = settings.map(|(field, value)| (Some(field.to_string()), Value::text(value))).collect();
 
-    for group in groups.get_mut("groups").and_then(Value::as_array_mut).into_iter().flatten() {
-        for item in group.get_mut("items").and_then(Value::as_array_mut).into_iter().flatten() {
-            if let Some(path) = trimmed_text(item, "path").and_then(|path| portable(path, profile)) {
-                item.set("path", Value::text(path));
-            }
+    for item in items_mut(&mut groups) {
+        if let Some(path) = trimmed_text(item, "path").and_then(|path| portable(path, profile)) {
+            item.set("path", Value::text(path));
         }
     }
     let member = |name: &str, value| (Some(name.to_string()), value);
@@ -92,7 +99,7 @@ pub fn build(mut groups: Value, settings: &Settings, icons: &[(String, Vec<u8>)]
     (root.to_pretty() + "\n").into_bytes()
 }
 
-/// 整份檢查完才回傳，有任何問題都不能匯入。
+/// 整份檢查完才回傳，有問題就不能匯入；只有壞掉的圖示是略過那一個。
 pub fn parse(content: &[u8]) -> Result<Backup, BackupError> {
     if content.len() > MAX_BYTES {
         return Err(BackupError::TooLarge);
@@ -122,10 +129,11 @@ pub fn parse(content: &[u8]) -> Result<Backup, BackupError> {
 
     let mut icons = Vec::new();
     for name in icon_names(&groups) {
-        // 匯出時檔案就不見了的圖示不在裡面，匯入後和原本一樣改用 App 的圖示。
-        let Some(value) = root.get("icons").and_then(|icons| icons.get(&name)) else { continue };
-        let Some(content) = value.as_str().and_then(decode) else { return Err(BackupError::BrokenIcon(name)) };
-        icons.push((name, content));
+        // 匯出時檔案就不見了的圖示不在裡面，和內容壞了的一樣略過：匯入後改用 App 的圖示。
+        let value = root.get("icons").and_then(|icons| icons.get(&name));
+        if let Some(content) = value.and_then(Value::as_str).and_then(decode) {
+            icons.push((name, content));
+        }
     }
     let settings = match root.get("settings") {
         Some(Value::Object(members)) => {
@@ -146,6 +154,11 @@ pub fn parse(content: &[u8]) -> Result<Backup, BackupError> {
 
 fn elements<'a>(value: &'a Value, name: &str) -> &'a [Value] {
     value.get(name).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn items_mut(groups: &mut Value) -> impl Iterator<Item = &mut Value> {
+    let groups = groups.get_mut("groups").and_then(Value::as_array_mut).into_iter().flatten();
+    groups.filter_map(|group| group.get_mut("items").and_then(Value::as_array_mut)).flatten()
 }
 
 /// 在使用者資料夾裡時回傳換成 %USERPROFILE% 的路徑，不在時回 None。不分大小寫，斜線的方向也不管。
@@ -382,14 +395,30 @@ mod tests {
     }
 
     #[test]
-    fn only_icons_in_use_are_read_and_broken_ones_stop_the_import() {
-        let groups = r#"{"groups":[{"id":"g","icon":"a.png","items":[{"appId":"x","icon":"..\\b.png"}]}]}"#;
+    fn only_icons_in_use_are_read_and_broken_ones_are_left_out() {
+        let groups = r#"{"groups":[{"id":"g","icon":"a.png","items":[{"appId":"x","icon":"..\\b.png"},{"appId":"y","icon":"d.png"}]}]}"#;
         let icons = |text: &str| parse(file(groups, &format!(r#","icons":{text}"#)).as_bytes()).map(|backup| backup.icons);
         assert_eq!(icons(r#"{"A.png":"AQI=","..\\b.png":"AQI=","c.png":"?"}"#), Ok(vec![("a.png".to_string(), vec![1, 2])]));
         assert_eq!(icons("{}"), Ok(vec![]));
         for broken in [r#""AQI""#, r#""?""#, "5"] {
-            assert_eq!(icons(&format!(r#"{{"a.png":{broken}}}"#)), Err(BackupError::BrokenIcon("a.png".into())), "{broken}");
+            let others = icons(&format!(r#"{{"a.png":{broken},"d.png":"AQI="}}"#));
+            assert_eq!(others, Ok(vec![("d.png".to_string(), vec![1, 2])]), "{broken}");
         }
+    }
+
+    #[test]
+    fn administrator_can_be_removed_from_every_item() {
+        let mut groups = json(r#"{"groups":[{"id":"a","admin":true,"items":[{"appId":"x","Admin":true,"note":1},{"appId":"y"}]},{"id":"b","items":[{"path":"z","admin":true}]}]}"#);
+        remove_admin(&mut groups);
+        let expected = r#"{"groups":[{"id":"a","admin":true,"items":[{"appId":"x","note":1},{"appId":"y"}]},{"id":"b","items":[{"path":"z"}]}]}"#;
+        assert_eq!(groups, json(expected));
+    }
+
+    #[test]
+    fn default_file_name_has_the_date() {
+        let name = file_name();
+        let day = name.strip_prefix("TaskbarPop-").and_then(|rest| rest.strip_suffix(".json")).unwrap();
+        assert!(day.len() == 8 && day.starts_with("20") && day.bytes().all(|b| b.is_ascii_digit()), "{name}");
     }
 
     #[test]

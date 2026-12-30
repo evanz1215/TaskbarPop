@@ -1,6 +1,6 @@
 //! 使用者自己選的圖示：複製成正方形的 PNG 存在 custom-icons，原本的圖片之後可以移動或刪除。
 
-use std::io;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use taskbarpop_core::{paths, safe_file};
@@ -33,6 +33,25 @@ pub fn import(file: &Path) -> io::Result<String> {
     Ok(name)
 }
 
+/// 匯出用：這些圖示的檔名與內容，讀不到的不在裡面。
+pub fn read(names: Vec<String>) -> Vec<(String, Vec<u8>)> {
+    let folder = paths::custom_icons_folder();
+    names.into_iter().filter_map(|name| Some((std::fs::read(folder.join(&name)).ok()?, name))).map(|(content, name)| (name, content)).collect()
+}
+
+/// 匯入用：照原本的檔名存回去，已經有同名的檔案時不動它。內容不是圖片，或 name 不只是檔名時是錯誤，什麼都不寫。
+/// 要在 STA 執行緒呼叫。
+pub fn restore(name: &str, content: &[u8]) -> io::Result<()> {
+    if Path::new(name).file_name() != Some(name.as_ref()) || name.contains(':') {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    image_file::decode(content)?;
+    match safe_file::write_new(&paths::custom_icons_folder().join(name), content) {
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        written => written,
+    }
+}
+
 /// 沒有自訂、檔案不見或壞掉時是 None，這時改用原本的圖示。name 是 groups.json 裡的檔名。
 pub fn load(name: Option<&str>, size: usize) -> Option<Bitmap> {
     let content = std::fs::read(paths::custom_icons_folder().join(name?)).ok()?;
@@ -59,6 +78,24 @@ mod tests {
             let again = import(&file).unwrap();
             assert_ne!(icon, again);
             assert!(load(Some(&again), 32).is_some());
+        });
+    }
+
+    #[test]
+    fn restored_icons_are_pictures_inside_the_folder_and_never_overwrite() {
+        let home = TestHome::new();
+        in_sta(|| {
+            let folder = paths::custom_icons_folder();
+            let (red, blue) = (encode_png(&solid(0xFFFF0000, 8)).unwrap(), encode_png(&solid(0xFF0000FF, 8)).unwrap());
+            for (name, content) in [(r"..\a.png", &red[..]), ("../a.png", &red), (r"C:\a.png", &red), ("b.png:x", &red), ("..", &red), ("a.png", b"text")] {
+                assert!(restore(name, content).is_err(), "{name}");
+            }
+            assert!(!folder.exists() && !home.0.file("a.png").exists());
+            restore("a.png", &red).unwrap();
+            restore("a.png", &blue).unwrap();
+            let names = ["a.png", "missing.png"].map(String::from).to_vec();
+            assert!(read(names) == [("a.png".to_string(), red)]);
+            assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
         });
     }
 

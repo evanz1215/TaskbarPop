@@ -8,10 +8,13 @@ use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use gpui_kit::{App, Context, EventEmitter, Task};
+use taskbarpop_core::backup_file::{self, Backup};
 use taskbarpop_core::config::{Group, Item, Target};
 use taskbarpop_core::document::{AddResult, GroupDocument, HotkeyResult, RemovedGroup, RemovedItem, SaveResult, SetResult};
 use taskbarpop_core::hotkey::{self, Hotkey, Unavailable};
+use taskbarpop_core::json::Value;
 use taskbarpop_core::request::Request;
+use taskbarpop_core::settings::{self, Change, Settings};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{safe_file, suggestions};
 use taskbarpop_shell::error_log;
@@ -44,6 +47,9 @@ pub type PresenceCheck = Rc<dyn Fn(Vec<Target>, &App) -> Task<Vec<Presence>>>;
 /// 把要求交給常駐程式，結果是有沒有送到。
 pub type SendRequest = Rc<dyn Fn(Request, &App) -> Task<bool>>;
 
+/// 把匯入檔的圖示（檔名與內容）存進 custom-icons；不能用的略過。
+pub type WriteIcons = Rc<dyn Fn(Vec<(String, Vec<u8>)>, &App) -> Task<()>>;
+
 /// 畫面下方的提示。
 #[derive(Clone, Debug)]
 pub struct Notice {
@@ -64,6 +70,22 @@ impl Notice {
 pub enum Undo {
     Group(String, RemovedGroup),
     Item(RemovedItem),
+    Import(Box<Replaced>),
+}
+
+/// 匯入前的內容。
+#[derive(Clone, Debug)]
+pub struct Replaced {
+    groups: Value,
+    /// None 是匯入時設定沒有存成，不用換回去。
+    settings: Option<Vec<Change>>,
+}
+
+/// 改動沒有存成的原因。
+struct NotSaved {
+    reason: String,
+    /// 還沒存的改動因此不見時要說的整句話。
+    text: String,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +100,8 @@ pub enum Event {
     PresenceChanged,
     /// 快捷鍵，或它能不能用、有沒有通知到常駐程式，變了；各列都還在，不必重畫。
     HotkeysChanged,
+    /// 匯入或復原匯入剛寫了 settings.json，要重讀。
+    SettingsWritten,
     Noticed(Notice),
     /// 已經不等之後才釘選成功的群組。
     PinnedLate(String),
@@ -143,6 +167,8 @@ pub struct Session {
     icon_number: usize,
     icon_wait: Duration,
     save_timer: Option<Task<()>>,
+    /// 整份換掉過幾次，包含復原。
+    replacements: usize,
     next_check: Option<Task<()>>,
     after_pinning: Option<Task<()>>,
     pin_checks: usize,
@@ -186,6 +212,7 @@ impl Session {
             icon_number: 0,
             icon_wait: Duration::ZERO,
             save_timer: None,
+            replacements: 0,
             next_check: None,
             after_pinning: None,
             pin_checks: 0,
@@ -533,8 +560,12 @@ impl Session {
     }
 
     pub fn undo(&mut self, undo: &Undo, cx: &mut Context<Self>) {
+        if let Undo::Import(before) = undo {
+            return self.undo_import(before, cx);
+        }
         let Some(document) = &mut self.document else { return };
         match undo {
+            Undo::Import(_) => {}
             Undo::Group(id, removed) => {
                 if document.restore_group(removed) {
                     self.edited(cx);
@@ -552,6 +583,125 @@ impl Session {
                 AddResult::NoGroup => {}
             },
         }
+    }
+
+    /* ---------- 匯出與匯入 ---------- */
+
+    /// 要匯出的群組，還沒存檔的改動也在內；設定檔有錯時是 None。
+    pub fn to_export(&self) -> Option<Value> {
+        self.document.as_ref()?.to_export()
+    }
+
+    /// 整份換掉過幾次；等待的期間變了，就不能再用之前的群組與位置。
+    pub fn replacements(&self) -> usize {
+        self.replacements
+    }
+
+    /// 用匯入檔的內容換掉所有群組與設定，做完或停下來時都會通知。keep_admin 是 false 時不留下系統管理員的設定。
+    /// 依序寫圖示、groups.json 與 settings.json；前面的沒有寫成就不寫後面的，圖示例外。
+    pub fn import(&mut self, backup: Backup, keep_admin: bool, write_icons: WriteIcons, cx: &mut Context<Self>) -> Task<()> {
+        let Backup { mut groups, settings, icons, .. } = backup;
+        if !keep_admin {
+            backup_file::remove_admin(&mut groups);
+        }
+        // 先看能不能存，不能就連圖示都不寫。
+        if let Err(problem) = self.settle_changes(cx) {
+            self.notify(Texts::current().not_imported(&problem), cx);
+            return Task::ready(());
+        }
+        let written = write_icons(icons, cx);
+        cx.spawn(async move |this, cx| {
+            written.await;
+            let _ = this.update(cx, |session, cx| {
+                if !session.closed {
+                    session.replace_all(groups, &settings, cx);
+                }
+            });
+        })
+    }
+
+    fn replace_all(&mut self, groups: Value, settings: &[Change], cx: &mut Context<Self>) {
+        // 寫圖示的期間可能又有改動，例如剛抓到的網站圖示。
+        let replaced = self.settle_changes(cx).and_then(|_| {
+            let before = self.read_settings();
+            Ok((before, self.replace_groups(groups, cx)?))
+        });
+        let (settings_before, groups) = match replaced {
+            Ok(replaced) => replaced,
+            Err(problem) => return self.notify(Texts::current().not_imported(&problem), cx),
+        };
+        let written = settings_before.and_then(|before| self.write_settings(settings, cx).map(|_| before));
+        let (text, settings) = match written {
+            Ok(before) => (Texts::current().imported(), Some(before.exported())),
+            Err(error) => {
+                let text = Texts::current().imported_groups_only(&safe_file::reason(&error));
+                error_log::write(error);
+                (text, None)
+            }
+        };
+        let undo = Some(Undo::Import(Box::new(Replaced { groups, settings })));
+        cx.emit(Event::Noticed(Notice { text, undo, offers_folder: false }));
+    }
+
+    fn undo_import(&mut self, before: &Replaced, cx: &mut Context<Self>) {
+        if let Err(problem) = self.settle_changes(cx).and_then(|_| self.replace_groups(before.groups.clone(), cx)) {
+            return self.notify(Texts::current().import_not_undone(&problem), cx);
+        }
+        let Some(settings) = &before.settings else { return };
+        if let Err(error) = self.write_settings(settings, cx) {
+            self.notify(Texts::current().only_groups_undone(&safe_file::reason(&error)), cx);
+            error_log::write(error);
+        }
+    }
+
+    /// 整份換掉之前：存好還沒寫入的改動，也不再等還在複製的圖示，它們是給現在的群組用的。不能換時是原因。
+    fn settle_changes(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.write_groups(cx).map_err(|problem| problem.text)? {
+            self.update_shortcuts(cx);
+        }
+        if !self.errors().is_empty() {
+            return Err(Texts::current().groups_file_has_errors());
+        }
+        self.icon_changes.drain(..).for_each(|change| change.remove_fetched_file());
+        Ok(())
+    }
+
+    /// 換掉所有群組並存檔，回傳原本的；存檔前一定會備份。沒有存成時檔案不變，結果是原因。
+    fn replace_groups(&mut self, groups: Value, cx: &mut Context<Self>) -> Result<Value, String> {
+        let before = self.document.as_mut().and_then(|document| document.replace_all(groups));
+        let before = before.ok_or_else(|| Texts::current().groups_file_has_errors())?;
+        self.write_groups(cx).map_err(|problem| problem.reason)?;
+        self.replacements += 1;
+        self.read_document();
+        if self.selected().is_none() {
+            self.change_selection(self.groups.first().map(|group| group.id.clone()), cx);
+        } else {
+            cx.emit(Event::Changed);
+            self.check_pin(cx);
+        }
+        self.check_presence(cx);
+        // 名稱與圖示的檔名沒變時，圖示檔也可能是剛放回來的。
+        self.built = None;
+        self.update_shortcuts(cx);
+        Ok(before)
+    }
+
+    fn read_settings(&self) -> io::Result<Settings> {
+        // 先確定讀得到，才不會把讀不到的當成預設值。
+        safe_file::retry_while_busy(|| safe_file::read_or_none(&self.files.settings))?;
+        let in_use = windows::Win32::Foundation::ERROR_SHARING_VIOLATION.0 as i32;
+        settings::try_load(&self.files.settings).ok_or_else(|| io::Error::from_raw_os_error(in_use))
+    }
+
+    /// 備份現在的 settings.json 再改這幾欄。
+    fn write_settings(&mut self, changes: &[Change], cx: &mut Context<Self>) -> io::Result<()> {
+        settings::save_all(&self.files.settings, changes)?;
+        // 語言可能換了，接著的提示就要用新的。
+        if let Some(now) = settings::try_load(&self.files.settings) {
+            Texts::use_language(now.language);
+        }
+        cx.emit(Event::SettingsWritten);
+        Ok(())
     }
 
     pub fn add_apps(&mut self, items: &[Item], cx: &mut Context<Self>) {
@@ -732,23 +882,27 @@ impl Session {
 
     /// 有沒有寫檔；沒有存成時是 None。
     fn save(&mut self, cx: &mut Context<Self>) -> Option<bool> {
+        self.write_groups(cx).map_err(|problem| self.notify(problem.text, cx)).ok()
+    }
+
+    /// 有沒有寫檔。沒有存成時已經重新載入檔案，還沒有通知。
+    fn write_groups(&mut self, cx: &mut Context<Self>) -> Result<bool, NotSaved> {
         self.save_timer = None;
         match self.document.as_mut().map_or(SaveResult::Unchanged, GroupDocument::save) {
             SaveResult::Saved => {
                 self.tell_resident_about_hotkeys(cx);
-                Some(true)
+                Ok(true)
             }
-            SaveResult::Unchanged | SaveResult::Locked => Some(false),
+            SaveResult::Unchanged | SaveResult::Locked => Ok(false),
             SaveResult::ChangedElsewhere => {
                 self.load(cx);
-                self.notify(Texts::current().changed_elsewhere(), cx);
-                None
+                let text = Texts::current().changed_elsewhere();
+                Err(NotSaved { reason: text.clone(), text })
             }
             SaveResult::Failed { reason, error } => {
                 error_log::write(error);
                 self.load(cx);
-                self.notify(Texts::current().not_saved(&reason), cx);
-                None
+                Err(NotSaved { text: Texts::current().not_saved(&reason), reason })
             }
         }
     }
@@ -1070,9 +1224,13 @@ impl Session {
         self.check_presence(cx);
     }
 
-    fn edited(&mut self, cx: &mut Context<Self>) {
+    fn read_document(&mut self) {
         self.groups = Rc::new(self.document.as_ref().map(GroupDocument::groups).unwrap_or_default());
         self.hotkeys = self.document.as_ref().map(GroupDocument::hotkeys).unwrap_or_default();
+    }
+
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.read_document();
         // 有還沒查過的目標才查，也就是加了項目或重新指定之後；改名、調整順序與移除都不必。
         if self.targets().iter().any(|target| !self.checked.contains(target)) {
             self.check_presence(cx);

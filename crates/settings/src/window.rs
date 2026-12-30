@@ -1,4 +1,4 @@
-//! 設定視窗：左側導覽、目前的頁面、加入 App、加入網站與快捷鍵的面板，還有下方的提示。
+//! 設定視窗：左側導覽、目前的頁面、加入 App、加入網站、快捷鍵與匯入的面板，還有下方的提示。
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -8,21 +8,23 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use taskbarpop_core::backup_file::Backup;
 use taskbarpop_core::config::Target;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::auto_start::AutoStart;
 use taskbarpop_shell::error_log;
 
 use crate::files::Files;
-use crate::general_page::GeneralPage;
+use crate::general_page::{GeneralPage, ImportRequested};
 use crate::groups_page::{GroupsPage, PageEvent};
 use crate::hotkey_box::{HotkeyBox, HotkeyBoxEvent};
 use crate::icons::Icons;
+use crate::import_box::{ImportBox, ImportBoxEvent};
 use crate::look_page::LookPage;
 use crate::look_settings::{LookChanged, LookSettings};
 use crate::outside::{Open, Outside};
 use crate::picker::{Picked, Picker};
-use crate::session::{Event, Notice, Session};
+use crate::session::{Event, Notice, Session, Undo};
 use crate::site_box::{Site, SiteBox, SiteClosed};
 use crate::site_icon;
 use crate::style::{self, Colors, glyph};
@@ -33,8 +35,8 @@ use crate::window_handle;
 use crate::worker::Worker;
 
 const NOTICE_TIME: Duration = Duration::from_secs(7);
-/// 要照著說明到別的視窗操作。
-const FOLDER_NOTICE_TIME: Duration = Duration::from_secs(30);
+/// 要照著說明到別的視窗操作，或是匯入後要先看過結果才知道要不要復原。
+const LONG_NOTICE_TIME: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -93,6 +95,7 @@ pub struct SettingsWindow {
     /// 加入網站的面板正在選圖片。
     site_browsing: Rc<Cell<bool>>,
     pub hotkey_box: Option<Entity<HotkeyBox>>,
+    import_box: Option<Entity<ImportBox>>,
     auto_start: AutoStart,
     /// 「開機時自動啟動」開著沒有；沒開時快捷鍵的彈窗要提醒。
     auto_start_on: bool,
@@ -138,6 +141,10 @@ impl SettingsWindow {
         });
         cx.subscribe(&look_page, |this, _, notice: &Notice, cx| this.show_notice(notice.clone(), cx)).detach();
         cx.subscribe(&general_page, |this, _, notice: &Notice, cx| this.show_notice(notice.clone(), cx)).detach();
+        cx.subscribe_in(&general_page, window, |this, _, ImportRequested { file, backup }, window, cx| {
+            this.open_import_box(file.clone(), backup.clone(), window, cx);
+        })
+        .detach();
         window.set_window_title(&Texts::current().settings_title());
         let mut this = Self {
             session,
@@ -155,6 +162,7 @@ impl SettingsWindow {
             site_box: None,
             site_browsing: Rc::default(),
             hotkey_box: None,
+            import_box: None,
             auto_start: setup.auto_start,
             auto_start_on: false,
             notice: None,
@@ -215,7 +223,7 @@ impl SettingsWindow {
 
     /// 正在選檔案；這個對話框關掉之前，程式不會自己結束。
     pub fn is_browsing(&self, cx: &App) -> bool {
-        self.groups_page.read(cx).is_browsing() || self.site_browsing.get()
+        self.groups_page.read(cx).is_browsing() || self.general_page.read(cx).is_browsing() || self.site_browsing.get()
     }
 
     /// 把視窗帶到最前面；有指定群組就選到那一組，沒有就維持原本的選擇。
@@ -251,6 +259,10 @@ impl SettingsWindow {
         }
         if self.hotkey_box.as_ref().is_some_and(|hotkey_box| hotkey_box.read(cx).group_id() != group) {
             self.close_hotkey_box(cx);
+        }
+        // 已經在匯入的就等它做完。
+        if self.import_box.as_ref().is_some_and(|import_box| !import_box.read(cx).is_importing()) {
+            self.close_import_box(cx);
         }
         self.go_to(Page::Groups, window, cx);
         self.session.update(cx, |session, cx| session.select(group, cx));
@@ -321,6 +333,7 @@ impl SettingsWindow {
     fn on_session(&mut self, session: &Entity<Session>, event: &Event, _: &mut Window, cx: &mut Context<Self>) {
         match event {
             Event::Noticed(notice) => self.show_notice(notice.clone(), cx),
+            Event::SettingsWritten => self.look.update(cx, |look, cx| look.reload(cx)),
             // 檔案在別處改過後，面板的群組可能不在了；設定檔有錯時也不能復原。
             Event::Changed => {
                 let session = session.read(cx);
@@ -361,7 +374,7 @@ impl SettingsWindow {
 
     /// 同時只開一個面板。
     fn has_panel(&self) -> bool {
-        self.picker.is_some() || self.site_box.is_some() || self.hotkey_box.is_some()
+        self.picker.is_some() || self.site_box.is_some() || self.hotkey_box.is_some() || self.import_box.is_some()
     }
 
     /* ---------- 加入 App 的面板 ---------- */
@@ -434,6 +447,7 @@ impl SettingsWindow {
         let fetched = (self.outside.fetch_site_icon)(address.clone(), cx);
         let timer = cx.background_executor().timer(site_icon::TIME_LIMIT);
         let (session, group) = (self.session.downgrade(), group.to_string());
+        let replacements = self.session.read(cx).replacements();
         cx.spawn(async move |_, cx| {
             let file = match futures::future::select(fetched, timer).await {
                 futures::future::Either::Left((file, _)) => file,
@@ -449,7 +463,15 @@ impl SettingsWindow {
                 }
             };
             let Some(file) = file else { return };
-            if session.update(cx, |session, cx| session.use_site_icon(&group, item, index, &file, cx)).is_err() {
+            // 等待時匯入過的話，那已經不是剛才加入的那一項。
+            let used = session.update(cx, |session, cx| {
+                let same = session.replacements() == replacements;
+                if same {
+                    session.use_site_icon(&group, item, index, &file, cx);
+                }
+                same
+            });
+            if !used.unwrap_or(false) {
                 let _ = std::fs::remove_file(file);
             }
         })
@@ -485,6 +507,46 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    /* ---------- 匯入的面板 ---------- */
+
+    fn open_import_box(&mut self, file: String, backup: Backup, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_panel() {
+            return;
+        }
+        let session = self.session.clone();
+        let import_box = cx.new(|cx| ImportBox::new(session, file, backup, window, cx));
+        cx.subscribe_in(&import_box, window, |this, import_box, event, window, cx| match event {
+            ImportBoxEvent::Cancelled => this.finish_importing(window, cx),
+            ImportBoxEvent::Confirmed => {
+                let (backup, keep_admin) = import_box.update(cx, |import_box, cx| import_box.start(cx));
+                let write_icons = this.outside.write_icons.clone();
+                let done = this.session.update(cx, |session, cx| session.import(backup, keep_admin, write_icons, cx));
+                // 彈窗留到做完，這段時間才不會又改了別的。
+                cx.spawn_in(window, async move |this, cx| {
+                    done.await;
+                    let _ = this.update_in(cx, |this, window, cx| this.finish_importing(window, cx));
+                })
+                .detach();
+            }
+        })
+        .detach();
+        self.import_box = Some(import_box);
+        cx.notify();
+    }
+
+    fn close_import_box(&mut self, cx: &mut Context<Self>) {
+        self.import_box = None;
+        cx.notify();
+    }
+
+    fn finish_importing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_import_box(cx);
+        match self.page {
+            Page::General => self.general_page.update(cx, |page, cx| page.focus_after_importing(window, cx)),
+            page => self.nav_focus[PAGES.iter().position(|one| *one == page).unwrap_or(0)].focus(window, cx),
+        }
+    }
+
     /// 重讀「開機時自動啟動」開著沒有；在一般頁、Windows 設定或工作管理員裡都能改。
     fn refresh_auto_start(&mut self, cx: &mut Context<Self>) {
         self.auto_start_on = self.auto_start.is_on().unwrap_or_else(|error| {
@@ -510,8 +572,8 @@ impl SettingsWindow {
     }
 
     fn restart_notice_timer(&mut self, cx: &mut Context<Self>) {
-        let folder = self.notice.as_ref().is_some_and(|notice| notice.offers_folder);
-        let time = if folder { FOLDER_NOTICE_TIME } else { NOTICE_TIME };
+        let long = self.notice.as_ref().is_some_and(|notice| notice.offers_folder || matches!(notice.undo, Some(Undo::Import(_))));
+        let time = if long { LONG_NOTICE_TIME } else { NOTICE_TIME };
         self.notice_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(time).await;
             let _ = this.update(cx, |this, cx| this.hide_notice(cx));
@@ -654,6 +716,7 @@ impl Render for SettingsWindow {
             .children(self.picker.clone())
             .children(self.site_box.clone())
             .children(self.hotkey_box.clone())
+            .children(self.import_box.clone())
             .children(self.welcome.clone())
             .child(self.notice_bar(cx))
     }
