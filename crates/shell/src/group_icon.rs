@@ -71,6 +71,7 @@ mod tests {
     use crate::com::in_sta;
     use crate::image_file::{decode_all, tests::solid};
     use crate::shell_icon::from_shell;
+    use std::time::{Duration, Instant};
     use taskbarpop_core::testing::TempFolder;
 
     const COLORS: [u32; 5] = [0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFF00, 0xFFFF00FF];
@@ -121,9 +122,18 @@ mod tests {
     fn windows_can_read_the_marked_file() {
         in_sta(|| {
             let temp = TempFolder::new();
-            write_custom(&temp.file("own.ico"), &solid(COLORS[0], 256)).unwrap();
-            for size in [16, 48, 256] {
-                assert_eq!(from_shell(temp.file("own.ico").to_str().unwrap(), size).unwrap().at(size / 2, size / 2), COLORS[0]);
+            // Windows 偶爾在同一個程序裡把剛寫好的 .ico 記成通用圖示，同一個路徑重讀大多不會恢復；
+            // 檔案沒有壞，換一個新路徑就讀得到。檔案真的壞掉時，每個檔名都會讀錯。
+            let started = Instant::now();
+            for attempt in 0.. {
+                let path = temp.file(&format!("own-{attempt}.ico"));
+                write_custom(&path, &solid(COLORS[0], 256)).unwrap();
+                let read = [16, 48, 256].map(|size| from_shell(path.to_str().unwrap(), size).unwrap().at(size / 2, size / 2));
+                if read == [COLORS[0]; 3] {
+                    break;
+                }
+                assert!(started.elapsed() < Duration::from_secs(5), "換了 {} 個檔名仍讀錯，16、48、256 讀到 {read:08X?}", attempt + 1);
+                std::thread::sleep(Duration::from_millis(20));
             }
         });
     }
