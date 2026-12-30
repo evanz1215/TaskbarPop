@@ -203,6 +203,8 @@
   "openNewWindow": "Neues Fenster öffnen",
   "openNewWindowKeys": "Umschalt + Klick",
   "openNewWindowHint": "Umschalt + Klick: neues Fenster",
+  "dropIntoGroup": "Zu „{group}“ hinzufügen",
+  "onlyFiles": "Nur Dateien, Verknüpfungen und Ordner",
   "runAsAdmin": "Als Administrator ausführen",
   "alwaysRunAsAdmin": "Immer als Administrator ausführen",
   "settingsCommand": "Einstellungen…",

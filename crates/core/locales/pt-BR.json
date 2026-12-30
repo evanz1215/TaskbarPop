@@ -203,6 +203,8 @@
   "openNewWindow": "Abrir nova janela",
   "openNewWindowKeys": "Shift + clique",
   "openNewWindowHint": "Shift + clique: nova janela",
+  "dropIntoGroup": "Adicionar a “{group}”",
+  "onlyFiles": "Somente arquivos, atalhos e pastas",
   "runAsAdmin": "Executar como administrador",
   "alwaysRunAsAdmin": "Sempre executar como administrador",
   "settingsCommand": "Configurações…",

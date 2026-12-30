@@ -203,6 +203,8 @@
   "openNewWindow": "새 창 열기",
   "openNewWindowKeys": "Shift + 클릭",
   "openNewWindowHint": "Shift + 클릭: 새 창 열기",
+  "dropIntoGroup": "“{group}” 그룹에 추가",
+  "onlyFiles": "파일, 바로 가기, 폴더만 가능",
   "runAsAdmin": "관리자 권한으로 실행",
   "alwaysRunAsAdmin": "항상 관리자 권한으로 실행",
   "settingsCommand": "설정…",

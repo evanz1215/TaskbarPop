@@ -203,6 +203,8 @@
   "openNewWindow": "Ouvrir une nouvelle fenêtre",
   "openNewWindowKeys": "Maj + clic",
   "openNewWindowHint": "Maj + clic\u00A0: nouvelle fenêtre",
+  "dropIntoGroup": "Ajouter à «\u00A0{group}\u00A0»",
+  "onlyFiles": "Fichiers, raccourcis et dossiers uniquement",
   "runAsAdmin": "Exécuter en tant qu’administrateur",
   "alwaysRunAsAdmin": "Toujours exécuter en tant qu’administrateur",
   "settingsCommand": "Paramètres…",

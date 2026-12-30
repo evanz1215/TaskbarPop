@@ -1,11 +1,16 @@
 //! 在展開的群組裡改的設定。
 
-use taskbarpop_core::config::Item;
+use std::path::Path;
+
+use taskbarpop_core::backups::DayBackup;
+use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::document::{GroupDocument, SaveResult};
 use taskbarpop_core::settings::{self, Change, Style};
 use taskbarpop_core::texts::Texts;
-use taskbarpop_core::{paths, safe_file};
+use taskbarpop_core::{dropped, paths, safe_file};
 use taskbarpop_shell::error_log;
+
+use crate::rebuild::Content;
 
 /// 沒有存成時回傳要顯示的訊息。
 pub fn style(style: Style) -> Result<(), String> {
@@ -38,9 +43,52 @@ pub fn admin(group: &str, item: &Item, admin: bool) -> Result<(), String> {
     }
 }
 
+/// 存成的結果。
+#[derive(Debug, PartialEq)]
+pub struct Added {
+    /// 群組的新內容。
+    pub group: Group,
+    /// 要告訴使用者的話，例如有幾個放不下。
+    pub message: Option<String>,
+    /// 存檔之前所有群組的內容，決定要不要重建捷徑。
+    pub before: Content,
+}
+
+/// 把檔案依序加到群組最後面。shown 是畫面上的內容，和檔案裡的不同就不寫。沒有存成時回傳要顯示的訊息。
+pub fn add(
+    file: &Path, shown: &Group, paths: &[String], backup: &mut DayBackup, log: impl Fn(&std::io::Error),
+) -> Result<Added, String> {
+    let mut document = GroupDocument::load(file);
+    let texts = Texts::reload();
+    if let Some(error) = &document.read_error {
+        log(error);
+    }
+    if let Some(error) = document.errors.first() {
+        return Err(texts.not_saved(error));
+    }
+    let groups = document.groups();
+    if !groups.contains(shown) {
+        return Err(texts.changed_elsewhere());
+    }
+    let items: Vec<Item> = paths.iter().map(|path| dropped::to_item(path)).collect();
+    let message = dropped::add(&mut document, &shown.id, &items);
+    match document.save_dragged(backup) {
+        SaveResult::Saved | SaveResult::Unchanged => {
+            let group = document.group(&shown.id).unwrap_or_else(|| shown.clone());
+            Ok(Added { group, message, before: Content::of(groups.iter()) })
+        }
+        SaveResult::Failed { reason, error } => {
+            log(&error);
+            Err(texts.not_saved(&reason))
+        }
+        SaveResult::ChangedElsewhere | SaveResult::Locked => Err(texts.changed_elsewhere()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use taskbarpop_core::testing::TempFolder;
 
     // 這個程式裡只有這一個測試改環境變數。
@@ -69,5 +117,93 @@ mod tests {
         assert!(admin("dev", &item("乙"), true).is_err());
         assert_eq!(std::fs::read(paths::groups_file()).unwrap(), b"{");
         unsafe { std::env::remove_var(paths::HOME_VARIABLE) };
+    }
+
+    /// dev 有 count 個 App；other 是另一組，手寫的內容要原樣留著。
+    fn file_with(temp: &TempFolder, count: usize) -> (std::path::PathBuf, Group) {
+        let items: Vec<String> = (0..count).map(|i| format!(r#"{{ "name": "{i}", "appId": "A{i}", "note": 1.0 }}"#)).collect();
+        let other = r#"{ "id": "other", "items": [{ "appId": "B" }], "mine": [1, 2.0] }"#;
+        let file = temp.file("groups.json");
+        std::fs::write(&file, format!(r#"{{ "groups": [{{ "id": "dev", "name": "開發", "items": [{}] }}, {other}] }}"#, items.join(","))).unwrap();
+        let shown = GroupDocument::load(&file).group("dev").unwrap();
+        (file, shown)
+    }
+
+    fn no_log(error: &std::io::Error) {
+        panic!("{error}");
+    }
+
+    #[test]
+    fn dropped_files_are_added_at_the_end_in_order() {
+        let temp = TempFolder::new();
+        let (file, shown) = file_with(&temp, 2);
+        let paths = [r"D:\x\甲.txt", r"D:\x\乙.b.lnk"].map(String::from);
+        let added = add(&file, &shown, &paths, &mut DayBackup::default(), no_log).unwrap();
+        let expected = [&shown.items[..], &[Item::path("甲", &paths[0]), Item::path("乙.b", &paths[1])]].concat();
+        assert_eq!((&added.group.items, &added.message), (&expected, &None));
+        let document = GroupDocument::load(&file);
+        assert_eq!(document.group("dev"), Some(added.group));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("2.0") && text.contains(r#""mine""#) && text.matches("1.0").count() == 2, "{text}");
+    }
+
+    #[test]
+    fn only_as_many_as_fit_are_added_and_the_rest_is_reported() {
+        let temp = TempFolder::new();
+        let (file, shown) = file_with(&temp, 11);
+        let paths = ["甲", "乙", "丙"].map(|name| format!(r"D:\x\{name}.txt"));
+        let added = add(&file, &shown, &paths, &mut DayBackup::default(), no_log).unwrap();
+        assert_eq!((added.group.items.len(), added.group.items[11].name.as_str()), (12, "甲"));
+        assert_eq!(added.message, Some(Texts::current().not_all_added(12, 2)));
+    }
+
+    #[test]
+    fn group_changed_elsewhere_or_a_broken_file_is_not_written() {
+        let (moved, broken) = (r#""items": [{ "name": "1", "appId": "A1", "note": 1.0 },{ "name": "0", "appId": "A0", "note": 1.0 }]"#, "{");
+        let original = r#""items": [{ "name": "0", "appId": "A0", "note": 1.0 },{ "name": "1", "appId": "A1", "note": 1.0 }]"#;
+        let longer = original.replace("}]", r#"}, { "appId": "C" }]"#);
+        for (from, to) in [
+            (original, moved),
+            (original, &longer),
+            ("開發", "改名"),
+            (r#""name": "0""#, r#""name": "零""#),
+            (r#""id": "dev""#, r#""id": "gone""#),
+        ] {
+            let temp = TempFolder::new();
+            let (file, shown) = file_with(&temp, 2);
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(text.contains(from), "{from}");
+            let changed = text.replacen(from, to, 1);
+            std::fs::write(&file, &changed).unwrap();
+            let result = add(&file, &shown, &[r"D:\x\甲.txt".into()], &mut DayBackup::default(), no_log);
+            assert_eq!(result, Err("設定檔在別處改過，已重新載入，剛才的改動沒有存。".into()), "{to}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
+            assert!(!temp.file("backups").exists());
+        }
+        let temp = TempFolder::new();
+        let (file, shown) = file_with(&temp, 2);
+        std::fs::write(&file, broken).unwrap();
+        let error = GroupDocument::load(&file).errors[0].clone();
+        let result = add(&file, &shown, &[r"D:\x\甲.txt".into()], &mut DayBackup::default(), no_log);
+        assert_eq!(result, Err(Texts::current().not_saved(&error)));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+    }
+
+    #[test]
+    fn nothing_is_written_when_the_backup_that_is_due_fails() {
+        let temp = TempFolder::new();
+        let (file, shown) = file_with(&temp, 2);
+        let original = std::fs::read(&file).unwrap();
+        std::fs::write(temp.file("backups"), "占用名稱").unwrap();
+        let (logged, mut backup) = (Cell::new(0), DayBackup::default());
+        let paths = [r"D:\x\甲.txt".to_string()];
+        let text = add(&file, &shown, &paths, &mut backup, |_| logged.set(logged.get() + 1)).unwrap_err();
+        assert!(text.contains("備份失敗"), "{text}");
+        assert_eq!((logged.get(), std::fs::read(&file).unwrap()), (1, original.clone()));
+        // 資料夾好了就能存，備份和拖曳之前逐位元組相同。
+        std::fs::remove_file(temp.file("backups")).unwrap();
+        add(&file, &shown, &paths, &mut backup, no_log).unwrap();
+        let backups = std::fs::read_dir(temp.file("backups")).unwrap().map(|file| std::fs::read(file.unwrap().path()).unwrap());
+        assert!(backups.collect::<Vec<_>>().iter().all(|content| *content == original));
     }
 }

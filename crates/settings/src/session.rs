@@ -1050,6 +1050,8 @@ impl Session {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.save_timer = None;
+        // 改檔的那一邊也可能重畫了圖示，改回原樣時要真的重建。
+        self.built = None;
         let document = GroupDocument::load(&self.files.groups);
         if let Some(problem) = &document.read_error {
             error_log::write(problem);
@@ -1107,7 +1109,7 @@ impl Session {
         let wanted = ShortcutContent::of(&self.groups);
         let icons_changed = self.built.as_ref().is_none_or(|built| built.icons != wanted.icons);
         self.built = Some(wanted);
-        let updated = self.shortcuts.update(self.groups.to_vec(), icons_changed, pin);
+        let updated = self.shortcuts.update(icons_changed, pin);
         let (sender, receiver) = oneshot::channel();
         cx.spawn(async move |this, cx| {
             let result = updated.await.unwrap_or_else(|_| Err(io::Error::from_raw_os_error(windows::Win32::Foundation::ERROR_OPERATION_ABORTED.0 as i32)));
@@ -1132,8 +1134,7 @@ impl Session {
 
     /// notify 是失敗時要不要提示；打開視窗時的那一次只寫進記錄檔。
     fn rename_settings_shortcut(&mut self, notify: bool, cx: &mut Context<Self>) {
-        let groups = self.errors().is_empty().then(|| self.groups.to_vec());
-        let renamed = self.shortcuts.rename_settings(groups);
+        let renamed = self.shortcuts.rename_settings();
         cx.spawn(async move |this, cx| {
             if let Ok(Err(error)) = renamed.await {
                 let _ = this.update(cx, |session, cx| {

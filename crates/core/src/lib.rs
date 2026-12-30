@@ -4,6 +4,7 @@ pub mod backups;
 pub mod command_line;
 pub mod config;
 pub mod document;
+pub mod dropped;
 pub mod file_names;
 pub mod gate;
 pub mod hotkey;

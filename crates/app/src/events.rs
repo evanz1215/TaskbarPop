@@ -45,6 +45,8 @@ pub enum Event {
     Located { opening: Opening, anchor: Anchor, icons: Icons },
     Searched { number: u64, plan: Plan, search: Search },
     Prepared { icons: Icons, plan: Plan, search: Option<Search> },
+    /// 換了內容的視窗用的圖示載入好了。
+    IconsLoaded { number: u64, icons: Icons },
     Launched(Option<String>),
     MessageClosed { text: String, then: Then },
     /// 更新有結果了。

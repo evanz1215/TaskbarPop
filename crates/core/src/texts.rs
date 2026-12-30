@@ -676,6 +676,14 @@ impl Texts {
         self.say("openNewWindowHint", &[], None)
     }
 
+    // 拖曳時游標旁的說明；放滿與已經在群組裡用群組頁的那兩句
+    pub fn drop_into_group(self, group: &str) -> String {
+        self.say("dropIntoGroup", &[("group", &group)], None)
+    }
+    pub fn only_files(self) -> String {
+        self.say("onlyFiles", &[], None)
+    }
+
     // 系統管理員身分；第二句也用在設定視窗
     pub fn run_as_admin(self) -> String {
         self.say("runAsAdmin", &[], None)

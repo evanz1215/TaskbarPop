@@ -112,6 +112,46 @@ impl Fan {
         }
     }
 
+    /// 設定檔裡這一組現在應該有的內容，包含展開之後才在選單改過的。
+    pub fn shown_group(&self) -> Group {
+        let items = self.group.items.iter().map(|item| Item { admin: self.is_admin(item), ..item.clone() });
+        Group { items: items.collect(), ..self.group.clone() }
+    }
+
+    /// 每個項目與畫面上的圖示。
+    pub fn icons(&self) -> impl Iterator<Item = (Item, Arc<Icon>)> {
+        self.shown_group().items.into_iter().zip(self.icons.iter().cloned())
+    }
+
+    /// 內容換成 group 的同一個群組，已經展開好，沒有動畫。原本就有的項目沿用圖示與小點，新的項目先用 icon。
+    pub fn replaced(&self, group: Group, icon: &Arc<Icon>, frame: Frame, now: f64) -> Self {
+        let shown = self.shown_group().items;
+        let before: Vec<Option<usize>> = group.items.iter().map(|item| shown.iter().position(|old| old == item)).collect();
+        let icons = before.iter().map(|&old| old.map_or(icon, |old| &self.icons[old]).clone()).collect();
+        let mut fan = Self::new(group, icons, self.settings.clone(), self.theme, frame, self.animate);
+        // 身分包含要不要用系統管理員身分，在選單改過的要換成新的。
+        for (new, old) in fan.group.items.iter().zip(before) {
+            let Some(old) = old.map(|old| &self.group.items[old]) else { continue };
+            fan.running.extend(self.running.get(old).map(|&window| (new.clone(), window)));
+            fan.windows.extend(self.windows.get(old).map(|windows| (new.clone(), windows.clone())));
+            fan.elevatable.extend(self.elevatable.contains(old).then(|| new.clone()));
+        }
+        fan.phase = Phase::Open;
+        fan.view.settle();
+        fan.mark_running(now);
+        fan
+    }
+
+    /// 換上比視窗晚載入好的圖示；這一組沒有的項目不理會。
+    pub fn set_icons(&mut self, loaded: &[(Item, Arc<Icon>)]) {
+        for (index, item) in self.group.items.iter().enumerate() {
+            if let Some((_, icon)) = loaded.iter().find(|(of, _)| of == item) {
+                self.icons[index] = icon.clone();
+                self.view.set_icon(index, icon);
+            }
+        }
+    }
+
     pub fn phase(&self) -> Phase {
         self.phase
     }
@@ -609,6 +649,35 @@ mod tests {
         assert_eq!(fan.view.windows(0), 2);
         assert!(draw(&mut fan) == draw(&mut closed));
         assert_eq!(fan.choose(0, false, 0.0), chosen(item("甲"), Some(11)));
+    }
+
+    #[test]
+    fn replaced_group_is_open_at_once_and_keeps_what_was_known() {
+        const NEW: u32 = 0xFF0000FF;
+        let mut fan = create(WhenRunning::Switch, item("甲"), true);
+        fan.set_windows(HashMap::from([(item("甲"), vec![listed(11, "一"), listed(12, "二")])]));
+        fan.set_running(only_first(), 0.0);
+        fan.set_elevatable(HashSet::from([item("甲")]));
+        fan.admin_saved(item("甲"), true);
+        let admin = Item { admin: true, ..item("甲") };
+        assert_eq!(fan.shown_group().items, [admin.clone(), item("乙")]);
+
+        // 換過位置，再多一個新的。
+        let items = vec![item("乙"), admin.clone(), item("丙")];
+        let group = Group { items, ..fan.shown_group() };
+        let mut new = fan.replaced(group.clone(), &icon(NEW), frame(3, 1000.0, 48.0, 1.0), 0.0);
+        assert_eq!((new.phase(), new.is_moving(), &new.shown_group()), (Phase::Open, false, &group));
+        assert_eq!([0, 1, 2].map(|i| new.view.windows(i)), [0, 2, 0]);
+        let colours = |fan: &Fan| fan.icons().map(|(item, icon)| (item.name, icon.image.pixels[0])).collect::<Vec<_>>();
+        let pair = |name: &str, colour| (name.to_string(), colour);
+        assert_eq!(colours(&new), [pair("乙", SECOND_ICON), pair("甲", FIRST_ICON), pair("丙", NEW)]);
+        assert_eq!(menu(&new, 1), with(&["一", "二", "—", NEW_WINDOW, "✓永遠以系統管理員身分執行"]));
+
+        // 新的圖示載入好了；不在這一組的不理會。
+        new.set_icons(&[(item("丁"), icon(FIRST_ICON)), (item("丙"), icon(SECOND_ICON))]);
+        assert_eq!(colours(&new), [pair("乙", SECOND_ICON), pair("甲", FIRST_ICON), pair("丙", SECOND_ICON)]);
+        assert_eq!(new.choose(1, false, 0.0), chosen(admin, Some(11)));
+        assert_eq!(new.phase(), Phase::Closing);
     }
 
     #[test]

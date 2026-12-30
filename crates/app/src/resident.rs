@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use taskbarpop_core::backups::DayBackup;
 use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::gate::ToggleGate;
 use taskbarpop_core::layout::{Point, Rect};
@@ -28,18 +29,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::w;
 
-use crate::drop_target::Drag;
+use crate::drag_label::DragLabel;
 use crate::events::{Event, Icons, Opening, Poster, Then, WAKE, now};
 use crate::frame_clock;
 use crate::hotkeys::{Asked, Groups, Hotkeys, OnWindow, Press};
 use crate::fan_window::{self, FanWindow, Outcome};
 use crate::lookup::Lookup;
+use crate::rebuild::Rebuilder;
 use crate::tray::{self, Notice, Tray};
 use crate::{cli, menu, save};
 
 // 由點群組啟動時，先讓第一次展開跑完。
 const START_DELAY: Duration = Duration::from_secs(3);
 const CLOSE_SETTINGS_TIMEOUT: Duration = Duration::from_secs(3);
+/// 結束時最多等捷徑重建這麼久；--exit 只等 5 秒。
+const REBUILD_TIMEOUT: Duration = Duration::from_secs(3);
 const POLL_INTERVAL: Duration = Duration::from_millis(30);
 /// 選單開著時由 Windows 的迴圈收訊息，靠計時器才輪得到我們。
 const MENU_TIMER: usize = 1;
@@ -75,6 +79,11 @@ struct Resident {
     found: Option<(u64, crate::lookup::Found)>,
     gate: ToggleGate,
     fans: Vec<FanWindow>,
+    /// 拖曳時游標旁的說明。
+    label: DragLabel,
+    /// 拖曳存檔時同一天只備份一次。
+    backup: DayBackup,
+    rebuilder: Rebuilder,
     /// 最後一次開啟要求；等待期間又點了一次時以最後一次為準。
     number: u64,
     /// 還沒做完的展開與啟動。
@@ -130,6 +139,9 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
         found: None,
         gate: ToggleGate::default(),
         fans: Vec::new(),
+        label: DragLabel::default(),
+        backup: DayBackup::default(),
+        rebuilder: Rebuilder::new(),
         number: 0,
         busy: 0,
         was_busy: false,
@@ -156,6 +168,9 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
     }
     RESIDENT.set(Some(resident));
     main_loop();
+    if with(|resident| resident.rebuilder.wait(REBUILD_TIMEOUT)) == Some(false) {
+        error_log::write("Rebuilding the group shortcuts did not finish before exiting.");
+    }
     RESIDENT.set(None);
     Ok(())
 }
@@ -315,6 +330,7 @@ impl Resident {
             }
         }
         self.fans.retain(|fan| !fan.is_closed());
+        self.label.show(self.fans.iter().find_map(FanWindow::said).as_ref());
 
         let busy = self.busy > 0 || !self.fans.is_empty();
         self.group_open.store(!self.fans.is_empty(), Ordering::Relaxed);
@@ -395,6 +411,13 @@ impl Resident {
                     self.when_idle();
                 }
             }
+            Event::IconsLoaded { number, icons } => {
+                if let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == number) {
+                    fan.fan.set_icons(&icons);
+                    fan.redraw();
+                }
+                self.lookup.icons.extend(icons);
+            }
             Event::Launched(message) => {
                 self.busy -= 1;
                 if let Some(text) = message {
@@ -432,14 +455,9 @@ impl Resident {
                 }
             }
             Event::Dragged { window, drag } => {
-                // 實機檢查用，步驟 2 移除。
-                match drag {
-                    Drag::Entered(files) => error_log::write(format!("拖曳檢查：DragEnter 收到 {files} 個檔案")),
-                    Drag::Dropped(files) => error_log::write(format!("拖曳檢查：Drop 收到 {files} 個檔案")),
-                    Drag::Left => {}
-                }
                 if let Some(i) = self.fan_of(HWND(window as *mut _)) {
-                    self.fans[i].dragged(drag);
+                    let outcomes = self.fans[i].dragged(drag);
+                    self.outcomes(i, outcomes);
                 }
             }
             Event::Quit => self.quit = true,
@@ -635,10 +653,52 @@ impl Resident {
                     let over = contains(fan.anchor.button, screens::cursor());
                     self.gate.closed_by_deactivation(&fan.fan.group.id, over, self.started.elapsed());
                 }
+                Outcome::Add(paths) => self.add(i, &paths),
                 Outcome::Menu { index, x, y } => {
                     self.menu = Some(Menu::Fan { number: self.fans[i].number, index, x, y });
                 }
             }
+        }
+    }
+
+    /// 把檔案加到第 i 個視窗的群組，存成之後馬上換成新內容。
+    fn add(&mut self, i: usize, paths: &[String]) {
+        let shown = self.fans[i].fan.shown_group();
+        match save::add(&paths::groups_file(), &shown, paths, &mut self.backup, |error| error_log::write(error)) {
+            Ok(added) => {
+                self.rebuilder.request(&added.before);
+                self.refresh();
+                self.replace(i, added.group);
+                if let Some(text) = added.message {
+                    self.show(text, Then::Nothing);
+                }
+            }
+            Err(text) => {
+                self.refresh();
+                self.show(text, Then::Nothing);
+            }
+        }
+    }
+
+    /// 第 i 個視窗換成顯示 group；新項目的圖示與執行中的小點在背景查，查好再換上去。
+    fn replace(&mut self, i: usize, group: Group) {
+        self.interrupt();
+        let number = self.number;
+        let mut fan = match self.fans[i].replaced(number, group, self.poster.clone()) {
+            Ok(fan) => fan,
+            Err(error) => return error_log::write(error),
+        };
+        // 重讀設定檔時清掉了，這一組的還能用。
+        self.lookup.icons.extend(self.fans[i].fan.icons());
+        fan.open_quietly(self.poster.clone());
+        let items = fan.fan.group.items.clone();
+        // 新的先顯示，舊的才關掉，畫面不會閃一下。
+        self.fans[i] = fan;
+        let plan = self.lookup.plan(&items, false);
+        self.search(plan, None, move |plan, search| Event::Searched { number, plan, search });
+        let (missing, poster) = (self.lookup.missing_icons(items.iter()), self.poster.clone());
+        if !missing.is_empty() {
+            std::thread::spawn(move || poster.post(Event::IconsLoaded { number, icons: load_icons(&missing, None) }));
         }
     }
 

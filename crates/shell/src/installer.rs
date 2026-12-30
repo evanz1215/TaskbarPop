@@ -3,22 +3,22 @@
 use std::io;
 use std::path::Path;
 
-use taskbarpop_core::config::{self, Config};
+use taskbarpop_core::config::Config;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{paths, safe_file, suggestions};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows_core::{HSTRING, PCWSTR};
 
-use crate::shortcuts::{self, Keep, Written};
-use crate::{app_catalog, error_log, folders};
+use crate::shortcuts::{self, Places, Written};
+use crate::{app_catalog, error_log, folders, rebuild_lock};
 
 /// 準備 groups.json、圖示與捷徑。exe 是捷徑要指向的執行檔。
 pub fn run(open_folder: bool, exe: &Path, show: impl FnOnce(&str)) -> io::Result<i32> {
     suggestions::write_if_missing(&paths::groups_file(), app_catalog::list)?;
-    let config = config::load(&paths::groups_file());
+    let Updated { config, written, problem } = update_shortcuts(exe)?;
     let mut messages = config.errors.clone();
-    let written = update_shortcuts(&config, exe, &mut messages)?;
+    messages.extend(problem);
     if open_folder {
         let folder = HSTRING::from(paths::shortcuts_folder().as_os_str());
         unsafe { ShellExecuteW(None, PCWSTR::null(), &folder, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
@@ -36,13 +36,11 @@ pub fn run(open_folder: bool, exe: &Path, show: impl FnOnce(&str)) -> io::Result
 /// 安裝可能是安靜模式，所以不顯示訊息：失敗與 groups.json 寫錯的地方都寫進 error.log，結束碼一律是 0。
 pub fn after_install(exe: &Path) -> i32 {
     if paths::groups_file().exists() {
-        let config = config::load(&paths::groups_file());
-        if !config.errors.is_empty() {
-            error_log::write(config.errors.join("\n"));
-        }
         // 設定捷徑沒有更新時，update_shortcuts 已經寫進 error.log 了。
-        if let Err(error) = update_shortcuts(&config, exe, &mut Vec::new()) {
-            error_log::write(error);
+        match update_shortcuts(exe) {
+            Ok(Updated { config, .. }) if config.errors.is_empty() => {}
+            Ok(Updated { config, .. }) => error_log::write(config.errors.join("\n")),
+            Err(error) => error_log::write(error),
         }
     }
     0
@@ -59,22 +57,26 @@ pub fn add_to_desktop(exe: &Path) -> i32 {
     }
 }
 
-/// 重建所有群組與設定視窗的捷徑。設定捷徑沒有更新時，messages 會加上要告訴使用者的話。
-fn update_shortcuts(config: &Config, exe: &Path, messages: &mut Vec<String>) -> io::Result<Written> {
-    // 設定有錯時，少掉的群組可能只是打錯字，舊捷徑先留著。
-    let keep = Keep { empty: &config.empty_groups, remove_old: config.errors.is_empty() };
-    let icons = paths::icons_folder();
-    let written = shortcuts::rebuild(&config.groups, keep, exe, &paths::shortcuts_folder(), &icons)?;
-    if let Some(folder) = folders::start_menu() {
-        shortcuts::update_start_menu(&folder, &written, keep, exe, &icons, &[])?;
-    }
+struct Updated {
+    config: Config,
+    written: Written,
+    /// 設定捷徑沒有更新時要告訴使用者的話。
+    problem: Option<String>,
+}
+
+/// 照 groups.json 重建所有群組與設定視窗的捷徑；別的程式正在重建時等它做完。
+fn update_shortcuts(exe: &Path) -> io::Result<Updated> {
+    let places =
+        Places { exe: exe.into(), shortcuts: paths::shortcuts_folder(), icons: paths::icons_folder(), start_menu: folders::start_menu() };
+    let (config, written) =
+        rebuild_lock::run(&paths::groups_file(), |config| Ok((config.clone(), shortcuts::rebuild_groups(config, &places)?)))?;
     // 不能算失敗：群組都做好了。
-    if let Err(error) = shortcuts::write_settings(&paths::shortcuts_folder(), exe) {
+    let problem = shortcuts::write_settings(&places.shortcuts, exe).err().map(|error| {
         error_log::write(&error);
-        messages.push(Texts::current().shortcuts_not_updated(&safe_file::reason(&error)));
-    }
+        Texts::current().shortcuts_not_updated(&safe_file::reason(&error))
+    });
     app_catalog::refresh_icons();
-    Ok(written)
+    Ok(Updated { config, written, problem })
 }
 
 #[cfg(test)]

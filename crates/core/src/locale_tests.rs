@@ -60,7 +60,7 @@ fn glossary() -> HashMap<String, HashMap<String, String>> {
     rows[1..].iter().map(|row| (row[0].clone(), names.iter().cloned().zip(row.iter().cloned()).skip(1).collect())).collect()
 }
 
-const WORDS: [(&str, &[&str]); 14] = [
+const WORDS: [(&str, &[&str]); 15] = [
     ("TaskbarPop Settings", &["settingsTitle"]),
     ("Language", &["languageLabel"]),
     ("Use system setting", &["useSystemSetting"]),
@@ -73,6 +73,7 @@ const WORDS: [(&str, &[&str]); 14] = [
     ("Light／Dark", &["themeLight", "themeDark"]),
     ("Running", &["running"]),
     ("Open new window", &["openNewWindow"]),
+    ("Only files, shortcuts, and folders", &["onlyFiles"]),
     ("Run as administrator", &["runAsAdmin"]),
     (
         "Browsers／Chat／Work／Media／Games／Development／AI & Design",
@@ -321,4 +322,19 @@ fn settings_titles_can_be_file_names() {
         let title = Texts(language).settings_title();
         assert_eq!(crate::file_names::sanitize(&title), title);
     }
+}
+
+#[test]
+fn drag_labels_name_the_group_and_have_no_full_stop() {
+    let mut seen = Vec::new();
+    for language in Language::ALL {
+        let texts = Texts(language);
+        let into = texts.drop_into_group("開發");
+        assert!(into.contains(&quoted(language, "開發")), "{language:?}：{into}");
+        for text in [into, texts.only_files()] {
+            assert!(!text.ends_with(['.', '。']), "{language:?}：{text}");
+            seen.push(text);
+        }
+    }
+    assert_eq!(seen[..4], ["加入「開發」", "只能放檔案、捷徑或資料夾", "Add to “開發”", "Only files, shortcuts, and folders"]);
 }

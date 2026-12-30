@@ -11,7 +11,8 @@ use crate::json::{self, Value, same_text};
 use crate::layout::MAX_ITEMS;
 use crate::paths::expand_variables;
 use crate::texts::Texts;
-use crate::{backups, safe_file, win};
+use crate::backups::{self, DayBackup};
+use crate::{safe_file, win};
 
 pub const MAX_GROUP_NAME_LENGTH: usize = 40;
 
@@ -343,6 +344,26 @@ impl GroupDocument {
 
     /// 除了 Saved 以外，檔案都維持原狀。檔案正被別的程式使用時會等一下再試。
     pub fn save(&mut self) -> SaveResult {
+        self.save_at(&win::local_stamp())
+    }
+
+    /// 和 save 相同，但是同一天只在第一次留備份；檔案在上次之後被別處改過時再留一份。
+    /// 每次拖曳都重新載入，所以由呼叫的人保管 backup。
+    pub fn save_dragged(&mut self, backup: &mut DayBackup) -> SaveResult {
+        self.save_dragged_at(backup, &win::local_stamp())
+    }
+
+    fn save_dragged_at(&mut self, backup: &mut DayBackup, stamp: &str) -> SaveResult {
+        self.backed_up |= self.file_content.as_ref().is_some_and(|content| backup.covers(stamp, content));
+        let result = self.save_at(stamp);
+        // 備份好了但是沒有寫成時也記著，再試一次才不會多一份一樣的，把舊的擠掉。
+        if let Some(content) = self.file_content.as_ref().filter(|_| self.backed_up) {
+            backup.remember(stamp, content);
+        }
+        result
+    }
+
+    fn save_at(&mut self, stamp: &str) -> SaveResult {
         if !self.errors.is_empty() {
             return SaveResult::Locked;
         }
@@ -361,7 +382,7 @@ impl GroupDocument {
             // 每次載入後只備份一次。
             if let Some(content) = self.file_content.as_ref().filter(|_| !self.backed_up) {
                 backups::save_original(&self.path, content)?;
-                backups::save_dated(&self.path, content, &win::local_stamp(), Some(BACKUPS_TO_KEEP))?;
+                backups::save_dated(&self.path, content, stamp, Some(BACKUPS_TO_KEEP))?;
             }
             self.backed_up = true;
             backing_up = false;
@@ -850,6 +871,89 @@ mod tests {
         let SaveResult::Failed { reason, .. } = document.save() else { panic!() };
         assert!(reason.starts_with("備份失敗，"), "{reason}");
         assert_eq!(text(&temp), TWO);
+    }
+
+    /// 每次都重新載入再改，和拖曳存檔相同；回傳改之前的內容。
+    fn drag(temp: &TempFolder, backup: &mut DayBackup, name: &str, stamp: &str) -> String {
+        let before = text(temp);
+        let mut document = GroupDocument::load(&temp.file("groups.json"));
+        assert!(document.rename_group("dev", name));
+        assert!(matches!(document.save_dragged_at(backup, stamp), SaveResult::Saved));
+        before
+    }
+
+    fn dated_backups(temp: &TempFolder) -> Vec<(String, String)> {
+        let mut found: Vec<(String, String)> = std::fs::read_dir(temp.file("backups"))
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .map(|path| (path.file_name().unwrap().to_str().unwrap().into(), std::fs::read_to_string(&path).unwrap()))
+            .filter(|(name, _)| name != "groups-original.json")
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn old_backups(temp: &TempFolder, count: usize) -> Vec<(String, String)> {
+        std::fs::create_dir(temp.file("backups")).unwrap();
+        for day in 1..=count {
+            std::fs::write(temp.file(&format!("backups/groups-202601{day:02}-000000.json")), format!("舊的 {day}")).unwrap();
+        }
+        dated_backups(temp)
+    }
+
+    #[test]
+    fn dragging_many_times_a_day_keeps_the_first_backup_and_the_old_ones() {
+        for (count, lost) in [(9, 0), (10, 1)] {
+            let (temp, _) = open(TWO);
+            let mut expected = old_backups(&temp, count).split_off(lost);
+            let mut backup = DayBackup::default();
+            for i in 0..11 {
+                drag(&temp, &mut backup, &format!("第 {i} 次"), &format!("20261230-1000{i:02}"));
+            }
+            expected.push(("groups-20261230-100000.json".into(), TWO.into()));
+            assert_eq!(dated_backups(&temp), expected, "{count}");
+            // 放回去就能還原。
+            std::fs::copy(temp.file("backups/groups-20261230-100000.json"), temp.file("groups.json")).unwrap();
+            assert_eq!(text(&temp), TWO);
+        }
+    }
+
+    #[test]
+    fn dragging_backs_up_again_after_someone_else_changed_the_file_or_on_another_day() {
+        let (temp, _) = open(TWO);
+        let mut backup = DayBackup::default();
+        drag(&temp, &mut backup, "一", "20261230-100000");
+        drag(&temp, &mut backup, "二", "20261230-100001");
+        let others = text(&temp).replace("二", "別人改的");
+        std::fs::write(temp.file("groups.json"), &others).unwrap();
+        drag(&temp, &mut backup, "三", "20261230-100002");
+        drag(&temp, &mut backup, "四", "20261230-100003");
+        let next_day = drag(&temp, &mut backup, "五", "20261231-000000");
+        let expected = [
+            ("groups-20261230-100000.json".to_string(), TWO.to_string()),
+            ("groups-20261230-100002.json".into(), others),
+            ("groups-20261231-000000.json".into(), next_day),
+        ];
+        assert_eq!(dated_backups(&temp), expected);
+    }
+
+    #[test]
+    fn dragging_needs_the_backup_folder_only_when_a_backup_is_due() {
+        let (temp, _) = open(TWO);
+        std::fs::write(temp.file("backups"), "占用名稱").unwrap();
+        let mut backup = DayBackup::default();
+        let mut document = GroupDocument::load(&temp.file("groups.json"));
+        document.rename_group("dev", "一");
+        let SaveResult::Failed { reason, .. } = document.save_dragged_at(&mut backup, "20261230-100000") else { panic!() };
+        assert!(reason.starts_with("備份失敗，"), "{reason}");
+        assert_eq!(text(&temp), TWO);
+
+        std::fs::remove_file(temp.file("backups")).unwrap();
+        drag(&temp, &mut backup, "二", "20261230-100001");
+        std::fs::remove_dir_all(temp.file("backups")).unwrap();
+        std::fs::write(temp.file("backups"), "占用名稱").unwrap();
+        drag(&temp, &mut backup, "三", "20261230-100002");
+        assert_eq!(GroupDocument::load(&temp.file("groups.json")).groups()[0].name, "三");
     }
 
     #[test]

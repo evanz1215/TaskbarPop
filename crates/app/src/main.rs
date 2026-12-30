@@ -4,6 +4,7 @@
 
 mod automation;
 mod cli;
+mod drag_label;
 mod drop_target;
 mod events;
 mod fan_window;
@@ -15,6 +16,7 @@ mod lookup;
 mod menu;
 mod press_hold;
 mod press_watch;
+mod rebuild;
 mod resident;
 mod save;
 mod tray;

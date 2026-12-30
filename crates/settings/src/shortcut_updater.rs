@@ -7,25 +7,17 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use futures::channel::oneshot::Receiver;
-use taskbarpop_core::config::Group;
+use taskbarpop_core::config::{self, Config};
 use taskbarpop_shell::shortcuts::{self, Keep, Written};
-use taskbarpop_shell::{app_catalog, custom_icons};
+use taskbarpop_shell::{app_catalog, custom_icons, rebuild_lock};
 
 use crate::files::Files;
 use crate::worker::Worker;
 
 struct Work {
-    groups: Vec<Group>,
     icons_changed: bool,
     /// 這次要放進開始功能表的群組。
     pins: Vec<String>,
-}
-
-#[derive(Default)]
-struct Inner {
-    next: Option<Work>,
-    /// 已經存檔的所有群組；設定檔有錯時是 None。
-    groups: Option<Vec<Group>>,
 }
 
 /// 只在背景執行緒使用。
@@ -39,7 +31,7 @@ struct Background {
 pub struct ShortcutUpdater {
     worker: Worker,
     files: Files,
-    inner: Arc<Mutex<Inner>>,
+    next: Arc<Mutex<Option<Work>>>,
     background: Arc<Mutex<Background>>,
 }
 
@@ -70,25 +62,25 @@ fn copy(error: &io::Error) -> io::Error {
 
 impl ShortcutUpdater {
     pub fn new(files: Files) -> Self {
-        Self { worker: Worker::start("TaskbarPop 捷徑"), files, inner: Default::default(), background: Default::default() }
+        Self { worker: Worker::start("TaskbarPop 捷徑"), files, next: Default::default(), background: Default::default() }
     }
 
-    /// groups 是所有群組，還沒放 App 的也要在內。pin 是要釘選的群組，它的捷徑會放進開始功能表。
-    pub fn update(&self, groups: Vec<Group>, icons_changed: bool, pin: Option<&str>) -> Receiver<io::Result<()>> {
+    /// 照 groups.json 重建，所以要先存檔。輪到這裡做時才讀檔：等待時常駐程式可能又改過了。
+    /// pin 是要釘選的群組，它的捷徑會放進開始功能表。
+    pub fn update(&self, icons_changed: bool, pin: Option<&str>) -> Receiver<io::Result<()>> {
         // 連續改名時，還沒開始做的那一次直接換成最新的。
         {
-            let mut inner = lock(&self.inner);
-            let before = inner.next.take();
+            let mut next = lock(&self.next);
+            let before = next.take();
             let icons_changed = icons_changed || before.as_ref().is_some_and(|work| work.icons_changed);
             let mut pins = before.map(|work| work.pins).unwrap_or_default();
             pins.extend(pin.map(str::to_string));
-            inner.groups = Some(groups.clone());
-            inner.next = Some(Work { groups, icons_changed, pins });
+            *next = Some(Work { icons_changed, pins });
         }
-        let (files, inner, background) = (self.files.clone(), self.inner.clone(), self.background.clone());
+        let (files, next, background) = (self.files.clone(), self.next.clone(), self.background.clone());
         self.worker.run(move || {
             let mut background = lock(&background);
-            let next = lock(&inner).next.take();
+            let next = lock(&next).take();
             let Some(work) = next else {
                 // 已經和上一次併在一起做完了，結果也相同。
                 return background.failure.as_ref().map_or(Ok(()), |error| Err(copy(error)));
@@ -100,17 +92,17 @@ impl ShortcutUpdater {
     }
 
     /// 設定捷徑是其他語言的名稱時，改成目前的語言；使用者刪掉的不重新產生。
-    /// groups 是已經存檔的所有群組；設定檔有錯時是 None，這時不能動群組的捷徑。
-    pub fn rename_settings(&self, groups: Option<Vec<Group>>) -> Receiver<io::Result<()>> {
-        lock(&self.inner).groups = groups;
-        let (files, inner, background) = (self.files.clone(), self.inner.clone(), self.background.clone());
+    pub fn rename_settings(&self) -> Receiver<io::Result<()>> {
+        let (files, background) = (self.files.clone(), self.background.clone());
         self.worker.run(move || {
             let rename = || shortcuts::rename_settings(&files.shortcuts, &files.exe).map(drop);
             rename().or_else(|error| {
                 // 可能是舊版的群組捷徑占用了這個名稱，重建群組捷徑就會讓出來。不是的話，下面會再失敗一次。
-                // 等待時可能又存了檔，用舊的重建會蓋掉後來的結果，所以現在才讀。
-                let Some(groups) = lock(&inner).groups.clone() else { return Err(error) };
-                lock(&background).rebuild(&files, &Work { groups, icons_changed: false, pins: Vec::new() })?;
+                // 設定檔有錯時不能動群組的捷徑。
+                if !config::load(&files.groups).errors.is_empty() {
+                    return Err(error);
+                }
+                lock(&background).rebuild(&files, &Work { icons_changed: false, pins: Vec::new() })?;
                 rename()
             })
         })
@@ -153,22 +145,28 @@ impl ShortcutUpdater {
 impl Background {
     fn rebuild(&mut self, files: &Files, work: &Work) -> io::Result<()> {
         self.placed.retain(|id| !work.pins.contains(id));
-        let (empty, used): (Vec<_>, Vec<_>) = work.groups.iter().cloned().partition(|g| g.items.is_empty());
-        let keep = Keep { empty: &empty, remove_old: true };
-        let written = shortcuts::rebuild(&used, keep, &files.exe, &files.shortcuts, &files.icons)?;
-        if let Some(folder) = &files.start_menu {
-            self.update_start_menu(folder, files, work, &written, keep)?;
-        }
+        rebuild_lock::run(&files.groups, |config| {
+            // 存檔之後別處可能改壞了，這時少掉的群組不算刪除。
+            let keep = Keep { empty: &config.empty_groups, remove_old: config.errors.is_empty() };
+            let written = shortcuts::rebuild(&config.groups, keep, &files.exe, &files.shortcuts, &files.icons)?;
+            match &files.start_menu {
+                Some(folder) => self.update_start_menu(folder, files, work, config, &written, keep),
+                None => Ok(()),
+            }
+        })?;
         if work.icons_changed {
             app_catalog::refresh_icons();
         }
         Ok(())
     }
 
-    fn update_start_menu(&mut self, folder: &Path, files: &Files, work: &Work, written: &Written, keep: Keep) -> io::Result<()> {
+    fn update_start_menu(
+        &mut self, folder: &Path, files: &Files, work: &Work, config: &Config, written: &Written, keep: Keep,
+    ) -> io::Result<()> {
         let before = shortcuts::group_ids(folder)?;
         // 因為群組刪除而移除的先記著，復原群組時才補得回來。
-        self.removed.extend(before.iter().filter(|id| !work.groups.iter().any(|g| g.id == **id)).cloned());
+        let exists = |id: &String| config.groups.iter().chain(&config.empty_groups).any(|g| g.id == *id);
+        self.removed.extend(before.iter().filter(|id| keep.remove_old && !exists(id)).cloned());
         // 先記下來，中途失敗時才知道要收回哪些。
         self.placed.extend(work.pins.iter().filter(|id| written.contains_key(*id) && !before.contains(*id)).cloned());
         let add: Vec<String> = work.pins.iter().chain(&self.removed).cloned().collect();
@@ -181,4 +179,87 @@ impl Background {
 /// 剩下的時間；已經過了就是 0。
 pub fn left(total: Duration, since: Instant) -> Duration {
     total.saturating_sub(since.elapsed())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{Entity, TestAppContext};
+    use taskbarpop_core::config::Item;
+    use taskbarpop_core::suggestions;
+    use taskbarpop_shell::com::in_sta;
+    use taskbarpop_shell::{group_icon, shell_icon};
+
+    use crate::session::Session;
+    use crate::testing::Bench;
+
+    /// 圖示各不相同的四個程式。
+    fn item(name: &str) -> Item {
+        let file = match name {
+            "甲" => r"explorer.exe",
+            "乙" => r"regedit.exe",
+            "丙" => r"System32\notepad.exe",
+            _ => r"System32\cmd.exe",
+        };
+        Item::path(name, &format!(r"{}\{file}", std::env::var("SystemRoot").unwrap()))
+    }
+
+    fn content(names: [&str; 4]) -> String {
+        let group = config::Group { id: "dev".into(), name: "開發".into(), items: names.map(item).to_vec(), icon: None };
+        suggestions::file_content(&[group])
+    }
+
+    /// 這個順序的群組圖示檔的內容。
+    fn icon(bench: &Bench, names: [&str; 4]) -> Vec<u8> {
+        let path = bench.home.0.file("expected.ico");
+        in_sta(|| {
+            let images: Vec<_> = names.iter().map(|name| shell_icon::load(&item(name), group_icon::SOURCE_SIZE)).collect();
+            group_icon::write(&path, &images).unwrap();
+        });
+        std::fs::read(path).unwrap()
+    }
+
+    fn move_first(bench: &mut Bench, session: &Entity<Session>, to: usize) {
+        bench.cx.update(|cx| {
+            session.update(cx, |session, cx| {
+                assert!(session.move_item(0, to, cx));
+                assert!(session.save_now(cx));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn order_restored_after_a_change_elsewhere_is_drawn_again(cx: &mut TestAppContext) {
+        let mut bench = Bench::new(cx, Some(&content(["乙", "甲", "丙", "丁"])));
+        let (file, drawn) = (bench.files.groups.clone(), bench.files.icons.join("dev.ico"));
+        let (first, second) = (icon(&bench, ["甲", "乙", "丙", "丁"]), icon(&bench, ["乙", "甲", "丙", "丁"]));
+        assert!(first != second);
+        let session = bench.open();
+        move_first(&mut bench, &session, 1);
+        bench.built(&session);
+        assert!(std::fs::read(&drawn).unwrap() == first);
+
+        // 常駐程式改了順序並重畫。
+        std::fs::write(&file, content(["乙", "甲", "丙", "丁"])).unwrap();
+        std::fs::write(&drawn, &second).unwrap();
+        bench.cx.update(|cx| session.update(cx, Session::check_file));
+        move_first(&mut bench, &session, 1);
+        bench.built(&session);
+        assert!(std::fs::read(&drawn).unwrap() == first);
+    }
+
+    #[gpui_kit::test]
+    fn queued_rebuild_uses_what_the_resident_saved_later(cx: &mut TestAppContext) {
+        let mut bench = Bench::new(cx, Some(&content(["甲", "乙", "丙", "丁"])));
+        let (file, drawn) = (bench.files.groups.clone(), bench.files.icons.join("dev.ico"));
+        let session = bench.open();
+        let held = rebuild_lock::Held::wait(&file, Duration::from_secs(5)).unwrap();
+        move_first(&mut bench, &session, 1);
+        let latest = ["丁", "丙", "乙", "甲"];
+        std::fs::write(&file, content(latest)).unwrap();
+        assert!(!drawn.exists());
+        drop(held);
+        bench.built(&session);
+        assert!(std::fs::read(&drawn).unwrap() == icon(&bench, latest));
+    }
 }

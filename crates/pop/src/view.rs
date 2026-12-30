@@ -9,7 +9,7 @@ use taskbarpop_core::settings::{Settings, Show, Style, WhenRunning};
 use taskbarpop_core::spring::{self, Pose};
 use taskbarpop_core::texts::Texts;
 
-use crate::frame::{Frame, snap};
+use crate::frame::{Frame, Screen, snap};
 use crate::parts::{self, DISC_SIDE, RADIUS};
 use crate::raster::{Bitmap, Canvas};
 use crate::text::Font;
@@ -350,6 +350,16 @@ impl View {
         self.hint.image.is_some().then_some(&self.hint_text)
     }
 
+    /// 圖示比視窗晚載入好時換上去，其他的都不變。
+    pub fn set_icon(&mut self, index: usize, icon: &Icon) {
+        let sprite = &mut self.sprites[index];
+        sprite.palette = self.theme.palette_for(icon.pale);
+        sprite.icon = parts::icon(&icon.image, self.style, self.frame.scale);
+        sprite.back = Arc::new(back_for(self.style, &self.theme, icon.pale, self.frame.scale));
+        sprite.drawn = None;
+        self.update_name();
+    }
+
     /// 還有沒有滑過時的放大要繼續動；順便更新到現在的大小。
     pub fn zooming(&mut self, now: f64) -> bool {
         let mut moving = false;
@@ -493,6 +503,22 @@ fn back_for(style: Style, theme: &Theme, pale: bool, scale: f64) -> Back {
     }
 }
 
+/// 拖曳時游標旁的說明，比螢幕寬時才截斷。
+pub fn label(text: &str, family: Option<&str>, theme: &Theme, screen: &Screen) -> Bitmap {
+    let width = (screen.bounds.right - screen.bounds.left) / screen.scale;
+    tag(text, family, 12.0, 18.0, 3.0, &theme.palette(), width, screen.scale)
+}
+
+/// 說明的左上角，螢幕上的像素：在游標右下方，不超出螢幕，下面放不下就改放上面。
+pub fn label_at(cursor: Point, width: usize, height: usize, screen: &Screen) -> (i32, i32) {
+    let (bounds, scale) = (screen.bounds, screen.scale);
+    let (width, height) = (width as f64, height as f64);
+    let below = cursor.y + 24.0 * scale;
+    let top = if below + height <= bounds.bottom { below } else { cursor.y - 8.0 * scale - height };
+    let left = (cursor.x + 16.0 * scale).min(bounds.right - width).max(bounds.left);
+    (left.round() as i32, top.min(bounds.bottom - height).max(bounds.top).round() as i32)
+}
+
 /// 有邊框的一行文字。尺寸是 96 DPI 的單位。
 #[allow(clippy::too_many_arguments)]
 fn tag(text: &str, family: Option<&str>, size: f64, line: f64, padding: f64, palette: &Palette, max: f64, scale: f64) -> Bitmap {
@@ -513,7 +539,7 @@ fn tag(text: &str, family: Option<&str>, size: f64, line: f64, padding: f64, pal
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::frame::{Anchor, Screen};
+    use crate::frame::Anchor;
     use crate::raster::over;
     use taskbarpop_core::language::{Language, LanguageChoice};
     use taskbarpop_core::layout::Rect;
@@ -921,6 +947,68 @@ pub(crate) mod tests {
                     view.hover(None, 2.0);
                     assert_eq!(view.tags(), [None, None]);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn drag_labels_stay_on_the_screen_in_every_language() {
+        let theme = Theme { light: false, accent: ACCENT };
+        for (width, height, scale) in [(1920.0, 1080.0, 1.0), (1920.0, 1080.0, 1.5), (1366.0, 768.0, 1.5)] {
+            // 第二個螢幕，原點不在 0。
+            let bounds = Rect { left: -width, top: 100.0, right: 0.0, bottom: 100.0 + height };
+            let screen = Screen { bounds, work: bounds, scale, refresh_ms: 8.33 };
+            for language in Language::ALL {
+                let texts = Texts(language);
+                // 群組名稱最長 40 個字；全形字最寬，一般的名稱不能截斷。
+                let texts_shown = [
+                    (texts.drop_into_group(&"開".repeat(40)), scale == 1.0),
+                    (texts.drop_into_group("工作與開發"), true),
+                    (texts.only_files(), true),
+                    (texts.group_is_full(12), true),
+                    (texts.already_in_group(), true),
+                ];
+                for (text, whole) in texts_shown {
+                    let image = label(&text, language.font(), &theme, &screen);
+                    assert!(image.width as f64 <= width, "{language:?} {scale}：{text}");
+                    if whole {
+                        let full = Font::new(language.font(), 12.0 * scale).measure(&text).0;
+                        let room = image.width as f64 - 2.0 * (10.0 * scale).round();
+                        assert!(room >= full as f64, "{language:?} {scale}：{text}");
+                    }
+                    for x in [bounds.left, bounds.left + width / 2.0, bounds.right - 1.0] {
+                        for y in [bounds.top, bounds.top + height / 2.0, bounds.bottom - 1.0] {
+                            let (left, top) = label_at(Point::new(x, y), image.width, image.height, &screen);
+                            let (right, bottom) = (left as f64 + image.width as f64, top as f64 + image.height as f64);
+                            assert!(left as f64 >= bounds.left && right <= bounds.right, "{language:?} {x}：{text}");
+                            assert!(top as f64 >= bounds.top && bottom <= bounds.bottom, "{language:?} {y}：{text}");
+                            // 不擋住放開的位置。
+                            assert!(top as f64 > y || bottom < y, "{language:?} {x} {y}：{text}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn late_icon_looks_the_same_as_one_that_was_there_from_the_start() {
+        for &style in Style::ALL {
+            for light in [false, true] {
+                // 第二個原本是白色，換成紅色；第一個反過來。
+                let mut view = create(style, light);
+                view.set_running(&[1, 2, 0], 0.0);
+                view.hover(Some(1), 0.0);
+                draw(&mut view);
+                view.set_icon(0, &icon(WHITE));
+                view.set_icon(1, &icon(RED));
+                let items = ["甲", "乙", "丙"].map(|n| Item::app(n, n));
+                let settings = Settings { style, ..Default::default() };
+                let icons = [icon(WHITE), icon(RED), icon(RED)];
+                let mut expected = View::new(&items, &icons, &settings, view.theme, &view.frame, false);
+                expected.set_running(&[1, 2, 0], 0.0);
+                expected.hover(Some(1), 0.0);
+                assert!(draw(&mut view) == draw(&mut expected), "{style:?} {light}");
             }
         }
     }

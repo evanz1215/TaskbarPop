@@ -203,6 +203,8 @@
   "openNewWindow": "開新視窗",
   "openNewWindowKeys": "Shift + 點選",
   "openNewWindowHint": "按住 Shift 點可開新視窗",
+  "dropIntoGroup": "加入「{group}」",
+  "onlyFiles": "只能放檔案、捷徑或資料夾",
   "runAsAdmin": "以系統管理員身分執行",
   "alwaysRunAsAdmin": "永遠以系統管理員身分執行",
   "settingsCommand": "設定…",

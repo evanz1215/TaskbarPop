@@ -17,7 +17,7 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows_core::{BOOL, HSTRING, PWSTR};
+use windows_core::{BOOL, HSTRING, PWSTR, w};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -244,6 +244,9 @@ fn resident_opens_and_closes_groups_and_launches_apps() {
     assert!(items.iter().all(|item| unsafe { item.CurrentControlType() }.unwrap() == UIA_ButtonControlTypeId));
     assert_eq!(name(&desktop.element(fan)), "TaskbarPop - 開發");
     assert!(picture(fan).iter().filter(|&&pixel| pixel >> 24 == 0xFF).count() > 1000, "畫面上有東西");
+
+    // 展開的視窗登記了接收拖曳；跨程序拿不到接收的那一端，放下檔案由 fan_window 的測試檢查。
+    until("登記接收拖曳", || (!unsafe { GetPropW(fan, w!("OleDropTargetInterface")) }.is_invalid()).then_some(()));
 
     // 鍵盤：左右移動焦點，並循環。
     assert_eq!(focused(&items), None);
