@@ -372,7 +372,7 @@ try {
         # 選單剛出現就選，收合會掉格；人的手沒這麼快，所以停一下再選。
         Start-Sleep -Milliseconds 300
         $script:menuNames = @(Get-MenuItems) -join ','
-        $script:menuWanted = (@(Get-ProbeOrder | ForEach-Object { Get-ProbeTitle $_ }) + '開新視窗,以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,共用底板,只有圖示,設定…') -join ','
+        $script:menuWanted = (@(Get-ProbeOrder | ForEach-Object { Get-ProbeTitle $_ }) + '開新視窗,以系統管理員身分執行,永遠以系統管理員身分執行,全部開啟（2 個）,圓形底,共用底板,只有圖示,設定…') -join ','
         if ($script:menuNames -cne $script:menuWanted) { return $false }
         $null = Select-MenuItem '開新視窗'
         Wait-Closed '開發'
@@ -429,7 +429,7 @@ try {
     $null = Open-Pop '開發' { $null = Start-Pop '--group', 'dev' }
     if (Open-Menu '開發') {
         $names = @(Get-MenuItems) -join ','
-        Check '選單有系統管理員身分的兩項、三種風格與設定' ($names -ceq '以系統管理員身分執行,永遠以系統管理員身分執行,圓形底,共用底板,只有圖示,設定…') $names
+        Check '選單有系統管理員身分的兩項、全部開啟、三種風格與設定' ($names -ceq '以系統管理員身分執行,永遠以系統管理員身分執行,全部開啟（4 個）,圓形底,共用底板,只有圖示,設定…') $names
         $null = Select-MenuItem '圓形底'
         $menuClosed = Wait-Until { @(Get-MenuItems).Count -eq 0 }
         $checked = if (Open-Menu '開發') { Get-Checked } else { '選單沒有再打開' }

@@ -33,7 +33,7 @@ if ($found -ne $Version) { throw "安裝檔的版本是 $found，不是 $Version
 
 $identifier = 'evanz1215.TaskbarPop'
 $repository = 'https://github.com/evanz1215/TaskbarPop'
-$schema = '1.10.0'
+$schema = '1.28.0'
 $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash
 
 function Get-Header([string]$Type) { "# yaml-language-server: `$schema=https://aka.ms/winget-manifest.$Type.$schema.schema.json`n" }

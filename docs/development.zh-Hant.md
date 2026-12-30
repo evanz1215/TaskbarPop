@@ -17,7 +17,7 @@ pwsh scripts\pack.ps1
 
 `main` 只能透過 PR 更改，`Build and test` 通過才能合併，專案擁有者也一樣。版本標籤（`v*`）不能移動或刪除。
 
-`pack.ps1` 把程式做成 `artifacts\TaskbarPop-Setup-<版本>.exe`，第一次要幾分鐘，不會安裝。版本號寫在 `Cargo.toml` 的 `version`，發新版前先改它。第一次執行會從 nuget.org 下載 Inno Setup，只放在 `artifacts`。TaskbarPop 與所有用到的套件的授權聲明會裝在 `app\licenses`。加上 `-Test` 會做測試版，只能裝到 `TASKBARPOP_HOME` 指定的資料夾。
+`pack.ps1` 把程式做成 `artifacts\TaskbarPop-Setup-<版本>.exe`，第一次要幾分鐘，不會安裝。版本號寫在 `Cargo.toml` 的 `version`，發新版前先改它。第一次執行會從 nuget.org 下載 Inno Setup，只放在 `artifacts`。TaskbarPop 與所有用到的套件的授權聲明會裝在 `app\licenses`。Visual C++ 執行元件由 `.cargo\config.toml` 編進程式，使用者不用另外安裝；沒有編進去時，`pack.ps1` 會停下來。加上 `-Test` 會做測試版，只能裝到 `TASKBARPOP_HOME` 指定的資料夾。
 
 它也會在安裝檔旁邊產生 `TaskbarPop-update.json`。已經安裝的程式靠這份簽過名的小檔知道有新版。簽章要用 PowerShell 7 執行，也要有私鑰（見[更新用的金鑰](#更新用的金鑰)）。少了任何一樣，照樣會做出安裝檔並顯示警告，但是不要發布它，因為已經安裝的程式沒辦法更新成那一版。
 
@@ -51,6 +51,7 @@ GitHub 也能打包：到 Actions 頁選「Package」，按「Run workflow」（
 `pwsh scripts\winget.ps1` 在 `artifacts\winget\<版本>` 產生 WinGet 要的三個檔案，再用 `winget validate` 檢查。它讀 `artifacts\TaskbarPop-Setup-<版本>.exe`，找不到或版本不符時就停止。
 
 - `-Version <x.y.z>` 指定版本，預設是 `Cargo.toml` 的 `version`。
+- 檔案用 1.28.0 版的格式。`winget validate` 不認得這個版本時，請先更新 WinGet。
 - `-Installer <檔案>` 改用別的資料夾裡的安裝檔，檔名仍然要是 `TaskbarPop-Setup-<版本>.exe`。
 
 它不會送審。上架檔裡有安裝檔的雜湊與下載網址，所以要等那一版發布之後，用發布的那個安裝檔產生，才能送審。

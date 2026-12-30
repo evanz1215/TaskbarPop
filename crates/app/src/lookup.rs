@@ -32,7 +32,7 @@ pub struct Found {
 }
 
 impl Lookup {
-    /// 設定檔變了，圖示與項目的身分都要重新載入。
+    /// 設定檔變了，或設定視窗要求重新讀取：圖示與項目的身分都要重新載入。
     pub fn forget(&mut self) {
         *self = Self::default();
     }

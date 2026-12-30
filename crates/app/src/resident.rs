@@ -102,6 +102,9 @@ struct Resident {
     /// 已經先查過一次工作列。
     is_taskbar_ready: bool,
     showing: HashSet<String>,
+    /// 啟動一個項目，以及顯示訊息直到使用者關閉；測試換成假的。都在背景執行緒呼叫。
+    launch_item: fn(&Item) -> Launch,
+    show_text: fn(&str),
     tray: Option<Tray>,
     tray_due: Option<Instant>,
     listener: Option<Listener>,
@@ -157,6 +160,8 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
         preparing: None,
         is_taskbar_ready: false,
         showing: HashSet::new(),
+        launch_item: launcher::launch,
+        show_text: error_log::show,
         tray: None,
         tray_due: paths::shows_tray_icon().then(|| now + if first.is_some() { START_DELAY } else { Duration::ZERO }),
         listener: Some(listener),
@@ -513,10 +518,11 @@ impl Resident {
         }
     }
 
-    /// 設定檔有變就重新讀取，快捷鍵也照新內容增減。
+    /// 設定檔有變就重新讀取，快捷鍵也照新內容增減。圖示檔可能剛換過，所以設定檔沒變也重新載入圖示。
     fn refresh(&mut self) {
         self.groups.refresh();
-        self.forget_if_reread();
+        self.groups.take_reread();
+        self.lookup.forget();
     }
 
     // 記住的圖示與身分是照舊的設定檔查的。
@@ -633,13 +639,20 @@ impl Resident {
     /// 查詢視窗和建立視窗不一定哪個先完成，兩邊都好了才能標示開著的 App。
     fn use_found(&mut self) {
         let Some((number, _)) = &self.found else { return };
-        let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == *number) else { return };
+        let Some(i) = self.fans.iter().position(|fan| fan.number == *number) else { return };
         let (_, found) = self.found.take().expect("剛才還在");
+        let fan = &mut self.fans[i];
         fan.fan.set_elevatable(found.elevatable);
         fan.fan.set_openers(found.openers);
         fan.fan.set_windows(found.windows);
         fan.fan.set_running(found.running, now());
         fan.redraw();
+        // 查好之前按過 Ctrl+Enter 的，現在才知道要啟動哪些。
+        let outcomes = fan.act(Fan::open_all_if_waiting);
+        if !outcomes.is_empty() {
+            close_menu();
+        }
+        self.outcomes(i, outcomes);
     }
 
     fn outcomes(&mut self, i: usize, outcomes: Vec<Outcome>) {
@@ -647,9 +660,10 @@ impl Resident {
             match outcome {
                 Outcome::Do(action @ (Action::Choose { .. } | Action::SwitchTo(_))) => {
                     if let Some(item) = switch_or_launch(action, switcher::switch_to) {
-                        self.launch(item);
+                        self.launch(vec![item]);
                     }
                 }
+                Outcome::Do(Action::LaunchAll(items)) => self.launch(items),
                 Outcome::Do(Action::SaveStyle(style)) => {
                     if let Err(text) = save::style(style) {
                         self.show(text, Then::Nothing);
@@ -671,7 +685,9 @@ impl Resident {
                 Outcome::Add(paths) => self.add(i, &paths),
                 Outcome::Reorder { from, to } => self.reorder(i, from, to),
                 Outcome::MoveTo { index, group } => self.move_to(i, index, &group),
-                Outcome::Open { name, opener, files } => self.start(move || launcher::open_with(&name, &opener, &files)),
+                Outcome::Open { name, opener, files } => {
+                    self.start(std::iter::once_with(move || launcher::open_with(&name, &opener, &files)));
+                }
                 Outcome::Menu { index, x, y } => {
                     self.menu = Some(Menu::Fan { number: self.fans[i].number, index, x, y });
                 }
@@ -816,21 +832,26 @@ impl Resident {
         }
     }
 
-    fn launch(&mut self, item: Item) {
-        self.start(move || launcher::launch(&item));
+    /// 照順序啟動，前一個有結果才啟動下一個。
+    fn launch(&mut self, items: Vec<Item>) {
+        let launch = self.launch_item;
+        self.start(items.into_iter().map(move |item| launch(&item)));
     }
 
-    fn start(&mut self, run: impl FnOnce() -> Launch + Send + 'static) {
-        self.busy += 1;
+    /// 在同一個背景執行緒一個一個取出結果，取的時候才真的啟動；每一個都各自回報。
+    fn start(&mut self, results: impl ExactSizeIterator<Item = Launch> + Send + 'static) {
+        self.busy += results.len();
         let poster = self.poster.clone();
         // 啟動時可能停在系統管理員的確認視窗，放在別的執行緒收合動畫才不會卡住。
         std::thread::spawn(move || {
             let _sta = Sta::enter();
-            let failed = match run() {
-                Launch::Failed(message) => Some(message),
-                Launch::Started | Launch::CancelledByUser => None,
-            };
-            poster.post(Event::Launched(failed));
+            for result in results {
+                let failed = match result {
+                    Launch::Failed(message) => Some(message),
+                    Launch::Started | Launch::CancelledByUser => None,
+                };
+                poster.post(Event::Launched(failed));
+            }
         });
     }
 
@@ -875,9 +896,9 @@ impl Resident {
         if !self.showing.insert(text.clone()) {
             return;
         }
-        let poster = self.poster.clone();
+        let (poster, show) = (self.poster.clone(), self.show_text);
         std::thread::spawn(move || {
-            error_log::show(&text);
+            show(&text);
             poster.post(Event::MessageClosed { text, then });
         });
     }
@@ -996,7 +1017,9 @@ fn load_icons(items: &[Item], stop: Option<&AtomicBool>) -> Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use taskbarpop_core::settings::Settings;
+    use taskbarpop_core::testing::TempFolder;
     use taskbarpop_pop::frame::Screen;
     use taskbarpop_pop::raster::Bitmap;
     use taskbarpop_pop::theme::Theme;
@@ -1047,6 +1070,124 @@ mod tests {
         assert!(Arc::ptr_eq(fans[1].fan.icon(0), &loaded), "乙要換上載入好的圖示");
         assert!(Arc::ptr_eq(fans[1].fan.icon(1), &first));
         assert!(Arc::ptr_eq(fans[0].fan.icon(0), &other));
+    }
+
+    /// 啟動過的項目與是不是用系統管理員身分，照順序；只有一個測試用。
+    static LAUNCHED: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+    static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    /// 沒有圖示、沒有接收要求，檔案都在 temp；不會真的啟動 App 或顯示訊息。乙與丁打不開，丙在確認視窗按了「否」。
+    fn resident(temp: &TempFolder) -> Resident {
+        let (sender, events) = channel();
+        let hotkeys = Hotkeys::new(OnWindow(HWND::default()), temp.file("hotkeys.json"));
+        Resident {
+            window: HWND::default(),
+            poster: Poster::new(sender, HWND::default()),
+            events,
+            taskbar_created: 0,
+            groups: Groups::new(GroupStore::new(temp.file("groups.json")), hotkeys),
+            lookup: Lookup::default(),
+            found: None,
+            gate: ToggleGate::default(),
+            fans: Vec::new(),
+            label: DragLabel::default(),
+            backup: DayBackup::default(),
+            rebuilder: Rebuilder::new(),
+            number: 1,
+            busy: 0,
+            was_busy: false,
+            preparing: None,
+            is_taskbar_ready: true,
+            showing: HashSet::new(),
+            launch_item: |item| {
+                LAUNCHED.lock().unwrap().push((item.name.clone(), item.admin));
+                match item.name.as_str() {
+                    "乙" | "丁" => Launch::Failed(format!("打不開{}", item.name)),
+                    "丙" => Launch::CancelledByUser,
+                    _ => Launch::Started,
+                }
+            },
+            show_text: |text| SHOWN.lock().unwrap().push(text.into()),
+            tray: None,
+            tray_due: None,
+            listener: None,
+            settings: Arc::default(),
+            updates: None,
+            group_open: Arc::default(),
+            menu: None,
+            next_poll: Instant::now(),
+            started: Instant::now(),
+            exiting: false,
+            quit: false,
+        }
+    }
+
+    #[test]
+    fn open_all_launches_in_order_reports_each_failure_and_ends_idle() {
+        let _ole = Ole::enter();
+        let temp = TempFolder::new();
+        let mut names = group(&["甲", "乙", "丙", "丁", "戊", "己"]);
+        names.items[4].admin = true;
+        let running = |names: &Group| crate::lookup::Found { running: [(names.items[0].clone(), 11)].into(), ..Default::default() };
+        // 查好之前或之後按 Ctrl+Enter。
+        for known in [true, false] {
+            let mut resident = resident(&temp);
+            resident.fans.push(window(1, names.clone(), vec![icon(); 6]));
+            if known {
+                resident.found = Some((1, running(&names)));
+                resident.use_found();
+            }
+            let outcomes = resident.fans[0].act(Fan::open_all);
+            resident.outcomes(0, outcomes);
+            if !known {
+                assert_eq!((resident.busy, resident.fans[0].fan.is_closing()), (0, false), "still waiting");
+                resident.found = Some((1, running(&names)));
+                resident.use_found();
+            }
+            assert_eq!((resident.busy, resident.fans[0].fan.is_closing()), (5, true));
+            while resident.busy > 0 || !resident.showing.is_empty() {
+                let event = resident.events.recv_timeout(Duration::from_secs(10)).expect("10 秒內要做完");
+                resident.event(event);
+            }
+            assert!(resident.events.try_recv().is_err(), "每個項目只回報一次");
+            let launched = std::mem::take(&mut *LAUNCHED.lock().unwrap());
+            let expected = [("乙", false), ("丙", false), ("丁", false), ("戊", true), ("己", false)];
+            assert_eq!(launched, expected.map(|(name, admin)| (name.to_string(), admin)));
+            // 訊息各在自己的執行緒，順序不一定。
+            let mut shown = std::mem::take(&mut *SHOWN.lock().unwrap());
+            shown.sort();
+            assert_eq!(shown, ["打不開丁", "打不開乙"]);
+        }
+
+        // 查好之前就收合了：什麼都不啟動。
+        let mut resident = resident(&temp);
+        resident.fans.push(window(1, names.clone(), vec![icon(); 6]));
+        let outcomes = resident.fans[0].act(Fan::open_all);
+        resident.outcomes(0, outcomes);
+        resident.fans[0].collapse();
+        resident.found = Some((1, running(&names)));
+        resident.use_found();
+        assert_eq!((resident.busy, LAUNCHED.lock().unwrap().len()), (0, 0));
+    }
+
+    #[test]
+    fn refresh_forgets_icons_and_identities_even_when_the_file_is_the_same() {
+        let temp = TempFolder::new();
+        std::fs::write(temp.file("groups.json"), r#"{"groups":[{"id":"dev","items":[{"appId":"甲"}]}]}"#).unwrap();
+        let mut resident = resident(&temp);
+        resident.request(Request::Refresh);
+        let items = group(&["甲"]).items;
+        resident.lookup.icons.insert(items[0].clone(), icon());
+        let plan = resident.lookup.plan(&items, false);
+        let identities = [(items[0].clone(), Default::default())].into();
+        resident.lookup.finish(plan, switcher::Search { windows: Vec::new(), identities });
+
+        // 其他時候檔案沒變就留著。
+        resident.groups.refresh();
+        resident.forget_if_reread();
+        assert_eq!((resident.lookup.icons.len(), resident.lookup.plan(&items, false).unknown.len()), (1, 0));
+        resident.request(Request::Refresh);
+        assert_eq!((resident.lookup.icons.len(), resident.lookup.plan(&items, false).unknown), (0, items));
     }
 
     /// 回傳要啟動的項目，以及試著切換到哪些視窗。

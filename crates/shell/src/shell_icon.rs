@@ -149,6 +149,27 @@ mod tests {
         });
     }
 
+    // 剛寫好就讀，不能拿到通用圖示。
+    #[test]
+    fn icon_file_written_just_now_shows_its_own_picture() {
+        in_sta(|| {
+            let temp = TempFolder::new();
+            let png = image_file::encode_png(&solid(0xFFFF0000, 256)).unwrap();
+            let mut file = vec![0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0];
+            file.extend((png.len() as u32).to_le_bytes());
+            file.extend(22u32.to_le_bytes());
+            file.extend(png);
+            let not_red = (0..200).filter(|i| {
+                let path = temp.file(&format!("{i}.ico"));
+                std::fs::write(&path, &file).unwrap();
+                load(&Item::path("紅色", path.to_str().unwrap()), 96).at(48, 48) != 0xFFFF0000
+            });
+            let not_red = not_red.count();
+            eprintln!("不是紅色的有 {not_red} 次，共 200 次");
+            assert_eq!(not_red, 0);
+        });
+    }
+
     #[test]
     fn loading_icons_releases_bitmap_handles() {
         in_sta(|| {

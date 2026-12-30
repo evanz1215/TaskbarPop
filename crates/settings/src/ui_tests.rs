@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedSender;
@@ -11,8 +12,9 @@ use gpui_kit::component::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestInput, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, MouseButton,
-    Pixels, PlatformInput, ScrollDelta, Task, TestAppContext, VisualTestContext, Window, point, px, size,
+    Pixels, PlatformInput, RenderImage, ScrollDelta, Task, TestAppContext, VisualTestContext, Window, point, px, size,
 };
+use taskbarpop_core::backup_file;
 use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::document::GroupDocument;
 use taskbarpop_core::hotkey::{self, Hotkey, Unavailable};
@@ -32,8 +34,8 @@ use crate::diagnostics::{self, LogSummary, Screen, System};
 use crate::hotkey_recorder::{Input, Limits, Recorder, Report};
 use crate::key_hook::Stop;
 use crate::name_box::NameBox;
-use crate::outside::{Choose, Open, Outside};
-use crate::testing::{Bench, hold, names_in, red_png, write_shortcut};
+use crate::outside::{self, Choose, Open, Outside};
+use crate::testing::{Bench, backup_text, backups_of, hold, names_in, red_png, write_shortcut};
 use crate::welcome::PinStage;
 use crate::window::{Keys, Page, SettingsWindow, Setup};
 use crate::worker::Worker;
@@ -82,6 +84,10 @@ struct Calls {
     /// 還開著的選檔案視窗。
     choosing: RefCell<Option<futures::channel::oneshot::Receiver<Vec<PathBuf>>>>,
     asked: RefCell<Vec<Choose>>,
+    /// 匯出檔要存在哪裡，用完之後當成取消。
+    save_to: RefCell<VecDeque<PathBuf>>,
+    /// 每次選匯出檔的位置時預設的檔名。
+    save_names: RefCell<Vec<String>>,
     opened: RefCell<Vec<Open>>,
     open_problem: RefCell<Option<String>>,
     sent: RefCell<Vec<Request>>,
@@ -316,7 +322,7 @@ impl Ui {
 }
 
 fn outside(calls: &Rc<Calls>) -> Outside {
-    let [a, b, c, d, e, f, g, h, i] = std::array::from_fn(|_| calls.clone());
+    let [a, b, c, d, e, f, g, h, i, j] = std::array::from_fn(|_| calls.clone());
     Outside {
         choose: Rc::new(move |what, _, cx| {
             a.asked.borrow_mut().push(what);
@@ -324,6 +330,17 @@ fn outside(calls: &Rc<Calls>) -> Outside {
                 return cx.background_spawn(async move { answer.await.unwrap_or_default() });
             }
             Task::ready(a.chosen.borrow_mut().pop_front().unwrap_or_default())
+        }),
+        choose_save: Rc::new(move |name, _, _| {
+            j.save_names.borrow_mut().push(name);
+            Task::ready(j.save_to.borrow_mut().pop_front())
+        }),
+        // 檔案都在測試的暫存資料夾裡，所以真的讀寫。
+        write_backup: Rc::new(|path, groups, settings, _| Task::ready(Some(outside::write_backup(&path, groups, &settings)))),
+        read_backup: Rc::new(|path, _| Task::ready(Some(outside::read_backup(&path)))),
+        write_icons: Rc::new(|icons, _| {
+            in_sta(|| outside::write_icons(&icons));
+            Task::ready(())
         }),
         open: Rc::new(move |what, _| {
             b.opened.borrow_mut().push(what);
@@ -2415,8 +2432,8 @@ fn display_options_do_not_play_the_preview_again(cx: &mut TestAppContext) {
     assert!(redone.get() > before);
 }
 
-/// 一般頁在四個新開關之後的控制項裡，更新與問題回報的那些。
-const GENERAL_END: [&str; 5] = ["auto-update", "update", "open-log", "copy-diagnostics", "report-problem"];
+/// 一般頁在四個新開關之後的控制項裡，更新、問題回報與匯出匯入的那些。
+const GENERAL_END: [&str; 7] = ["auto-update", "update", "open-log", "copy-diagnostics", "report-problem", "export-backup", "import-backup"];
 
 /// 德文的一般頁，每一列都有，每顆按鈕都能按。
 fn german_general(cx: &mut TestAppContext) -> Ui {
@@ -2657,6 +2674,8 @@ fn every_language_translates_every_page(cx: &mut TestAppContext) {
         has(&mut ui, texts.open_log_file());
         has(&mut ui, texts.copy_diagnostics());
         has(&mut ui, texts.report_problem());
+        has(&mut ui, texts.export_backup());
+        has(&mut ui, texts.import_backup());
         ui.go_to(Page::Look);
         has(&mut ui, texts.layout_arc());
         has(&mut ui, texts.layout_grid());
@@ -2734,6 +2753,8 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
         "打開記錄檔",
         "複製診斷資訊",
         "回報問題",
+        "匯出…",
+        "匯入…",
     ];
     assert_eq!(tab_order(&mut ui), order);
     drop(ui);
@@ -2794,6 +2815,277 @@ fn window_stays_open_when_it_cannot_save_unless_it_must_exit(cx: &mut TestAppCon
     assert!(ui.notice().is_some());
     drop(held);
     assert!(ui.act(|_, cx| view.update(cx, |view, cx| view.close(true, cx))));
+}
+
+/* ---------- 匯出與匯入 ---------- */
+
+const IMPORTED: &str = r#"{"groups":[{"id":"dev","name":"匯入的","items":[{"name":"X","path":"D:\\x\\x.exe","admin":true},{"appId":"y"}]},{"id":"new","items":[]}]}"#;
+const LIGHT: &str = r#","settings":{"theme":"light"}"#;
+
+impl Ui {
+    /// 在一般頁按「匯入…」並選這個內容的檔案。
+    fn choose_import(&mut self, content: &[u8]) {
+        let path = self.bench.home.0.file("我的備份.json");
+        std::fs::write(&path, content).unwrap();
+        self.calls.chosen.borrow_mut().push_back(vec![path]);
+        self.go_to(Page::General);
+        self.click_general("import-backup");
+    }
+
+    /// groups.json 與 settings.json 的內容。
+    fn both_files(&self) -> (Vec<u8>, Vec<u8>) {
+        (std::fs::read(&self.bench.files.groups).unwrap(), std::fs::read(&self.bench.files.settings).unwrap())
+    }
+}
+
+fn ui_with_settings(cx: &mut TestAppContext) -> Ui {
+    Ui::with(cx, Some(GROUPS), false, |bench, _| std::fs::write(&bench.files.settings, r#"{"theme":"dark"}"#).unwrap())
+}
+
+#[gpui_kit::test]
+fn exported_file_can_be_imported_again(cx: &mut TestAppContext) {
+    let profile = std::env::var("USERPROFILE").unwrap();
+    let mine = format!(r"{profile}\a.exe").replace('\\', r"\\");
+    let groups = format!(r#"{{"groups":[{{"id":"dev","icon":"a.png","items":[{{"name":"甲","path":"{mine}","note":1}}]}}]}}"#);
+    let mut ui = Ui::with(cx, Some(&groups), false, |bench, _| {
+        std::fs::write(&bench.files.settings, r#"{"theme":"dark","autoUpdate":"off"}"#).unwrap();
+        std::fs::create_dir_all(bench.home.0.file("custom-icons")).unwrap();
+        std::fs::write(bench.home.0.file("custom-icons").join("a.png"), red_png()).unwrap();
+    });
+    let path = ui.bench.home.0.file("匯出.json");
+    ui.go_to(Page::General);
+    // 取消時什麼都不做。
+    ui.click_general("export-backup");
+    assert_eq!(ui.notice(), None);
+    ui.calls.save_to.borrow_mut().push_back(path.clone());
+    ui.click_general("export-backup");
+    assert_eq!(ui.notice().as_deref(), Some("已經匯出到「匯出.json」。"));
+    assert_eq!(*ui.calls.save_names.borrow(), vec![backup_file::file_name(); 2]);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(r#""path": "%USERPROFILE%\\a.exe""#) && !text.contains("autoUpdate"), "{text}");
+    let backup = backup_file::parse(text.as_bytes()).unwrap();
+    assert_eq!(backup.icons, [("a.png".to_string(), red_png())]);
+    assert!(backup.settings.contains(&settings::Change::Theme(Theme::Dark)));
+
+    let held = hold(&path);
+    ui.calls.save_to.borrow_mut().push_back(path.clone());
+    ui.let_notice_go();
+    ui.click_general("export-backup");
+    drop(held);
+    assert_eq!(ui.notice(), Some(Texts::current().not_exported(&Texts::current().file_in_use())));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+#[gpui_kit::test]
+fn import_is_confirmed_first_and_cancelling_changes_nothing(cx: &mut TestAppContext) {
+    let mut ui = ui_with_settings(cx);
+    let before = ui.both_files();
+    for cancel in ["button", "escape"] {
+        ui.choose_import(backup_text(IMPORTED, LIGHT).as_bytes());
+        assert_eq!(ui.calls.asked.borrow().last(), Some(&Choose::Backup));
+        assert_eq!(ui.text("import-title").as_deref(), Some("匯入「我的備份.json」"));
+        assert_eq!(ui.text("import-replaces").as_deref(), Some("現在的 3 個群組和外觀等設定都會被取代。"));
+        assert_eq!(ui.text("import-contains").as_deref(), Some("檔案裡有 2 個群組。"));
+        assert_eq!([0usize, 1].map(|at| ui.text(("import-group", at)).unwrap()), ["匯入的", "new"]);
+        assert_eq!([0usize, 1].map(|at| ui.text(("import-items", at)).unwrap()), ["2 個 App", "0 個 App"]);
+        assert_eq!(ui.text("import-pin-note"), Some(Texts::current().import_pin_note()));
+        assert_eq!((ui.find("import-keep-admin").checked(), ui.find("import-cancel").focused()), (Some(false), Some(true)));
+        assert_eq!(tab_order(&mut ui), ["匯入", "保留 1 個項目的「永遠以系統管理員身分執行」", "取消"]);
+        if cancel == "button" { ui.click("import-cancel") } else { ui.press("escape") }
+        assert_eq!((ui.has("import-box"), ui.find("import-backup").focused()), (false, Some(true)), "{cancel}");
+        assert!(ui.both_files() == before && ui.notice().is_none(), "{cancel}");
+        assert!(!ui.bench.home.0.file("backups").exists());
+    }
+}
+
+#[gpui_kit::test]
+fn confirmed_import_is_applied_and_its_notice_stays_for_thirty_seconds(cx: &mut TestAppContext) {
+    let mut ui = ui_with_settings(cx);
+    let before = ui.both_files();
+    ui.choose_import(backup_text(IMPORTED, LIGHT).as_bytes());
+    ui.click("import-now");
+    assert_eq!((ui.has("import-box"), ui.find("import-backup").focused()), (false, Some(true)));
+    assert_eq!(ui.notice().as_deref(), Some("已經匯入。舊的設定在 backups 資料夾裡。"));
+    let saved = ui.saved();
+    assert_eq!(saved.iter().map(|group| group.name.as_str()).collect::<Vec<_>>(), ["匯入的", "new"]);
+    assert!(saved.iter().flat_map(|group| &group.items).all(|item| !item.admin));
+    // 畫面用的設定也馬上跟著換。
+    assert_eq!((ui.settings().theme, ui.see(|view, cx| view.look.read(cx).current().theme)), (Theme::Light, Theme::Light));
+    assert!(backups_of(&ui.bench.home, "groups").contains(&GROUPS.to_string()));
+    assert_eq!(backups_of(&ui.bench.home, "settings"), [r#"{"theme":"dark"}"#]);
+    ui.bench.advance(29_000);
+    ui.settle();
+    assert!(ui.notice().is_some());
+    ui.click("notice-button");
+    assert_eq!(ui.notice(), None);
+    assert_eq!(ui.saved().iter().map(|group| group.name.clone()).collect::<Vec<_>>(), ["開發", "通訊", "空的"]);
+    assert_eq!((ui.settings().theme, before.1), (Theme::Dark, br#"{"theme":"dark"}"#.to_vec()));
+
+    ui.choose_import(backup_text(IMPORTED, "").as_bytes());
+    ui.click("import-now");
+    ui.bench.advance(29_000);
+    assert!(ui.notice().is_some());
+    ui.bench.advance(1_100);
+    assert_eq!(ui.notice(), None);
+}
+
+#[gpui_kit::test]
+fn icons_put_back_by_an_import_are_shown_without_reopening(cx: &mut TestAppContext) {
+    const WITH_ICONS: &str = r#"{"groups":[{"id":"dev","name":"開發","icon":"g.png","items":[
+        {"name":"甲","path":"D:\\x\\a.exe","icon":"i.png"},{"name":"乙","path":"D:\\x\\b.exe"}]}]}"#;
+    // 48×48 的正中央，順序是 BGRA。
+    let is_red = |picture: &Option<Arc<RenderImage>>| {
+        let at = (24 * 48 + 24) * 4;
+        picture.as_ref().is_some_and(|picture| picture.as_bytes(0).unwrap()[at..at + 4] == [0, 0, 255, 255])
+    };
+    // 群組沒有存成時圖示已經寫入了，也要換上。
+    for saved in [true, false] {
+        let mut ui = Ui::new(cx, Some(WITH_ICONS));
+        let group = GroupDocument::load(&ui.bench.files.groups).groups()[0].clone();
+        let icons = ui.see(|view, _| view.icons.clone());
+        let pictures = |cx: &mut App| icons.update(cx, |icons, cx| icons.pictures(&group, cx));
+        ui.bench.until("原本的圖示", |cx| pictures(cx)[1..].iter().all(Option::is_some));
+        let before = ui.bench.cx.update(pictures);
+        assert_eq!([before[0].is_none(), is_red(&before[1])], [true, false]);
+
+        let text = if saved { WITH_ICONS.to_string() } else { WITH_ICONS.replace("開發", "別的") };
+        let groups = backup_file::parse(backup_text(&text, "").as_bytes()).unwrap().groups;
+        let files = ["g.png", "i.png"].map(|name| (name.to_string(), red_png()));
+        ui.choose_import(&backup_file::build(groups, &Settings::default(), &files, ""));
+        let held = (!saved).then(|| hold(&ui.bench.files.groups));
+        ui.click("import-now");
+        drop(held);
+        let texts = Texts::current();
+        assert_eq!(ui.notice(), Some(if saved { texts.imported() } else { texts.not_imported(&texts.file_in_use()) }));
+        assert_eq!(names_in(&ui.bench.home.0.file("custom-icons")), ["g.png", "i.png"]);
+        ui.bench.until("匯入的圖示", |cx| pictures(cx)[..2].iter().all(is_red));
+        let after = ui.bench.cx.update(pictures);
+        assert!(Arc::ptr_eq(before[2].as_ref().unwrap(), after[2].as_ref().unwrap()), "沒有自訂圖示的不重新載入");
+    }
+}
+
+#[gpui_kit::test]
+fn preview_shows_the_icons_put_back_by_an_import(cx: &mut TestAppContext) {
+    const RED: u32 = 0xFFFF0000;
+    const WITH_ICONS: &str = r#"{"groups":[{"id":"dev","name":"開發","icon":"g.png","items":[{"name":"甲","path":"D:\\x\\a.exe","icon":"i.png"}]}]}"#;
+    let mut ui = Ui::new(cx, Some(WITH_ICONS));
+    let (look_page, preview) = ui.see(|view, cx| (view.look_page.clone(), view.look_page.read(cx).preview.clone()));
+    let is_usual = |cx: &mut App| {
+        let (own, icons) = preview.read(cx).centers();
+        own.is_none() && icons.len() == 1 && icons[0] != RED
+    };
+    ui.go_to(Page::Look);
+    ui.bench.until("原本的預覽", is_usual);
+
+    let groups = backup_file::parse(backup_text(WITH_ICONS, "").as_bytes()).unwrap().groups;
+    let files = ["g.png", "i.png"].map(|name| (name.to_string(), red_png()));
+    ui.choose_import(&backup_file::build(groups, &Settings::default(), &files, ""));
+    ui.click("import-now");
+    assert_eq!(ui.notice(), Some(Texts::current().imported()));
+    ui.go_to(Page::Look);
+    ui.bench.until("匯入的圖示", |cx| preview.read(cx).centers() == (Some(RED), vec![RED]));
+
+    // 這一頁正開著時，不用離開再回來。
+    std::fs::remove_dir_all(ui.bench.home.0.file("custom-icons")).unwrap();
+    ui.act(|_, cx| look_page.update(cx, |page, cx| page.forget_custom(cx)));
+    ui.bench.until("馬上重新載入", is_usual);
+}
+
+#[gpui_kit::test]
+fn administrator_is_kept_only_when_ticked_and_asked_only_when_needed(cx: &mut TestAppContext) {
+    let mut ui = ui_with_settings(cx);
+    ui.choose_import(backup_text(IMPORTED, "").as_bytes());
+    ui.click("import-keep-admin");
+    assert_eq!(ui.find("import-keep-admin").checked(), Some(true));
+    ui.click("import-now");
+    assert_eq!(ui.saved()[0].items.iter().map(|item| item.admin).collect::<Vec<_>>(), [true, false]);
+    ui.click("notice-button");
+    ui.choose_import(backup_text(&IMPORTED.replace("true", "false"), "").as_bytes());
+    assert_eq!((ui.has("import-box"), ui.has("import-keep-admin")), (true, false));
+}
+
+#[gpui_kit::test]
+fn files_that_cannot_be_imported_change_nothing_and_say_why(cx: &mut TestAppContext) {
+    let mut ui = ui_with_settings(cx);
+    let before = ui.both_files();
+    let good = backup_text(IMPORTED, LIGHT);
+    let groups = |groups: &str| backup_text(groups, LIGHT);
+    let texts = Texts::current();
+    let wrong = |reason: String| texts.backup_groups_wrong(&reason);
+    let check = |ui: &mut Ui, reason: String| {
+        assert_eq!(ui.notice(), Some(texts.not_imported(&reason)));
+        assert!(!ui.has("import-box") && ui.both_files() == before, "{reason}");
+        ui.let_notice_go();
+    };
+    for (content, reason) in [
+        ("不是 JSON".to_string(), texts.not_a_backup()),
+        (GROUPS.into(), texts.not_a_backup()),
+        (good.replace("taskbarpop-backup", "other"), texts.not_a_backup()),
+        (good.replace(r#""version":1"#, r#""version":2"#), texts.newer_backup()),
+        (groups(r#"{"groups":[{"id":"a","items":[]},{"id":"a","items":[]}]}"#), wrong(texts.duplicate_group_id("a"))),
+        (groups(r#"{"groups":[],"x":1,"X":2}"#), wrong(texts.duplicate_property("X"))),
+        (groups(r#"{"groups":[],"x":"\ud800"}"#), wrong(texts.incomplete_escape())),
+        (groups("{}"), wrong(texts.no_groups_list())),
+    ] {
+        ui.choose_import(content.as_bytes());
+        check(&mut ui, reason);
+    }
+
+    // 只有大小，沒有真的寫滿。
+    let large = ui.bench.home.0.file("large.json");
+    std::fs::File::create(&large).unwrap().set_len(backup_file::MAX_BYTES as u64 + 1).unwrap();
+    ui.calls.chosen.borrow_mut().push_back(vec![large]);
+    ui.click_general("import-backup");
+    check(&mut ui, "檔案超過 64 MB。".into());
+
+    let busy = ui.bench.home.0.file("busy.json");
+    let held = hold(&busy);
+    ui.calls.chosen.borrow_mut().push_back(vec![busy]);
+    ui.click_general("import-backup");
+    check(&mut ui, texts.file_in_use());
+    drop(held);
+}
+
+#[gpui_kit::test]
+fn backup_row_comes_after_everything_else(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
+    ui.go_to(Page::General);
+    let row = gpui_kit::SharedString::from("row-備份與搬移");
+    let (export, import, report) = (ui.bounds("export-backup"), ui.bounds("import-backup"), ui.bounds("report-problem"));
+    assert!(holds(ui.bounds(row.clone()), export) && holds(ui.bounds(row), import));
+    // 放在最後，既有的按鈕（包括更新的）位置才都不變。
+    ui.goes_down_in_order(&["auto-update", "update", "report-problem", "export-backup"]);
+    assert!(export.top() > report.bottom() && import.left() > export.right());
+    assert_eq!([ui.find("export-backup"), ui.find("import-backup")].map(|button| button.label().unwrap().to_string()), ["匯出…", "匯入…"]);
+}
+
+#[gpui_kit::test]
+fn nothing_can_be_exported_or_imported_while_the_file_has_errors(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some("{"));
+    ui.go_to(Page::General);
+    for id in ["export-backup", "import-backup"] {
+        assert_eq!(ui.find(id).disabled(), Some(true), "{id}");
+        ui.click_general(id);
+    }
+    assert_eq!((ui.calls.asked.borrow().len(), ui.calls.save_names.borrow().len()), (0, 0));
+    std::fs::write(&ui.bench.files.groups, GROUPS).unwrap();
+    ui.come_back();
+    assert_ne!(ui.find("import-backup").disabled(), Some(true));
+}
+
+#[gpui_kit::test]
+fn long_import_box_fits_in_the_window(cx: &mut TestAppContext) {
+    let mut ui = ui_with_settings(cx);
+    ui.use_language(Language::De);
+    let groups: Vec<_> = (0..30).map(|at| format!(r#"{{"id":"g{at}","name":"{}","items":[{{"appId":"a","admin":true}}]}}"#, "很長的名稱".repeat(8))).collect();
+    ui.choose_import(backup_text(&format!(r#"{{"groups":[{}]}}"#, groups.join(",")), "").as_bytes());
+    let (whole, panel) = (Bounds::new(point(px(0.), px(0.)), ui.act(|window, _| window.viewport_size())), ui.bounds("import-box"));
+    // 最小的視窗高 520，彈窗上下各留 12。
+    assert!(holds(whole, panel) && f32::from(panel.size.height) <= 496., "{panel:?}");
+    for id in ["import-title", "import-keep-admin", "import-cancel", "import-now"] {
+        let inside = ui.bounds(id);
+        assert!(f32::from(inside.size.height) > 0. && holds(panel, inside), "{id} {inside:?} 超出 {panel:?}");
+    }
 }
 
 /* ---------- 歡迎畫面 ---------- */

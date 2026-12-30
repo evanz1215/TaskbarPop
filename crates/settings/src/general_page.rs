@@ -1,6 +1,7 @@
-//! 一般頁：語言、開機時自動啟動、切換到已開的視窗、展開後的收合與顯示、打開捷徑資料夾與設定檔、問題回報，以及更新。
+//! 一般頁：語言、開機時自動啟動、切換到已開的視窗、展開後的收合與顯示、打開捷徑資料夾與設定檔、更新、問題回報，以及匯出與匯入。
 
 use std::io;
+use std::path::Path;
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -11,6 +12,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, IndexPath};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use taskbarpop_core::backup_file::{self, Backup};
 use taskbarpop_core::language::{Language, LanguageChoice};
 use taskbarpop_core::settings::{AutoUpdate, Change, CollapseOnLeave, Settings, Show, WhenRunning};
 use taskbarpop_core::texts::Texts;
@@ -22,11 +24,17 @@ use taskbarpop_update::state::{State, Status};
 use crate::diagnostics::{self, Facts, Pinning, System};
 use crate::files::Files;
 use crate::look_settings::{LookChanged, LookSettings};
-use crate::outside::{Open, Outside};
+use crate::outside::{Choose, Open, Outside};
 use crate::session::{Event, Notice, Session};
 use crate::style;
 use crate::update_look::UpdateLook;
 use crate::watch::Watch;
+
+/// 選好的匯入檔可以用，要請使用者確認。
+pub struct ImportRequested {
+    pub file: String,
+    pub backup: Backup,
+}
 
 pub struct GeneralPage {
     session: Entity<Session>,
@@ -49,9 +57,17 @@ pub struct GeneralPage {
     update_button: FocusHandle,
     /// 按鈕停用時焦點在上面，可以再按時要放回來。
     focus_due: bool,
+    /// 正在選匯出或匯入的檔案，或正在讀寫它。
+    choosing_backup: bool,
+    import_button: FocusHandle,
 }
 
 impl EventEmitter<Notice> for GeneralPage {}
+impl EventEmitter<ImportRequested> for GeneralPage {}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
 
 /// 語言本身的名稱不翻譯，只有「跟隨系統」會跟著語言換。
 fn language_names() -> Vec<SharedString> {
@@ -133,6 +149,8 @@ impl GeneralPage {
             sending: false,
             update_button: cx.focus_handle(),
             focus_due: false,
+            choosing_backup: false,
+            import_button: cx.focus_handle(),
         };
         page.show_language(window, cx);
         page.refresh(cx);
@@ -251,6 +269,75 @@ impl GeneralPage {
         .detach();
     }
 
+    /// 選檔案的對話框可能還開著。
+    pub fn is_browsing(&self) -> bool {
+        self.choosing_backup
+    }
+
+    /// 匯入的彈窗關閉後呼叫。
+    pub fn focus_after_importing(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.import_button.focus(window, cx);
+    }
+
+    fn backup_done(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
+        self.choosing_backup = false;
+        if let Some(text) = notice {
+            cx.emit(Notice::new(text));
+        }
+        cx.notify();
+    }
+
+    fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.choosing_backup, true) {
+            return;
+        }
+        let chosen = (self.outside.choose_save)(backup_file::file_name(), window, cx);
+        cx.spawn(async move |this, cx| {
+            let Some(path) = chosen.await else {
+                let _ = this.update(cx, |page, cx| page.backup_done(None, cx));
+                return;
+            };
+            // 選檔案時內容可能又改了，所以現在才取。
+            let writing = this.update(cx, |page, cx| {
+                let groups = page.session.read(cx).to_export()?;
+                Some((page.outside.write_backup)(path.clone(), groups, page.look.read(cx).current(), cx))
+            });
+            let Ok(writing) = writing else { return };
+            let written = match writing {
+                Some(writing) => writing.await.unwrap_or_else(|| Err(String::new())),
+                None => Err(Texts::current().groups_file_has_errors()),
+            };
+            let texts = Texts::current();
+            let text = written.map_or_else(|reason| texts.not_exported(&reason), |_| texts.exported(&name_of(&path)));
+            let _ = this.update(cx, |page, cx| page.backup_done(Some(text), cx));
+        })
+        .detach();
+    }
+
+    /// 只選檔案並檢查；內容可以用時請視窗打開確認的彈窗。
+    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.choosing_backup, true) {
+            return;
+        }
+        let chosen = (self.outside.choose)(Choose::Backup, window, cx);
+        cx.spawn(async move |this, cx| {
+            let Some(path) = chosen.await.into_iter().next() else {
+                let _ = this.update(cx, |page, cx| page.backup_done(None, cx));
+                return;
+            };
+            let Ok(reading) = this.update(cx, |page, cx| (page.outside.read_backup)(path.clone(), cx)) else { return };
+            let read = reading.await.unwrap_or_else(|| Err(String::new()));
+            let _ = this.update(cx, |page, cx| match read {
+                Ok(backup) => {
+                    page.backup_done(None, cx);
+                    cx.emit(ImportRequested { file: name_of(&path), backup });
+                }
+                Err(reason) => page.backup_done(Some(Texts::current().not_imported(&reason)), cx),
+            });
+        })
+        .detach();
+    }
+
     fn on_update(&mut self, cx: &mut Context<Self>) {
         let (false, Some(request)) = (self.sending, self.update_look(cx).request) else { return };
         self.sending = true;
@@ -296,7 +383,7 @@ impl GeneralPage {
         style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.)).child(text).child(div().flex_none().child(control)).id(id).test_support()
     }
 
-    /// 按鈕有三顆，放不下一行時會換行，所以放在說明的下面。這一列是一般頁的最後一列，不留下邊距。
+    /// 按鈕有三顆，放不下一行時會換行，所以放在說明的下面。
     fn report_row(&self, cx: &mut Context<Self>) -> Div {
         let texts = Texts::current();
         let title = texts.problem_reports();
@@ -315,7 +402,25 @@ impl GeneralPage {
         }));
         let buttons = div().flex().flex_wrap().gap(px(8.)).child(log).child(copy).child(report);
         let text = div().min_w_0().child(title).child(hint);
-        style::card(cx).rounded(px(6.)).px(px(16.)).py(px(14.)).flex().flex_col().gap(px(10.)).child(text).child(buttons)
+        style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().flex_col().gap(px(10.)).child(text).child(buttons)
+    }
+
+    /// 這一列是一般頁的最後一列，既有的按鈕才不會被擠到畫面外。
+    fn backup_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let texts = Texts::current();
+        let disabled = !self.session.read(cx).errors().is_empty();
+        let export = Button::new("export-backup")
+            .outline()
+            .label(texts.export_backup())
+            .disabled(disabled)
+            .on_click(cx.listener(|page, _, window, cx| page.export(window, cx)));
+        let import = Button::new("import-backup")
+            .outline()
+            .label(texts.import_backup())
+            .disabled(disabled)
+            .track_focus(&self.import_button)
+            .on_click(cx.listener(|page, _, window, cx| page.import(window, cx)));
+        self.row(texts.backup(), Some(texts.backup_hint()), div().flex().gap(px(8.)).child(export).child(import), cx).mb(px(0.))
     }
 
     fn update_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -401,7 +506,8 @@ impl Render for GeneralPage {
             .child(self.row(texts.group_shortcuts(), Some(texts.group_shortcuts_hint()), shortcuts, cx))
             .child(self.row(texts.settings_file(), Some(texts.settings_file_hint()), groups, cx))
             .children(update)
-            .child(self.report_row(cx));
+            .child(self.report_row(cx))
+            .child(self.backup_row(cx));
         div()
             .size_full()
             .flex()

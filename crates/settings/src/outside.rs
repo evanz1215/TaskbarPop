@@ -1,14 +1,19 @@
 //! 設定視窗對外做的事：選檔案、打開程式與資料夾、列出 App、和背景程式說話。測試時全部換掉。
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use futures::channel::mpsc::UnboundedReceiver;
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Task, Window};
+use taskbarpop_core::backup_file::{self, Backup, BackupError};
 use taskbarpop_core::config::{Item, Target};
 use taskbarpop_core::hotkey::Hotkey;
+use taskbarpop_core::json::Value;
 use taskbarpop_core::request::Request;
+use taskbarpop_core::safe_file;
+use taskbarpop_core::settings::Settings;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::com::{Sta, take_text, to_io};
 use taskbarpop_shell::presence::{self, Presence};
@@ -18,12 +23,13 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
-use windows_core::{HSTRING, PCWSTR};
+use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::diagnostics::System;
 use crate::files::Files;
 use crate::hotkey_recorder::Report;
 use crate::key_hook::{KeyHook, Stop};
+use crate::session::WriteIcons;
 use crate::worker::Worker;
 use crate::{open_target, site_icon, update_look, window_handle};
 
@@ -35,6 +41,8 @@ pub enum Choose {
     Image,
     /// 找不到的項目要改用的一個檔案。
     Target,
+    /// 要匯入的檔案。
+    Backup,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,10 +57,19 @@ pub enum Open {
 
 type Later<T> = Task<T>;
 
+const BACKUP_PATTERN: PCWSTR = w!("*.json");
+
 #[derive(Clone)]
 pub struct Outside {
     /// 取消時是空的。
     pub choose: Rc<dyn Fn(Choose, &Window, &App) -> Later<Vec<PathBuf>>>,
+    /// 選匯出檔要存在哪裡，參數是預設的檔名；取消時是 None。
+    pub choose_save: Rc<dyn Fn(String, &Window, &App) -> Later<Option<PathBuf>>>,
+    /// 把群組、設定與用到的自訂圖示寫成匯出檔。沒有寫成時是原因。
+    pub write_backup: Rc<dyn Fn(PathBuf, Value, Settings, &App) -> Later<Option<Result<(), String>>>>,
+    /// 讀並檢查匯入檔。不能匯入時是原因。
+    pub read_backup: Rc<dyn Fn(PathBuf, &App) -> Later<Option<Result<Backup, String>>>>,
+    pub write_icons: WriteIcons,
     /// 成功時是 None，否則是要告訴使用者的話。
     pub open: Rc<dyn Fn(Open, &App) -> Later<Option<String>>>,
     /// 把要求交給背景程式，結果是有沒有送到。
@@ -80,6 +97,13 @@ impl Outside {
                 let owner = window_handle::of(window).map(|window| window.0 as isize);
                 in_sta_thread(cx, move || ask(what, owner))
             }),
+            choose_save: Rc::new(|name, window, cx| {
+                let owner = window_handle::of(window).map(|window| window.0 as isize);
+                in_sta_thread(cx, move || or_cancelled(show_save_dialog(&name, owner).map(Some)))
+            }),
+            write_backup: Rc::new(|path, groups, settings, cx| in_sta_thread(cx, move || Some(write_backup(&path, groups, &settings)))),
+            read_backup: Rc::new(|path, cx| in_sta_thread(cx, move || Some(read_backup(&path)))),
+            write_icons: Rc::new(|icons, cx| in_sta_thread(cx, move || write_icons(&icons))),
             open: Rc::new(move |what, cx| {
                 let files = for_open.clone();
                 in_sta_thread(cx, move || match what {
@@ -133,14 +157,77 @@ fn in_sta_thread<T: Default + Send + 'static>(cx: &App, work: impl FnOnce() -> T
     cx.background_spawn(async move { receiver.await.unwrap_or_default() })
 }
 
+fn logged(error: io::Error) -> String {
+    let reason = safe_file::reason(&error);
+    error_log::write(error);
+    reason
+}
+
+fn too_large() -> String {
+    Texts::current().backup_too_large((backup_file::MAX_BYTES / 1024 / 1024) as i32)
+}
+
+pub fn write_backup(path: &Path, groups: Value, settings: &Settings) -> Result<(), String> {
+    let icons = custom_icons::read(backup_file::icon_names(&groups));
+    let content = backup_file::build(groups, settings, &icons, &std::env::var("USERPROFILE").unwrap_or_default());
+    // 太大的檔案之後匯入不了。
+    if content.len() > backup_file::MAX_BYTES {
+        return Err(too_large());
+    }
+    safe_file::retry_while_busy(|| safe_file::write(path, &content)).map_err(logged)
+}
+
+pub fn read_backup(path: &Path) -> Result<Backup, String> {
+    // 先看大小，才不會把很大的檔案整個讀進來。
+    if std::fs::metadata(path).map_err(logged)?.len() > backup_file::MAX_BYTES as u64 {
+        return Err(too_large());
+    }
+    let content = safe_file::retry_while_busy(|| std::fs::read(path)).map_err(logged)?;
+    let texts = Texts::current();
+    backup_file::parse(&content).map_err(|error| match error {
+        BackupError::TooLarge => too_large(),
+        BackupError::NotJson | BackupError::WrongFormat => texts.not_a_backup(),
+        BackupError::NewerVersion => texts.newer_backup(),
+        BackupError::Groups(errors) => texts.backup_groups_wrong(errors.first().map_or("", String::as_str)),
+    })
+}
+
+/// 不能用的圖示只寫進記錄檔，其他的照常。要在 STA 執行緒呼叫。
+pub fn write_icons(icons: &[(String, Vec<u8>)]) {
+    for (name, content) in icons {
+        if let Err(error) = custom_icons::restore(name, content) {
+            error_log::write(format!("{name}：{error}"));
+        }
+    }
+}
+
 fn ask(what: Choose, owner: Option<isize>) -> Vec<PathBuf> {
-    show_dialog(what, owner).unwrap_or_else(|error| {
+    or_cancelled(show_dialog(what, owner))
+}
+
+fn or_cancelled<T: Default>(chosen: windows_core::Result<T>) -> T {
+    chosen.unwrap_or_else(|error| {
         // 按了取消。
         if error.code().0 as u32 != 0x8007_04C7 {
             error_log::write(to_io(error));
         }
-        Vec::new()
+        T::default()
     })
+}
+
+/// 檔案已經存在時，對話框會先問要不要取代。
+fn show_save_dialog(name: &str, owner: Option<isize>) -> windows_core::Result<PathBuf> {
+    unsafe {
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_NOCHANGEDIR)?;
+        let kind = HSTRING::from(Texts::current().settings_title());
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: BACKUP_PATTERN }])?;
+        dialog.SetDefaultExtension(w!("json"))?;
+        dialog.SetFileName(&HSTRING::from(name))?;
+        dialog.Show(owner.map(|window| HWND(window as _)))?;
+        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        Ok(PathBuf::from(take_text(path).unwrap_or_default()))
+    }
 }
 
 fn show_dialog(what: Choose, owner: Option<isize>) -> windows_core::Result<Vec<PathBuf>> {
@@ -155,6 +242,10 @@ fn show_dialog(what: Choose, owner: Option<isize>) -> windows_core::Result<Vec<P
         let (name, patterns) = (HSTRING::from(Texts::current().images_and_programs()), HSTRING::from(custom_icons::PATTERNS));
         if what == Choose::Image {
             dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(patterns.as_ptr()) }])?;
+        }
+        let kind = HSTRING::from(Texts::current().settings_title());
+        if what == Choose::Backup {
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: BACKUP_PATTERN }])?;
         }
         dialog.Show(owner.map(|window| HWND(window as _)))?;
         let chosen = dialog.GetResults()?;

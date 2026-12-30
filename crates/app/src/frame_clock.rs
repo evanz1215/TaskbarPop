@@ -1,7 +1,7 @@
 //! 等到下一次畫面更新。
 
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use taskbarpop_shell::handle::Handle;
 use windows::Win32::Foundation::*;
@@ -15,6 +15,8 @@ const TIMEOUT_MS: u32 = 100;
 /// 時脈一到就送出，會剛好碰上 Windows 收集畫面的時候，有時趕上有時沒趕上，畫面反而一頓一頓的。
 /// 120 Hz 的螢幕上錯開 2 到 6 毫秒都很平均。
 const AFTER_CLOCK_MS: f64 = 3.0;
+/// DwmFlush 比這個還快回來，就當成沒有真的等到畫面更新。
+const TOO_SOON: Duration = Duration::from_millis(1);
 
 type WaitForClock = unsafe extern "system" fn(count: u32, handles: *const HANDLE, timeout: u32) -> u32;
 
@@ -48,22 +50,29 @@ fn pause(ms: f64) {
     });
 }
 
-/// 合成時脈的間隔比 DwmFlush 平均；沒有時用 DwmFlush，它也失敗就自己等。
+/// 合成時脈的間隔比 DwmFlush 平均；沒有時用 DwmFlush，它也失敗或沒有真的等就自己等。
 pub fn wait(refresh_ms: f64) {
     // 沒有另外要等的東西，所以時脈到了是 0。
     if compositor_clock().is_some_and(|wait| unsafe { wait(0, std::ptr::null(), TIMEOUT_MS) } == WAIT_OBJECT_0.0) {
         pause(after_clock(refresh_ms));
         return;
     }
-    if unsafe { DwmFlush() }.is_err() {
+    flush(refresh_ms, || unsafe { DwmFlush() }.is_ok());
+}
+
+fn flush(refresh_ms: f64, dwm_flush: impl FnOnce() -> bool) {
+    let started = Instant::now();
+    if !dwm_flush() {
         std::thread::sleep(Duration::from_millis(8));
+    } else if started.elapsed() < TOO_SOON {
+        // 螢幕關著時會馬上回報成功，不等的話 CPU 會空轉。
+        pause(after_clock(refresh_ms));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
     fn sends_between_two_updates_at_any_refresh_rate() {
@@ -81,6 +90,16 @@ mod tests {
             wait(8.0);
         }
         // 更新率由 24 到 500 Hz 都符合；馬上回來會讓 CPU 空轉。
+        let elapsed = started.elapsed();
+        assert!((Duration::from_millis(38)..Duration::from_secs(1)).contains(&elapsed), "{elapsed:?}");
+    }
+
+    #[test]
+    fn waits_by_itself_when_the_flush_returns_at_once() {
+        let started = Instant::now();
+        for _ in 0..20 {
+            flush(8.0, || true);
+        }
         let elapsed = started.elapsed();
         assert!((Duration::from_millis(38)..Duration::from_secs(1)).contains(&elapsed), "{elapsed:?}");
     }

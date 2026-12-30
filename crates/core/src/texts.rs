@@ -544,6 +544,71 @@ impl Texts {
         self.say("reportProblem", &[], None)
     }
 
+    // 備份與搬移：匯出、匯入與復原匯入
+    pub fn backup(self) -> String {
+        self.say("backup", &[], None)
+    }
+    pub fn backup_hint(self) -> String {
+        self.say("backupHint", &[], None)
+    }
+    pub fn export_backup(self) -> String {
+        self.say("exportBackup", &[], None)
+    }
+    pub fn import_backup(self) -> String {
+        self.say("importBackup", &[], None)
+    }
+    pub fn exported(self, file: &str) -> String {
+        self.say("exported", &[("file", &file)], None)
+    }
+    pub fn not_exported(self, reason: &str) -> String {
+        self.say("notExported", &[("reason", &reason)], None)
+    }
+    pub fn not_imported(self, reason: &str) -> String {
+        self.say("notImported", &[("reason", &reason)], None)
+    }
+    pub fn backup_too_large(self, max: i32) -> String {
+        self.say("backupTooLarge", &[("max", &max)], None)
+    }
+    pub fn not_a_backup(self) -> String {
+        self.say("notABackup", &[], None)
+    }
+    pub fn newer_backup(self) -> String {
+        self.say("newerBackup", &[], None)
+    }
+    pub fn backup_groups_wrong(self, reason: &str) -> String {
+        self.say("backupGroupsWrong", &[("reason", &reason)], None)
+    }
+    pub fn import_title(self, file: &str) -> String {
+        self.say("importTitle", &[("file", &file)], None)
+    }
+    pub fn import_replaces(self, count: i32) -> String {
+        self.say("importReplaces", &[("count", &count)], Some(count))
+    }
+    pub fn import_contains(self, count: i32) -> String {
+        self.say("importContains", &[("count", &count)], Some(count))
+    }
+    pub fn import_pin_note(self) -> String {
+        self.say("importPinNote", &[], None)
+    }
+    pub fn import_keep_admin(self, count: i32) -> String {
+        self.say("importKeepAdmin", &[("count", &count)], Some(count))
+    }
+    pub fn import_now(self) -> String {
+        self.say("importNow", &[], None)
+    }
+    pub fn imported(self) -> String {
+        self.say("imported", &[], None)
+    }
+    pub fn imported_groups_only(self, reason: &str) -> String {
+        self.say("importedGroupsOnly", &[("reason", &reason)], None)
+    }
+    pub fn import_not_undone(self, reason: &str) -> String {
+        self.say("importNotUndone", &[("reason", &reason)], None)
+    }
+    pub fn only_groups_undone(self, reason: &str) -> String {
+        self.say("onlyGroupsUndone", &[("reason", &reason)], None)
+    }
+
     // 歡迎畫面
     pub fn step_of(self, step: i32, total: i32) -> String {
         self.say("stepOf", &[("step", &step), ("total", &total)], None)
@@ -674,6 +739,10 @@ impl Texts {
     }
     pub fn open_new_window_hint(self) -> String {
         self.say("openNewWindowHint", &[], None)
+    }
+    /// 啟動群組裡還沒開著的 App；count 是有幾個。
+    pub fn open_all(self, count: i32) -> String {
+        self.say("openAll", &[("count", &count)], None)
     }
 
     // 拖曳時游標旁的說明；放滿與已經在群組裡用群組頁的那兩句

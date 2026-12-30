@@ -9,6 +9,7 @@ mod groups_page;
 mod hotkey_box;
 mod hotkey_recorder;
 mod icons;
+mod import_box;
 mod key_hook;
 mod look_settings;
 mod look_page;

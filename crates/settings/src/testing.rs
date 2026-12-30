@@ -324,6 +324,18 @@ pub fn red_png() -> Vec<u8> {
     in_sta(|| image_file::encode_png(&picture)).unwrap()
 }
 
+/// 匯入檔的文字；rest 是 groups 之後的其他欄位，前面要有逗號。
+pub fn backup_text(groups: &str, rest: &str) -> String {
+    format!(r#"{{"format":"taskbarpop-backup","version":1,"groups":{groups}{rest}}}"#)
+}
+
+/// 照檔名排序的備份內容，stem 是 groups 或 settings。
+pub fn backups_of(home: &TestHome, stem: &str) -> Vec<String> {
+    let folder = home.0.file("backups");
+    let names = names_in(&folder).into_iter().filter(|name| name.starts_with(stem));
+    names.map(|name| std::fs::read_to_string(folder.join(name)).unwrap()).collect()
+}
+
 /// 丟掉之前，別人都不能讀寫。
 pub fn hold(path: &Path) -> std::fs::File {
     OpenOptions::new().read(true).write(true).create(true).truncate(false).share_mode(0).open(path).unwrap()
