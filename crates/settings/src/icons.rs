@@ -23,9 +23,14 @@ pub struct AppIcon {
     is_pale: bool,
 }
 
+/// 目標與自訂圖示的檔名；群組的圖示沒有目標。
+type Key = (Option<String>, Option<String>);
+
 pub struct Icons {
     worker: Worker,
-    known: HashMap<String, AppIcon>,
+    /// 圖示與它是第幾次載入的。
+    known: HashMap<Key, (usize, AppIcon)>,
+    loads: usize,
     admin: HashMap<Target, bool>,
 }
 
@@ -42,7 +47,7 @@ pub fn to_image(bitmap: &Bitmap) -> Arc<RenderImage> {
 
 impl Icons {
     pub fn new(worker: Worker) -> Self {
-        Self { worker, known: HashMap::new(), admin: HashMap::new() }
+        Self { worker, known: HashMap::new(), loads: 0, admin: HashMap::new() }
     }
 
     pub fn of(&mut self, item: &Item, cx: &mut Context<Self>) -> AppIcon {
@@ -51,26 +56,44 @@ impl Icons {
             Target::Path(path) => format!("path:{}", path.to_lowercase()),
         };
         let wanted = item.clone();
-        self.get(format!("{target}\n{:?}", item.icon), move || Some(shell_icon::load(&wanted, SIZE)), cx)
+        self.get((Some(target), item.icon.clone()), move || Some(shell_icon::load(&wanted, SIZE)), cx)
     }
 
     /// 群組的自訂圖示；沒有自訂或圖片不能用時一直是空的，要改顯示前四個 App。
     fn own(&mut self, group: &Group, cx: &mut Context<Self>) -> AppIcon {
         let Some(name) = group.icon.clone() else { return AppIcon::default() };
-        self.get(format!("group\n{name}"), move || custom_icons::load(Some(&name), SIZE), cx)
+        self.get((None, Some(name.clone())), move || custom_icons::load(Some(&name), SIZE), cx)
     }
 
-    fn get(&mut self, key: String, load: impl FnOnce() -> Option<Bitmap> + Send + 'static, cx: &mut Context<Self>) -> AppIcon {
-        if let Some(icon) = self.known.get(&key) {
+    /// 忘掉用到自訂圖示的，下次顯示時重新載入；圖示檔可能剛放回來。其他的留著，畫面才不會整個閃一下。
+    pub fn forget_custom(&mut self, cx: &mut Context<Self>) {
+        self.known.retain(|(_, custom), _| custom.is_none());
+        cx.notify();
+    }
+
+    /// 群組的自訂圖示與各項目的圖示，還沒載入或不能用的是 None。
+    #[cfg(test)]
+    pub fn pictures(&mut self, group: &Group, cx: &mut Context<Self>) -> Vec<Option<Arc<RenderImage>>> {
+        let own = self.own(group, cx).image;
+        std::iter::once(own).chain(group.items.iter().map(|item| self.of(item, cx).image)).collect()
+    }
+
+    fn get(&mut self, key: Key, load: impl FnOnce() -> Option<Bitmap> + Send + 'static, cx: &mut Context<Self>) -> AppIcon {
+        if let Some((_, icon)) = self.known.get(&key) {
             return icon.clone();
         }
-        self.known.insert(key.clone(), AppIcon::default());
+        self.loads += 1;
+        let number = self.loads;
+        self.known.insert(key.clone(), (number, AppIcon::default()));
         let loaded = self.worker.run(move || load().map(|bitmap| (to_image(&bitmap), shell_icon::is_pale(&bitmap))));
         cx.spawn(async move |this, cx| {
             if let Ok(Some((image, is_pale))) = loaded.await {
                 let _ = this.update(cx, |icons, cx| {
-                    icons.known.insert(key, AppIcon { image: Some(image), is_pale });
-                    cx.notify();
+                    // 等待時忘掉過的話，這是舊的結果。
+                    if let Some((_, icon)) = icons.known.get_mut(&key).filter(|(now, _)| *now == number) {
+                        *icon = AppIcon { image: Some(image), is_pale };
+                        cx.notify();
+                    }
                 });
             }
         })
@@ -140,4 +163,62 @@ pub fn group_tile(icons: &Entity<Icons>, group: &Group, cx: &mut App) -> AnyElem
     };
     let (top, bottom) = apps.split_at(apps.len().min(2));
     tile.child(row(top)).child(row(bottom)).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    use gpui_kit::{AppContext, Entity, TestAppContext};
+    use taskbarpop_pop::raster::Bitmap;
+
+    use super::{Icons, Key};
+    use crate::worker::Worker;
+
+    const RED: u32 = 0xFFFF0000;
+    const BLUE: u32 = 0xFF0000FF;
+
+    fn solid(color: u32) -> Option<Bitmap> {
+        let mut picture = Bitmap::new(1, 1);
+        picture.pixels.fill(color);
+        Some(picture)
+    }
+
+    /// 記住的圖示的顏色，還沒載入時是 None。
+    fn color(icons: &Entity<Icons>, key: &Key, cx: &TestAppContext) -> Option<u32> {
+        let image = icons.read_with(cx, |icons, _| icons.known.get(key).and_then(|(_, icon)| icon.image.clone()))?;
+        Some(u32::from_le_bytes(image.as_bytes(0).unwrap().try_into().unwrap()))
+    }
+
+    #[gpui_kit::test]
+    fn picture_loaded_before_forgetting_does_not_come_back(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let worker = Worker::start("測試的圖示");
+        let icons = cx.new(|_| Icons::new(worker.clone()));
+        let custom: Key = (Some("a".into()), Some("a.png".into()));
+        let usual: Key = (Some("b".into()), None);
+        icons.update(cx, |icons, cx| {
+            icons.get(custom.clone(), || solid(BLUE), cx);
+            icons.get(usual.clone(), || solid(BLUE), cx);
+        });
+        // 兩個都載入好了，但是結果還沒送到畫面。
+        assert!(worker.wait(Duration::from_secs(10)));
+        icons.update(cx, |icons, cx| icons.forget_custom(cx));
+        let (go, wait) = channel::<()>();
+        icons.update(cx, |icons, cx| {
+            let load = move || {
+                let _ = wait.recv_timeout(Duration::from_secs(10));
+                solid(RED)
+            };
+            icons.get(custom.clone(), load, cx);
+            icons.get(usual.clone(), || solid(RED), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!((color(&icons, &custom, cx), color(&icons, &usual, cx)), (None, Some(BLUE)));
+        go.send(()).unwrap();
+        assert!(worker.wait(Duration::from_secs(10)));
+        cx.run_until_parked();
+        assert_eq!((color(&icons, &custom, cx), color(&icons, &usual, cx)), (Some(RED), Some(BLUE)));
+    }
 }

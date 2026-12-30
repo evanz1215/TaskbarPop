@@ -24,7 +24,7 @@ use crate::look_page::LookPage;
 use crate::look_settings::{LookChanged, LookSettings};
 use crate::outside::{Open, Outside};
 use crate::picker::{Picked, Picker};
-use crate::session::{Event, Notice, Session, Undo};
+use crate::session::{Event, Notice, Session, Undo, WriteIcons};
 use crate::site_box::{Site, SiteBox, SiteClosed};
 use crate::site_icon;
 use crate::style::{self, Colors, glyph};
@@ -81,7 +81,7 @@ pub struct Setup {
 pub struct SettingsWindow {
     pub session: Entity<Session>,
     pub look: Entity<LookSettings>,
-    icons: Entity<Icons>,
+    pub icons: Entity<Icons>,
     outside: Outside,
     page: Page,
     nav_focus: [FocusHandle; 3],
@@ -519,7 +519,18 @@ impl SettingsWindow {
             ImportBoxEvent::Cancelled => this.finish_importing(window, cx),
             ImportBoxEvent::Confirmed => {
                 let (backup, keep_admin) = import_box.update(cx, |import_box, cx| import_box.start(cx));
-                let write_icons = this.outside.write_icons.clone();
+                let (write, icons) = (this.outside.write_icons.clone(), this.icons.downgrade());
+                let look_page = this.look_page.downgrade();
+                // 寫完就忘掉，之後群組有沒有存成都一樣：檔名沒變的圖示才會重新載入。
+                let write_icons: WriteIcons = Rc::new(move |content, cx| {
+                    let (written, icons) = (write(content, cx), icons.clone());
+                    let look_page = look_page.clone();
+                    cx.spawn(async move |cx| {
+                        written.await;
+                        let _ = icons.update(cx, |icons, cx| icons.forget_custom(cx));
+                        let _ = look_page.update(cx, |page, cx| page.forget_custom(cx));
+                    })
+                });
                 let done = this.session.update(cx, |session, cx| session.import(backup, keep_admin, write_icons, cx));
                 // 彈窗留到做完，這段時間才不會又改了別的。
                 cx.spawn_in(window, async move |this, cx| {

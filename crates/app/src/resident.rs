@@ -518,10 +518,11 @@ impl Resident {
         }
     }
 
-    /// 設定檔有變就重新讀取，快捷鍵也照新內容增減。
+    /// 設定檔有變就重新讀取，快捷鍵也照新內容增減。圖示檔可能剛換過，所以設定檔沒變也重新載入圖示。
     fn refresh(&mut self) {
         self.groups.refresh();
-        self.forget_if_reread();
+        self.groups.take_reread();
+        self.lookup.forget();
     }
 
     // 記住的圖示與身分是照舊的設定檔查的。
@@ -1167,6 +1168,26 @@ mod tests {
         resident.found = Some((1, running(&names)));
         resident.use_found();
         assert_eq!((resident.busy, LAUNCHED.lock().unwrap().len()), (0, 0));
+    }
+
+    #[test]
+    fn refresh_forgets_icons_and_identities_even_when_the_file_is_the_same() {
+        let temp = TempFolder::new();
+        std::fs::write(temp.file("groups.json"), r#"{"groups":[{"id":"dev","items":[{"appId":"甲"}]}]}"#).unwrap();
+        let mut resident = resident(&temp);
+        resident.request(Request::Refresh);
+        let items = group(&["甲"]).items;
+        resident.lookup.icons.insert(items[0].clone(), icon());
+        let plan = resident.lookup.plan(&items, false);
+        let identities = [(items[0].clone(), Default::default())].into();
+        resident.lookup.finish(plan, switcher::Search { windows: Vec::new(), identities });
+
+        // 其他時候檔案沒變就留著。
+        resident.groups.refresh();
+        resident.forget_if_reread();
+        assert_eq!((resident.lookup.icons.len(), resident.lookup.plan(&items, false).unknown.len()), (1, 0));
+        resident.request(Request::Refresh);
+        assert_eq!((resident.lookup.icons.len(), resident.lookup.plan(&items, false).unknown), (0, items));
     }
 
     /// 回傳要啟動的項目，以及試著切換到哪些視窗。

@@ -1391,6 +1391,31 @@ fn import_with_the_same_groups_still_imports_the_settings(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn resident_is_told_once_after_each_import_that_wrote_icons(cx: &mut TestAppContext) {
+    let mut test = Test::before_import(cx);
+    let sent = record_requests(&mut test);
+    // 群組相同，groups.json 不會重寫，但圖示檔可能剛放回來。
+    test.import(backup(TWO_GROUPS, LIGHT), true);
+    assert_eq!((test.content().as_str(), &*sent.borrow()), (TWO_GROUPS, &vec![Request::Refresh]));
+    // 快捷鍵變了，存檔時已經送過。
+    let with_hotkey = IMPORTED.replace(r#""id":"dev","#, r#""id":"dev","hotkey":"Ctrl+Alt+1","#);
+    test.import(backup(&with_hotkey, ""), false);
+    assert_eq!((test.see(|s| s.hotkey("dev")), sent.borrow().len()), (Some(key("Ctrl+Alt+1")), 2));
+    // 群組沒有存成，但是圖示已經寫入。
+    let held = hold(&test.bench.files.groups);
+    test.import(backup(TWO_GROUPS, ""), false);
+    drop(held);
+    assert_eq!((test.last_notice(), sent.borrow().len()), (format!("沒有匯入：{IN_USE}"), 3));
+    // 之前的改動沒有存成，什麼都還沒寫。
+    test.act(|session, cx| session.check_file(cx));
+    test.rename("還沒存");
+    let held = hold(&test.bench.files.groups);
+    test.import(backup(TWO_GROUPS, ""), false);
+    drop(held);
+    assert_eq!((test.last_notice(), sent.borrow().len()), (format!("沒有匯入：沒有存下來：{IN_USE}"), 3));
+}
+
+#[gpui_kit::test]
 fn settings_stay_when_the_groups_cannot_be_imported(cx: &mut TestAppContext) {
     let mut test = Test::before_import(cx);
     let held = hold(&test.bench.files.groups);

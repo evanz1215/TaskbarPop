@@ -343,7 +343,13 @@ impl Session {
     fn tell_resident_about_hotkeys(&mut self, cx: &mut Context<Self>) {
         let saved = self.document.as_ref().map(GroupDocument::hotkeys).unwrap_or_default();
         let changed = std::mem::replace(&mut self.saved_hotkeys, saved.clone()) != saved;
-        let Some(send) = self.resident.clone().filter(|_| changed || self.unreached) else { return };
+        if changed || self.unreached {
+            self.refresh_resident(cx);
+        }
+    }
+
+    fn refresh_resident(&mut self, cx: &mut Context<Self>) {
+        let Some(send) = self.resident.clone() else { return };
         // 等待時又送了一次的話，只看最後那一次的結果。
         self.refreshes += 1;
         let (number, sent) = (self.refreshes, send(Request::Refresh, cx));
@@ -613,8 +619,14 @@ impl Session {
         cx.spawn(async move |this, cx| {
             written.await;
             let _ = this.update(cx, |session, cx| {
-                if !session.closed {
-                    session.replace_all(groups, &settings, cx);
+                if session.closed {
+                    return;
+                }
+                let refreshes = session.refreshes;
+                session.replace_all(groups, &settings, cx);
+                // 圖示檔可能剛放回來，常駐程式記住的是舊的；群組沒變時 groups.json 不會重寫，它看不出來。
+                if session.refreshes == refreshes {
+                    session.refresh_resident(cx);
                 }
             });
         })

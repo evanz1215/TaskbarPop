@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedSender;
@@ -11,7 +12,7 @@ use gpui_kit::component::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestInput, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, MouseButton,
-    Pixels, PlatformInput, ScrollDelta, Task, TestAppContext, VisualTestContext, Window, point, px, size,
+    Pixels, PlatformInput, RenderImage, ScrollDelta, Task, TestAppContext, VisualTestContext, Window, point, px, size,
 };
 use taskbarpop_core::backup_file;
 use taskbarpop_core::config::{Group, Item};
@@ -2926,6 +2927,68 @@ fn confirmed_import_is_applied_and_its_notice_stays_for_thirty_seconds(cx: &mut 
     assert!(ui.notice().is_some());
     ui.bench.advance(1_100);
     assert_eq!(ui.notice(), None);
+}
+
+#[gpui_kit::test]
+fn icons_put_back_by_an_import_are_shown_without_reopening(cx: &mut TestAppContext) {
+    const WITH_ICONS: &str = r#"{"groups":[{"id":"dev","name":"開發","icon":"g.png","items":[
+        {"name":"甲","path":"D:\\x\\a.exe","icon":"i.png"},{"name":"乙","path":"D:\\x\\b.exe"}]}]}"#;
+    // 48×48 的正中央，順序是 BGRA。
+    let is_red = |picture: &Option<Arc<RenderImage>>| {
+        let at = (24 * 48 + 24) * 4;
+        picture.as_ref().is_some_and(|picture| picture.as_bytes(0).unwrap()[at..at + 4] == [0, 0, 255, 255])
+    };
+    // 群組沒有存成時圖示已經寫入了，也要換上。
+    for saved in [true, false] {
+        let mut ui = Ui::new(cx, Some(WITH_ICONS));
+        let group = GroupDocument::load(&ui.bench.files.groups).groups()[0].clone();
+        let icons = ui.see(|view, _| view.icons.clone());
+        let pictures = |cx: &mut App| icons.update(cx, |icons, cx| icons.pictures(&group, cx));
+        ui.bench.until("原本的圖示", |cx| pictures(cx)[1..].iter().all(Option::is_some));
+        let before = ui.bench.cx.update(pictures);
+        assert_eq!([before[0].is_none(), is_red(&before[1])], [true, false]);
+
+        let text = if saved { WITH_ICONS.to_string() } else { WITH_ICONS.replace("開發", "別的") };
+        let groups = backup_file::parse(backup_text(&text, "").as_bytes()).unwrap().groups;
+        let files = ["g.png", "i.png"].map(|name| (name.to_string(), red_png()));
+        ui.choose_import(&backup_file::build(groups, &Settings::default(), &files, ""));
+        let held = (!saved).then(|| hold(&ui.bench.files.groups));
+        ui.click("import-now");
+        drop(held);
+        let texts = Texts::current();
+        assert_eq!(ui.notice(), Some(if saved { texts.imported() } else { texts.not_imported(&texts.file_in_use()) }));
+        assert_eq!(names_in(&ui.bench.home.0.file("custom-icons")), ["g.png", "i.png"]);
+        ui.bench.until("匯入的圖示", |cx| pictures(cx)[..2].iter().all(is_red));
+        let after = ui.bench.cx.update(pictures);
+        assert!(Arc::ptr_eq(before[2].as_ref().unwrap(), after[2].as_ref().unwrap()), "沒有自訂圖示的不重新載入");
+    }
+}
+
+#[gpui_kit::test]
+fn preview_shows_the_icons_put_back_by_an_import(cx: &mut TestAppContext) {
+    const RED: u32 = 0xFFFF0000;
+    const WITH_ICONS: &str = r#"{"groups":[{"id":"dev","name":"開發","icon":"g.png","items":[{"name":"甲","path":"D:\\x\\a.exe","icon":"i.png"}]}]}"#;
+    let mut ui = Ui::new(cx, Some(WITH_ICONS));
+    let (look_page, preview) = ui.see(|view, cx| (view.look_page.clone(), view.look_page.read(cx).preview.clone()));
+    let is_usual = |cx: &mut App| {
+        let (own, icons) = preview.read(cx).centers();
+        own.is_none() && icons.len() == 1 && icons[0] != RED
+    };
+    ui.go_to(Page::Look);
+    ui.bench.until("原本的預覽", is_usual);
+
+    let groups = backup_file::parse(backup_text(WITH_ICONS, "").as_bytes()).unwrap().groups;
+    let files = ["g.png", "i.png"].map(|name| (name.to_string(), red_png()));
+    ui.choose_import(&backup_file::build(groups, &Settings::default(), &files, ""));
+    ui.click("import-now");
+    assert_eq!(ui.notice(), Some(Texts::current().imported()));
+    ui.go_to(Page::Look);
+    ui.bench.until("匯入的圖示", |cx| preview.read(cx).centers() == (Some(RED), vec![RED]));
+
+    // 這一頁正開著時，不用離開再回來。
+    std::fs::remove_dir_all(ui.bench.home.0.file("custom-icons")).unwrap();
+    ui.act(|_, cx| look_page.update(cx, |page, cx| page.forget_custom(cx)));
+    ui.bench.until("馬上重新載入", is_usual);
 }
 
 #[gpui_kit::test]

@@ -20,7 +20,8 @@ pub enum Request {
     /// 還沒下載就先下載，好了馬上安裝。
     UpdateNow,
     CancelUpdate,
-    /// groups.json 改過了：重新讀取，快捷鍵也重新註冊。由設定視窗送給常駐程式。
+    /// groups.json 或自訂圖示的檔案改過了：重新讀取，快捷鍵也重新註冊；記住的圖示與身分一律忘掉，不管 groups.json 有沒有變。
+    /// 由設定視窗送給常駐程式。
     Refresh,
 }
 

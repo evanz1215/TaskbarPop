@@ -90,6 +90,12 @@ impl LookPage {
         self.show_preview(false, cx);
     }
 
+    /// 自訂圖示的檔案可能剛放回來；這一頁正開著時馬上重新載入，不重播。
+    pub fn forget_custom(&mut self, cx: &mut Context<Self>) {
+        self.preview.update(cx, |preview, _| preview.forget_custom());
+        self.refresh(cx);
+    }
+
     fn save(&mut self, change: Change, cx: &mut Context<Self>) {
         self.saving = true;
         if let Err(error) = self.look.update(cx, |look, cx| look.save(change, cx)) {
