@@ -31,6 +31,25 @@ pub fn save_dated(file: &Path, content: &[u8], stamp: &str, keep: Option<usize>)
     Ok(())
 }
 
+/// 常駐程式拖曳存檔時共用：同一天只備份第一次，但檔案在那之後被別處改過就再備份一次。
+#[derive(Default)]
+pub struct DayBackup(Option<(String, Vec<u8>)>);
+
+impl DayBackup {
+    /// 今天已經備份過，而且 content 就是上次自己備份或寫入的內容。
+    pub(crate) fn covers(&self, stamp: &str, content: &[u8]) -> bool {
+        self.0.as_ref().is_some_and(|(day, last)| day == day_of(stamp) && last == content)
+    }
+
+    pub(crate) fn remember(&mut self, stamp: &str, content: &[u8]) {
+        self.0 = Some((day_of(stamp).into(), content.into()));
+    }
+}
+
+fn day_of(stamp: &str) -> &str {
+    stamp.split('-').next().unwrap_or(stamp)
+}
+
 struct Backup {
     path: PathBuf,
     stamp: String,

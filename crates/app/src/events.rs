@@ -12,6 +12,8 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::Performance::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::drag::Target;
+use crate::drop_target::Drag;
 use crate::lookup::Plan;
 
 /// 叫醒主迴圈。
@@ -44,6 +46,8 @@ pub enum Event {
     Located { opening: Opening, anchor: Anchor, icons: Icons },
     Searched { number: u64, plan: Plan, search: Search },
     Prepared { icons: Icons, plan: Plan, search: Option<Search> },
+    /// 換了內容的視窗用的圖示載入好了；這時可能又換過內容，所以不帶視窗編號。
+    IconsLoaded(Icons),
     Launched(Option<String>),
     MessageClosed { text: String, then: Then },
     /// 更新有結果了。
@@ -54,6 +58,10 @@ pub enum Event {
     /// 輔助工具要按一個項目，或把焦點移過去。
     Invoke { window: isize, index: usize },
     Focus { window: isize, index: usize },
+    /// 檔案拖到展開的視窗上。
+    Dragged { window: isize, drag: Drag },
+    /// 拿著的第 index 個項目可以拖到哪些群組。
+    Targets { number: u64, index: usize, targets: Vec<Target> },
     Quit,
 }
 

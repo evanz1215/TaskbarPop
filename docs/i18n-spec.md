@@ -58,7 +58,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 
 這些詞不能換成別的。
 
-整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、Undo、Cancel、SettingsCommand、ExitCommand、布局與它的兩個選項、三種風格、三種手感、ThemeLight、ThemeDark、Running、OpenNewWindow、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar、dot 依文法變化或組成複合字，由翻譯審查確認。
+整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、Undo、Cancel、SettingsCommand、ExitCommand、布局與它的兩個選項、三種風格、三種手感、ThemeLight、ThemeDark、Running、OpenNewWindow、OnlyFiles、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar、dot 依文法變化或組成複合字，由翻譯審查確認。
 
 | 英文 | 简体中文 | 日本語 | 한국어 | Español | Português (Brasil) | Français | Deutsch |
 |---|---|---|---|---|---|---|---|
@@ -81,6 +81,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 | Light／Dark | 浅色／深色 | ライト／ダーク | 밝게／어둡게 | Claro／Oscuro | Claro／Escuro | Clair／Sombre | Hell／Dunkel |
 | Running | 正在运行 | 実行中 | 실행 중 | En ejecución | Em execução | En cours d’exécution | Wird ausgeführt |
 | Open new window | 打开新窗口 | 新しいウィンドウを開く | 새 창 열기 | Abrir ventana nueva | Abrir nova janela | Ouvrir une nouvelle fenêtre | Neues Fenster öffnen |
+| Only files, shortcuts, and folders | 只能放文件、快捷方式或文件夹 | ファイル、ショートカット、フォルダーのみ | 파일, 바로 가기, 폴더만 가능 | Solo archivos, accesos directos y carpetas | Somente arquivos, atalhos e pastas | Fichiers, raccourcis et dossiers uniquement | Nur Dateien, Verknüpfungen und Ordner |
 | Run as administrator | 以管理员身份运行 | 管理者として実行 | 관리자 권한으로 실행 | Ejecutar como administrador | Executar como administrador | Exécuter en tant qu’administrateur | Als Administrator ausführen |
 | Browsers／Chat／Work／Media／Games／Development／AI & Design | 浏览器／聊天／工作／影音／游戏／开发／AI 与设计 | ブラウザー／チャット／仕事／メディア／ゲーム／開発／AI とデザイン | 브라우저／채팅／업무／미디어／게임／개발／AI 및 디자인 | Navegadores／Chat／Trabajo／Multimedia／Juegos／Desarrollo／IA y diseño | Navegadores／Chat／Trabalho／Multimídia／Jogos／Desenvolvimento／IA e design | Navigateurs／Messagerie／Travail／Multimédia／Jeux／Développement／IA et design | Browser／Chat／Arbeit／Medien／Spiele／Entwicklung／KI & Design |
 
@@ -91,6 +92,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 - 語氣：简体中文不用「您」；日本語句子用です・ます，按鈕與標題用名詞或動詞原形；한국어句子用 합니다 體；Español 用 tú 的命令式；Português 用 você 的命令式；Français 用 vous，按鈕用原形動詞；Deutsch 句子用 Sie，按鈕用原形動詞。
 - 數量：西、葡、法、德的 1 用單數（aplicación、aplicativo、application、App），其他數字用複數；法文的 0 也用單數。中、日、韓不分。相關的動詞與形容詞也要一致。
 - 提到別的按鈕時，要和那個按鈕的文字完全相同（例如 AppNotFound 裡的 BrowseFiles、EmptyGroupHint 裡的 AddApps、NoGroups 裡的 NewGroup、NoGroupsInstalled 裡的 SettingsTitle、ShowDotsHint 裡的 SwitchToOpenWindows）。
+- 拖曳時游標旁的說明是一句短語，寫「放開會怎樣」，結尾不加句號，名稱照各語言的引號：DropIntoGroup 是「加入「{group}」」（en：Add to “{group}”），動詞和 DropToAdd 相同（zh-Hans 添加、ja 追加、ko 추가、es Agregar、pt-BR Adicionar、fr Ajouter、de hinzufügen）。放不進去時說原因：OnlyFiles、GroupIsFull、AlreadyInGroup，後兩句和群組頁共用。放在 App 圖示上是 OpenWith「用「{app}」開啟」（en：Open with “{app}”），用各語言的 Windows「開啟檔案」的說法（zh-Hans 用…打开、ja で開く、ko 앱으로 열기、es Abrir con、pt-BR Abrir com、fr Ouvrir avec、de Mit … öffnen）。拖圖示排順序時，放開會換位置是 MoveHere「移到這裡」（en：Move here），放開什麼都不改（位置沒變，或拖到整組外面）是 PutBack「放回原位」（en：Put back）；兩句都不寫名稱，因為圖示就在游標下。拖到另一個群組的工作列按鈕上是 MoveToGroup「移到「{group}」」（en：Move to “{group}”），動詞和 MoveHere 相同（zh-Hans 移到、ja 移動、ko 이동、es Mover、pt-BR Mover、fr Déplacer、de verschieben）；那一組已經有同一個時是 AlreadyInThatGroup「「{group}」裡已經有了」（en：Already in “{group}”），不用 AlreadyInGroup，因為那一句沒有說是哪一組；放滿時用 GroupIsFull。檔案太多時的 TooManyFiles 是完整的句子，接在 CannotOpen 的 {reason}，要有句號。
 - groups.json、appId、path、id、UTF-8、\\u、TaskbarPop、Windows 不翻譯。Shift 鍵照當地鍵盤的寫法：Español 用 Mayús、Français 用 Maj、Deutsch 用 Umschalt，其他用 Shift。Deutsch 說明文字裡的 id 寫成 ID。
 - 說明群組 id 的規則時，西、葡、法、德要寫明不含重音字母（a-z）。
 - English：引號用 “ ”，省略號用 …，數量 1 用單數（`1 app`、`1 app wasn’t added`），Windows 的指令名稱用 Pin to taskbar、Unpin from taskbar。CannotOpenShortcutsFolder 裡的捷徑資料夾不加引號：Couldn’t open the shortcuts folder。

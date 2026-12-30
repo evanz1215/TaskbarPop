@@ -676,6 +676,37 @@ impl Texts {
         self.say("openNewWindowHint", &[], None)
     }
 
+    // 拖曳時游標旁的說明；放滿與已經在群組裡用群組頁的那兩句
+    pub fn drop_into_group(self, group: &str) -> String {
+        self.say("dropIntoGroup", &[("group", &group)], None)
+    }
+    pub fn only_files(self) -> String {
+        self.say("onlyFiles", &[], None)
+    }
+    pub fn open_with(self, app: &str) -> String {
+        self.say("openWith", &[("app", &app)], None)
+    }
+    /// 打不開的原因：命令列放不下這麼多檔案。
+    pub fn too_many_files(self) -> String {
+        self.say("tooManyFiles", &[], None)
+    }
+    /// 拖圖示排順序：放開就移到現在的位置。
+    pub fn move_here(self) -> String {
+        self.say("moveHere", &[], None)
+    }
+    /// 拖圖示排順序：放開就回到原位，什麼都不改。
+    pub fn put_back(self) -> String {
+        self.say("putBack", &[], None)
+    }
+    /// 拖圖示到另一個群組的按鈕上：放開就搬過去。
+    pub fn move_to_group(self, group: &str) -> String {
+        self.say("moveToGroup", &[("group", &group)], None)
+    }
+    /// 拖圖示到另一個群組的按鈕上，但是那一組已經有同一個。
+    pub fn already_in_that_group(self, group: &str) -> String {
+        self.say("alreadyInThatGroup", &[("group", &group)], None)
+    }
+
     // 系統管理員身分；第二句也用在設定視窗
     pub fn run_as_admin(self) -> String {
         self.say("runAsAdmin", &[], None)

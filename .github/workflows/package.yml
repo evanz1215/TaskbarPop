@@ -1,0 +1,32 @@
+name: Package
+
+# Only runs when someone starts it from the Actions tab.
+on:
+  workflow_dispatch:
+
+# Only needs to read the code. The installer is not signed and nothing is published; never add a private key.
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build the unsigned installer
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Rust and the Windows SDK come with the runner image. No cache, so everything is built from source.
+      # The script warns that there is no update key. That is expected here.
+      - name: Build the installer
+        run: ./scripts/pack.ps1
+      - name: Show the hash
+        run: Get-FileHash artifacts/TaskbarPop-Setup-*.exe -Algorithm SHA256 | Format-List
+      - name: Keep the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TaskbarPop-unsigned-installer
+          path: artifacts/TaskbarPop-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 14

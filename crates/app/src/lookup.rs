@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use taskbarpop_core::config::Item;
-use taskbarpop_core::window_match::{self, AppIdentity, Listed};
+use taskbarpop_core::window_match::{self, AppIdentity, Listed, Opener};
 use taskbarpop_pop::view::Icon;
 use taskbarpop_shell::switcher::Search;
 
@@ -21,13 +21,14 @@ pub struct Plan {
     pub unknown: Vec<Item>,
 }
 
-/// 開著的 App 與點它時要切換到的視窗、它的全部視窗，以及可以用系統管理員身分啟動的 App。
+/// 開著的 App 與點它時要切換到的視窗、它的全部視窗、可以用系統管理員身分啟動的 App，以及可以拿來開檔案的 App。
 #[derive(Debug, Default, PartialEq)]
 pub struct Found {
     pub running: HashMap<Item, isize>,
     /// 開著的 App 才有，由前到後。
     pub windows: HashMap<Item, Vec<Listed>>,
     pub elevatable: HashSet<Item>,
+    pub openers: HashMap<Item, Opener>,
 }
 
 impl Lookup {
@@ -59,6 +60,9 @@ impl Lookup {
             if let Some(window) = window_match::choose(&search.windows, &identity) {
                 found.running.insert(item.clone(), window.handle);
                 found.windows.insert(item.clone(), window_match::all(&search.windows, &identity));
+            }
+            if let Some(opener) = identity.opener() {
+                found.openers.insert(item.clone(), opener);
             }
             if identity.can_run_as_admin {
                 found.elevatable.insert(item);
@@ -117,6 +121,7 @@ mod tests {
             running: [(a.clone(), 11)].into(),
             windows: [(a.clone(), vec![listed(11, "甲")])].into(),
             elevatable: [b.clone()].into(),
+            openers: HashMap::new(),
         };
         assert_eq!(lookup.finish(plan, search(&[("A", known("A")), ("B", known("B"))])), expected);
         let plan = lookup.plan(&items, true);
@@ -141,6 +146,19 @@ mod tests {
         assert!(lookup.finish(opened, search(&[])).running.is_empty());
         assert_eq!(lookup.finish(retry, search(&[("A", known("A"))])).running, [(item("A"), 11)].into());
         assert!(lookup.plan(&items, true).unknown.is_empty());
+    }
+
+    #[test]
+    fn apps_that_open_files_are_known_after_the_search() {
+        let (a, b) = (item("A"), item("B"));
+        let program = AppIdentity { target: Some(r"C:\A.exe".into()), ..known("A") };
+        let mut lookup = Lookup::default();
+        let plan = lookup.plan(&[a.clone(), b.clone()], false);
+        let expected = HashMap::from([(a.clone(), Opener::Program(r"C:\A.exe".into()))]);
+        assert_eq!(lookup.finish(plan, search(&[("A", program), ("B", known("B"))])).openers, expected);
+        // 記住的身分也一樣。
+        let plan = lookup.plan(&[a, b], false);
+        assert_eq!(lookup.finish(plan, search(&[])).openers, expected);
     }
 
     #[test]

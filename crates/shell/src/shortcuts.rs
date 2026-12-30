@@ -5,7 +5,7 @@ use std::io;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
-use taskbarpop_core::config::Group;
+use taskbarpop_core::config::{Config, Group};
 use taskbarpop_core::json::same_text;
 use taskbarpop_core::language::Language;
 use taskbarpop_core::texts::Texts;
@@ -113,6 +113,26 @@ pub fn update_start_menu(folder: &Path, shortcuts: &Written, keep: Keep, exe: &P
         remove_old(folder, &written, &is_kept)?;
     }
     remove_if_empty(folder)
+}
+
+/// 群組捷徑的位置。start_menu 是 None 時不碰開始功能表。
+#[derive(Clone, Debug)]
+pub struct Places {
+    pub exe: PathBuf,
+    pub shortcuts: PathBuf,
+    pub icons: PathBuf,
+    pub start_menu: Option<PathBuf>,
+}
+
+/// 照設定檔重建所有群組的捷徑與圖示，開始功能表裡已經有的也更新；不碰設定視窗的捷徑。
+pub fn rebuild_groups(config: &Config, places: &Places) -> io::Result<Written> {
+    // 設定有錯時，少掉的群組可能只是打錯字，舊捷徑先留著。
+    let keep = Keep { empty: &config.empty_groups, remove_old: config.errors.is_empty() };
+    let written = rebuild(&config.groups, keep, &places.exe, &places.shortcuts, &places.icons)?;
+    if let Some(folder) = &places.start_menu {
+        update_start_menu(folder, &written, keep, &places.exe, &places.icons, &[])?;
+    }
+    Ok(written)
 }
 
 /// 把一個群組的捷徑從開始功能表移除，別的檔案不動。

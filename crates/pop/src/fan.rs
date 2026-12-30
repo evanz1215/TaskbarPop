@@ -7,12 +7,12 @@ use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::settings::{Settings, Style, WhenRunning};
 use taskbarpop_core::spring;
 use taskbarpop_core::texts::Texts;
-use taskbarpop_core::window_match::Listed;
+use taskbarpop_core::window_match::{Listed, Opener};
 
 use crate::frame::Frame;
 use crate::raster::Bitmap;
 use crate::theme::Theme;
-use crate::view::{Icon, View};
+use crate::view::{self, Icon, View};
 
 /// 選單最多列出幾個視窗。
 const LISTED_WINDOWS: usize = 9;
@@ -74,6 +74,8 @@ pub struct Fan {
     /// 開著的 App 的全部視窗，由前到後。
     windows: HashMap<Item, Vec<Listed>>,
     elevatable: HashSet<Item>,
+    /// 可以把檔案拖上去開啟的 App。
+    openers: HashMap<Item, Opener>,
     /// 展開之後才在選單改過的；項目本身要等下次展開才會更新。
     admin_changes: HashMap<Item, bool>,
     middle_pressed: Option<usize>,
@@ -99,6 +101,7 @@ impl Fan {
             running: HashMap::new(),
             windows: HashMap::new(),
             elevatable: HashSet::new(),
+            openers: HashMap::new(),
             admin_changes: HashMap::new(),
             middle_pressed: None,
         }
@@ -109,6 +112,58 @@ impl Fan {
         if !self.view.is_empty() && !self.is_closing() {
             self.view.focus(Some(0));
             self.view.set_keyboard(true);
+        }
+    }
+
+    /// 設定檔裡這一組現在應該有的內容，包含展開之後才在選單改過的。
+    pub fn shown_group(&self) -> Group {
+        let items = self.group.items.iter().map(|item| Item { admin: self.is_admin(item), ..item.clone() });
+        Group { items: items.collect(), ..self.group.clone() }
+    }
+
+    /// 每個項目與畫面上的圖示。
+    pub fn icons(&self) -> impl Iterator<Item = (Item, Arc<Icon>)> {
+        self.shown_group().items.into_iter().zip(self.icons.iter().cloned())
+    }
+
+    /// 內容換成 group 的同一個群組，已經展開好，沒有動畫。原本就有的項目沿用圖示與小點，新的項目先用 icon。
+    pub fn replaced(&self, group: Group, icon: &Arc<Icon>, frame: Frame, now: f64) -> Self {
+        let shown = self.shown_group().items;
+        let before: Vec<Option<usize>> = group.items.iter().map(|item| shown.iter().position(|old| old == item)).collect();
+        let icons = before.iter().map(|&old| old.map_or(icon, |old| &self.icons[old]).clone()).collect();
+        let mut fan = Self::new(group, icons, self.settings.clone(), self.theme, frame, self.animate);
+        // 身分包含要不要用系統管理員身分，在選單改過的要換成新的。
+        for (new, old) in fan.group.items.iter().zip(before) {
+            let Some(old) = old.map(|old| &self.group.items[old]) else { continue };
+            fan.running.extend(self.running.get(old).map(|&window| (new.clone(), window)));
+            fan.windows.extend(self.windows.get(old).map(|windows| (new.clone(), windows.clone())));
+            fan.elevatable.extend(self.elevatable.contains(old).then(|| new.clone()));
+            fan.openers.extend(self.openers.get(old).map(|opener| (new.clone(), opener.clone())));
+        }
+        fan.phase = Phase::Open;
+        fan.view.settle();
+        fan.mark_running(now);
+        fan
+    }
+
+    /// 第 index 個項目的圖示。
+    pub fn icon(&self, index: usize) -> &Arc<Icon> {
+        &self.icons[index]
+    }
+
+    /// old 的第 from 個移到第 to 個之後成為現在這一份：焦點跟著原本的項目走。
+    pub fn keep_focus(&mut self, old: &Fan, from: usize, to: usize) {
+        self.view.focus(old.view.focused().map(|index| view::slot_after(index, from, to)));
+        self.view.set_keyboard(old.view.keyboard());
+    }
+
+    /// 換上比視窗晚載入好的圖示；這一組沒有的項目不理會。
+    pub fn set_icons(&mut self, loaded: &[(Item, Arc<Icon>)]) {
+        for (index, item) in self.group.items.iter().enumerate() {
+            if let Some((_, icon)) = loaded.iter().find(|(of, _)| of == item) {
+                self.icons[index] = icon.clone();
+                self.view.set_icon(index, icon);
+            }
         }
     }
 
@@ -176,6 +231,17 @@ impl Fan {
     /// 可以用系統管理員身分啟動的 App，打開選單時才用到。
     pub fn set_elevatable(&mut self, items: HashSet<Item>) {
         self.elevatable = items;
+    }
+
+    /// 可以把檔案拖上去開啟的 App。
+    pub fn set_openers(&mut self, openers: HashMap<Item, Opener>) {
+        self.openers = openers;
+    }
+
+    /// 檔案放在這個項目上要怎麼開啟；不是 App、還沒查好，或設成永遠以系統管理員身分執行的是 None。
+    pub fn opener(&self, index: usize) -> Option<&Opener> {
+        let item = self.group.items.get(index)?;
+        self.openers.get(item).filter(|_| !self.is_admin(item))
     }
 
     /// 開著的 App 的全部視窗，由前到後；小點的數量與選單的視窗清單用。要在 set_running 之前呼叫。
@@ -333,7 +399,9 @@ impl Fan {
         if !self.is_closing() {
             self.settings.style = style;
             let focused = self.view.focused().filter(|_| self.view.keyboard());
+            let zone = self.view.drop_zone();
             self.view = View::new(&self.group.items, &self.icons, &self.settings, self.theme, &self.frame, self.animate);
+            self.view.set_drop_zone(zone);
             self.phase = Phase::Open;
             self.mark_running(now);
             if focused.is_some() {
@@ -607,6 +675,74 @@ mod tests {
         assert_eq!(fan.view.windows(0), 2);
         assert!(draw(&mut fan) == draw(&mut closed));
         assert_eq!(fan.choose(0, false, 0.0), chosen(item("甲"), Some(11)));
+    }
+
+    #[test]
+    fn replaced_group_is_open_at_once_and_keeps_what_was_known() {
+        const NEW: u32 = 0xFF0000FF;
+        let mut fan = create(WhenRunning::Switch, item("甲"), true);
+        fan.set_windows(HashMap::from([(item("甲"), vec![listed(11, "一"), listed(12, "二")])]));
+        fan.set_running(only_first(), 0.0);
+        fan.set_elevatable(HashSet::from([item("甲")]));
+        fan.admin_saved(item("甲"), true);
+        let admin = Item { admin: true, ..item("甲") };
+        assert_eq!(fan.shown_group().items, [admin.clone(), item("乙")]);
+
+        // 換過位置，再多一個新的。
+        let items = vec![item("乙"), admin.clone(), item("丙")];
+        let group = Group { items, ..fan.shown_group() };
+        let mut new = fan.replaced(group.clone(), &icon(NEW), frame(3, 1000.0, 48.0, 1.0), 0.0);
+        assert_eq!((new.phase(), new.is_moving(), &new.shown_group()), (Phase::Open, false, &group));
+        assert_eq!([0, 1, 2].map(|i| new.view.windows(i)), [0, 2, 0]);
+        let colours = |fan: &Fan| fan.icons().map(|(item, icon)| (item.name, icon.image.pixels[0])).collect::<Vec<_>>();
+        let pair = |name: &str, colour| (name.to_string(), colour);
+        assert_eq!(colours(&new), [pair("乙", SECOND_ICON), pair("甲", FIRST_ICON), pair("丙", NEW)]);
+        assert_eq!(menu(&new, 1), with(&["一", "二", "—", NEW_WINDOW, "✓永遠以系統管理員身分執行"]));
+
+        // 新的圖示載入好了；不在這一組的不理會。
+        new.set_icons(&[(item("丁"), icon(FIRST_ICON)), (item("丙"), icon(SECOND_ICON))]);
+        assert_eq!(colours(&new), [pair("乙", SECOND_ICON), pair("甲", FIRST_ICON), pair("丙", SECOND_ICON)]);
+        assert_eq!(new.choose(1, false, 0.0), chosen(admin, Some(11)));
+        assert_eq!(new.phase(), Phase::Closing);
+    }
+
+    #[test]
+    fn focus_follows_its_item_to_the_new_order() {
+        for keyboard in [true, false] {
+            for (focused, expected) in [(Some(0), Some(1)), (Some(1), Some(0)), (None, None)] {
+                let mut fan = plain();
+                fan.view.focus(focused);
+                fan.view.set_keyboard(keyboard);
+                let group = Group { items: vec![item("乙"), item("甲")], ..fan.shown_group() };
+                let mut new = fan.replaced(group, &icon(FIRST_ICON), fan.frame.clone(), 0.0);
+                new.keep_focus(&fan, 0, 1);
+                assert_eq!((new.view.focused(), new.view.keyboard()), (expected, keyboard));
+                assert_eq!([0, 1].map(|i| new.icon(i).image.pixels[0]), [SECOND_ICON, FIRST_ICON]);
+            }
+        }
+    }
+
+    #[test]
+    fn files_open_only_with_known_apps_that_are_not_always_administrator() {
+        let program = |name: &str| Opener::Program(format!(r"C:\{name}.exe"));
+        let mut fan = plain();
+        assert_eq!([0, 1].map(|index| fan.opener(index)), [None; 2], "not known yet");
+        fan.set_openers(HashMap::from([(item("甲"), program("甲"))]));
+        assert_eq!([0, 1, 2].map(|index| fan.opener(index)), [Some(&program("甲")), None, None]);
+
+        let items = vec![item("乙"), item("甲"), item("丙")];
+        let new = fan.replaced(Group { items, ..fan.shown_group() }, &icon(FIRST_ICON), frame(3, 1000.0, 48.0, 1.0), 0.0);
+        assert_eq!([0, 1, 2].map(|index| new.opener(index)), [None, Some(&program("甲")), None]);
+
+        // 在選單改成永遠用系統管理員身分，再改回來。
+        for admin in [true, false] {
+            fan.admin_saved(item("甲"), admin);
+            assert_eq!(fan.opener(0), (!admin).then_some(&program("甲")));
+        }
+        let admin = Item { admin: true, ..item("甲") };
+        let mut fan = create(WhenRunning::Switch, admin.clone(), false);
+        fan.set_openers(HashMap::from([(admin, program("甲"))]));
+        assert_eq!(fan.opener(0), None);
     }
 
     #[test]

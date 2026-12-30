@@ -23,6 +23,8 @@ GitHub builds and tests every pull request and every push to `main` (`.github/wo
 
 It also writes `TaskbarPop-update.json` next to the installer. Installed copies read this small signed file to find out about a new version. Signing needs PowerShell 7 and the private key (see [The update key](#the-update-key)). Without them you still get an installer and a warning, but don't publish that installer: installed copies couldn't update to it.
 
+GitHub can build the installer too: open the Actions tab, choose “Package” and select “Run workflow” (`.github/workflows/package.yml`). It has no private key, so use that installer only to check that the build works. The installer has no code signature yet. [Code signing](code-signing.md) (in Traditional Chinese) explains what is needed to get one.
+
 ## The update key
 
 Installed copies only accept an update that is signed with the private key matching `crates/update/update-key.pub`, which is built into the app.
@@ -45,6 +47,15 @@ Installed copies only accept an update that is signed with the private key match
 
 6. Check the notes on GitHub and publish the draft. Don't mark it as a pre-release: installed copies only look at the latest release, which doesn't include drafts and pre-releases. The download links in the READMEs also open the latest release, so they don't need to change.
 7. On a PC with the previous version, open the General page, choose “Check for updates” and check that it finds the new version. Other PCs find it within a day.
+
+## WinGet files
+
+`pwsh scripts\winget.ps1` creates the three files that WinGet needs in `artifacts\winget\<version>` and checks them with `winget validate`. It reads `artifacts\TaskbarPop-Setup-<version>.exe`, and stops if the installer is missing or has another version.
+
+- `-Version <x.y.z>` sets the version. The default is `version` in `Cargo.toml`.
+- `-Installer <file>` uses an installer in another folder. Its name must still be `TaskbarPop-Setup-<version>.exe`.
+
+The script doesn't submit anything. Submit the files only after that version is published, and create them from the installer you published, because they contain its hash and download link.
 
 ## Check scripts
 

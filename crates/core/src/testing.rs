@@ -7,7 +7,10 @@ pub struct TempFolder(PathBuf);
 impl TempFolder {
     pub fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        Self::numbered(&std::env::temp_dir(), &NEXT)
+        // TEMP 可能是 8.3 短路徑（例如 RUNNER~1），Windows 的拖曳資料回傳的是長路徑，先換成長路徑才比得起來。
+        let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let parent = parent.to_str().unwrap().replacen(r"\\?\UNC\", r"\\", 1).replacen(r"\\?\", "", 1);
+        Self::numbered(Path::new(&parent), &NEXT)
     }
 
     fn numbered(parent: &Path, next: &AtomicU32) -> Self {

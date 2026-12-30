@@ -4,6 +4,7 @@ use std::io;
 use std::marker::PhantomData;
 
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows_core::{HRESULT, PWSTR};
 
 /// 這個執行緒可以使用 STA 元件，直到它被丟掉。
@@ -20,6 +21,23 @@ impl Sta {
 impl Drop for Sta {
     fn drop(&mut self) {
         unsafe { CoUninitialize() };
+    }
+}
+
+/// 和 Sta 相同，另外可以接收拖曳。只有主執行緒需要。
+pub struct Ole(PhantomData<*const ()>);
+
+impl Ole {
+    pub fn enter() -> Self {
+        // 同 Sta::enter。
+        let _ = unsafe { OleInitialize(None) };
+        Self(PhantomData)
+    }
+}
+
+impl Drop for Ole {
+    fn drop(&mut self) {
+        unsafe { OleUninitialize() };
     }
 }
 

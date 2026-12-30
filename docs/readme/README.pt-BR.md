@@ -2,11 +2,18 @@
 
 [English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Português (Brasil)** · [Français](README.fr.md) · [Deutsch](README.de.md)
 
-Agrupe os aplicativos da barra de tarefas. Clique no ícone de um grupo e os aplicativos dele aparecem logo acima, em arco ou em grade.
+Tenha uma dúzia de aplicativos à mão sem lotar a barra de tarefas. O TaskbarPop reúne todos em poucos ícones de grupo: clique em um e os aplicativos aparecem logo acima, prontos para abrir, alternar para a janela deles ou receber arquivos arrastados.
 
-<img src="../images/demo.gif" width="720" alt="Três grupos da barra de tarefas abrindo um após o outro">
+<img src="../images/demo.gif" width="720" alt="Abrir um grupo, adicionar um arquivo da área de trabalho, reordenar ícones, abrir um arquivo com um aplicativo, alternar para uma janela aberta e a grade">
+
+*Em ordem: abrir um grupo, arrastar um arquivo da área de trabalho, reordenar arrastando, soltar um arquivo em um aplicativo para abri-lo, alternar para uma janela já aberta e a grade. A área de trabalho é uma ilustração; os grupos são desenhados pelo próprio TaskbarPop.*
+
+<img src="../images/before-after.png" width="732" alt="Antes e depois: doze ícones de aplicativos na barra de tarefas, e os mesmos aplicativos em três grupos">
+
+*Em cima: 12 aplicativos, 12 ícones. Embaixo: os mesmos 12 aplicativos em três grupos, com um deles aberto.*
 
 - **Menos bagunça.** Um único ícone reúne até 12 aplicativos, arquivos, pastas ou sites.
+- **Arrastar e soltar.** Arraste arquivos da área de trabalho, arraste ícones para reordenar ou solte um arquivo em um aplicativo para abri-lo.
 - **Rápido de configurar.** Na primeira vez, ele encontra aplicativos comuns no seu PC e sugere grupos.
 - **De volta às suas janelas.** Os aplicativos já abertos têm um pequeno ponto embaixo. Clique em um deles para voltar à janela dele.
 - **Do seu jeito.** Duas disposições, três estilos, três animações e tema claro ou escuro.
@@ -61,10 +68,16 @@ Abra o TaskbarPop pelo menu Iniciar, selecione um grupo e marque “Mostrar na b
 | Iniciar novamente um aplicativo aberto | Clique nele com o botão direito e escolha “Abrir nova janela”. Você também pode clicar nele com a tecla Shift pressionada ou com o botão do meio. |
 | Escolher uma janela de um aplicativo | Clique nele com o botão direito e escolha a janela no início do menu. As janelas aparecem quando o aplicativo tem duas ou mais, até 9, começando pela última que você usou. |
 | Executar um aplicativo como administrador | Clique nele com o botão direito e escolha “Executar como administrador”. Para fazer isso sempre, escolha “Sempre executar como administrador” ou clique no escudo ao lado do aplicativo nas configurações. O Windows ainda pode pedir confirmação. Só aparece nos aplicativos compatíveis. |
+| Adicionar algo a um grupo | Abra o grupo e arraste arquivos, pastas ou atalhos da área de trabalho ou do Explorador de Arquivos para um espaço vazio dele. Seus arquivos ficam onde estão. |
+| Abrir um arquivo com um aplicativo | Abra o grupo e arraste o arquivo da área de trabalho ou do Explorador de Arquivos até o aplicativo. Atalhos, programas e pastas são adicionados ao grupo. |
+| Reordenar aplicativos | Arraste um ícone para o novo lugar no grupo aberto. |
+| Mover um aplicativo para outro grupo | Arraste o ícone até o ícone do outro grupo na barra de tarefas. Esse grupo precisa estar fixado e visível ali. |
 | Mudar a disposição | Abra as configurações, escolha “Aparência” e, em “Disposição”, escolha “Arco” ou “Grade”. Vale para todos os grupos. |
 | Mudar o estilo | Clique com o botão direito em um aplicativo de um grupo aberto e escolha “Círculos”, “Fundo compartilhado” ou “Só ícones”. |
 | Abrir as configurações | Clique no ícone do TaskbarPop no canto direito da barra de tarefas ou abra o TaskbarPop pelo menu Iniciar. |
 | Sair | Clique com o botão direito no ícone do TaskbarPop no canto direito da barra de tarefas e escolha “Sair”. Clicar em qualquer grupo inicia o programa de novo. |
+
+Enquanto você arrasta, um texto ao lado do ponteiro diz o que acontece ao soltar. Nada muda antes disso. Para cancelar, pressione Esc ou solte em qualquer outro lugar.
 
 Um pequeno ponto embaixo de um aplicativo indica que ele tem uma janela aberta. Se houver várias, você volta à última que usou, e clicar de novo passa pelas outras, uma de cada vez. Com duas janelas há dois pontos, e com três ou mais, três. Um aplicativo que só tem um ícone no canto direito da barra de tarefas, sem nenhuma janela, não tem ponto. Clicar nele inicia o aplicativo normalmente.
 
@@ -124,7 +137,7 @@ Mudanças nos aplicativos aparecem na próxima vez que você abrir o grupo. Depo
 
 Uma tecla de atalho que você adicionar ou mudar aqui funciona depois que você abrir qualquer grupo ou reiniciar o TaskbarPop.
 
-O TaskbarPop faz backup de `groups.json` em `%USERPROFILE%\.taskbarpop\backups` antes de alterá-lo pela janela de configurações. Nessa alteração, os comentários e a formatação do arquivo se perdem.
+Tanto a janela de configurações quanto arrastar em um grupo aberto alteram `groups.json`, e o TaskbarPop faz backup dele em `%USERPROFILE%\.taskbarpop\backups`. A janela de configurações faz o backup antes da primeira alteração. Ao arrastar, o backup é feito antes da primeira alteração do dia, e de novo se o arquivo tiver sido alterado em outro lugar nesse meio-tempo. São mantidos os 10 backups mais recentes, além do arquivo original. Quando o TaskbarPop altera o arquivo, os comentários e a formatação se perdem.
 
 A disposição, o estilo, a animação, o tema, o idioma, o que acontece ao clicar em um aplicativo aberto, as quatro opções dos grupos abertos e as atualizações automáticas ficam em `settings.json`, na mesma pasta:
 
@@ -144,7 +157,7 @@ A disposição, o estilo, a animação, o tema, o idioma, o que acontece ao clic
 
 ## Tamanho e recursos
 
-| Item | Medição |
+| Item | Medição (versão 2.0.0) |
 |---|---|
 | Memória em segundo plano | 2,2 MB na coluna “Memória” do Gerenciador de Tarefas (14,8 MB de bytes particulares) |
 | CPU em repouso | 0% (0 ms de tempo de processador em 60 segundos) |
@@ -152,6 +165,26 @@ A disposição, o estilo, a animação, o tema, o idioma, o que acontece ao clic
 | Instalado | 26,9 MB, incluindo o desinstalador |
 
 Medido com a versão 2.0.0 após 13 horas em segundo plano, no Windows 11 26H2 (compilação 26300.10251) com um Intel Core i9-10900KF e 64 GB de memória. No seu PC, os valores podem ser diferentes. A janela de configurações é um programa separado que só é executado enquanto está aberta, por isso não entra na conta. Para medir no seu PC, execute `pwsh scripts\measure.ps1` a partir do código-fonte.
+
+## Comparação com outras ferramentas
+
+Segundo a página oficial de cada ferramenta e, no caso do Taskbar Groups, também as notas de versão, consultadas em 30 de dezembro de 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) e [Start11](https://www.stardock.com/products/start11/). “Não mencionado” significa que essas fontes não informam, não que o recurso não exista.
+
+| Recurso | TaskbarPop | Taskbar Groups | Stacky | Start11 |
+|---|---|---|---|---|
+| Preço e licença | Grátis, MIT | Grátis, MIT | Grátis, Apache-2.0 | Pago, comercial |
+| Situação das versões | [Versão mais recente](../../../../releases/latest) | A mais recente é a v0.2.0.0, um pré-lançamento | Não é mais mantido | A mais recente é a v3 |
+| Versões do Windows | 11 e 10 (22H2), 64 bits | Não mencionado | Não mencionado | 11 e 10 |
+| Como funciona | Ícones de grupo na barra de tarefas do Windows que abrem em arco ou grade | Um atalho fixado na barra de tarefas abre um grupo | Uma pasta de atalhos vira um menu na barra de tarefas | Substitui o menu Iniciar e personaliza a barra de tarefas; Alt + arrastar agrupa aplicativos da barra de tarefas |
+| O que cabe em um grupo | Até 12 aplicativos, arquivos, pastas, atalhos e sites | Aplicativos, pastas, atalhos .lnk e jogos do Steam | Atalhos | Aplicativos da barra de tarefas; um grupo fixado pode iniciar vários aplicativos com um clique |
+| Tecla de atalho para abrir um grupo | Sim | Não mencionado | Não mencionado | Não mencionado |
+| Teclas em um grupo aberto | Setas e Enter; sem teclas numéricas nem opção de abrir tudo de uma vez | 1–0 abrem itens, Ctrl+Enter abre todos | Não mencionado | Não mencionado |
+| Alternar para uma janela já aberta | Sim | Não mencionado | Não mencionado | Não mencionado |
+| Ícones personalizados | PNG, JPG, BMP, ICO ou o ícone de um programa ou atalho | PNG, JPG, ICO, EXE, LNK | Não mencionado | Não mencionado |
+| Atualizações automáticas | Sim, podem ser desativadas | Não mencionado | Não mencionado | Não mencionado |
+| Idiomas da interface | 9 | Não mencionado | Não mencionado | 9 |
+| Posição da barra de tarefas | Só na parte inferior da tela | Também vertical e na parte superior | Não mencionado | Também vertical |
+| Instalador com assinatura digital | Ainda não | Não mencionado | Não mencionado | Não mencionado |
 
 ## Privacidade e conexões
 

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use taskbarpop_core::backups::DayBackup;
 use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::gate::ToggleGate;
 use taskbarpop_core::layout::{Point, Rect};
@@ -28,17 +29,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::w;
 
+use crate::drag_label::DragLabel;
 use crate::events::{Event, Icons, Opening, Poster, Then, WAKE, now};
 use crate::frame_clock;
 use crate::hotkeys::{Asked, Groups, Hotkeys, OnWindow, Press};
 use crate::fan_window::{self, FanWindow, Outcome};
 use crate::lookup::Lookup;
+use crate::rebuild::Rebuilder;
 use crate::tray::{self, Notice, Tray};
-use crate::{cli, menu, save};
+use crate::{cli, drag, menu, save};
 
 // 由點群組啟動時，先讓第一次展開跑完。
 const START_DELAY: Duration = Duration::from_secs(3);
 const CLOSE_SETTINGS_TIMEOUT: Duration = Duration::from_secs(3);
+/// 結束時最多等捷徑重建這麼久；--exit 只等 5 秒。
+const REBUILD_TIMEOUT: Duration = Duration::from_secs(3);
 const POLL_INTERVAL: Duration = Duration::from_millis(30);
 /// 選單開著時由 Windows 的迴圈收訊息，靠計時器才輪得到我們。
 const MENU_TIMER: usize = 1;
@@ -62,6 +67,15 @@ enum Menu {
     Tray { x: i32, y: i32 },
 }
 
+/// 展開的群組換成新內容的原因，決定焦點留在哪裡。
+enum Changed {
+    /// 從桌面拖入：不取得焦點。
+    Added,
+    Reordered { from: usize, to: usize },
+    /// 第 index 個搬到別的群組了。
+    MovedAway { index: usize },
+}
+
 struct Resident {
     window: HWND,
     poster: Poster,
@@ -74,6 +88,11 @@ struct Resident {
     found: Option<(u64, crate::lookup::Found)>,
     gate: ToggleGate,
     fans: Vec<FanWindow>,
+    /// 拖曳時游標旁的說明。
+    label: DragLabel,
+    /// 拖曳存檔時同一天只備份一次。
+    backup: DayBackup,
+    rebuilder: Rebuilder,
     /// 最後一次開啟要求；等待期間又點了一次時以最後一次為準。
     number: u64,
     /// 還沒做完的展開與啟動。
@@ -129,6 +148,9 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
         found: None,
         gate: ToggleGate::default(),
         fans: Vec::new(),
+        label: DragLabel::default(),
+        backup: DayBackup::default(),
+        rebuilder: Rebuilder::new(),
         number: 0,
         busy: 0,
         was_busy: false,
@@ -155,6 +177,9 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
     }
     RESIDENT.set(Some(resident));
     main_loop();
+    if with(|resident| resident.rebuilder.wait(REBUILD_TIMEOUT)) == Some(false) {
+        error_log::write("Rebuilding the group shortcuts did not finish before exiting.");
+    }
     RESIDENT.set(None);
     Ok(())
 }
@@ -314,6 +339,7 @@ impl Resident {
             }
         }
         self.fans.retain(|fan| !fan.is_closed());
+        self.label.show(self.fans.iter().find_map(FanWindow::said).as_ref());
 
         let busy = self.busy > 0 || !self.fans.is_empty();
         self.group_open.store(!self.fans.is_empty(), Ordering::Relaxed);
@@ -355,6 +381,9 @@ impl Resident {
             }
         } else if let Some(i) = self.fan_of(m.window) {
             let outcomes = self.fans[i].message(m.message, m.wparam, m.lparam, MENU_OPEN.get());
+            if let Some(index) = self.fans[i].take_lifted() {
+                self.find_targets(i, index);
+            }
             self.outcomes(i, outcomes);
         }
     }
@@ -394,6 +423,10 @@ impl Resident {
                     self.when_idle();
                 }
             }
+            Event::IconsLoaded(icons) => {
+                show_icons(&mut self.fans, &icons);
+                self.lookup.icons.extend(icons);
+            }
             Event::Launched(message) => {
                 self.busy -= 1;
                 if let Some(text) = message {
@@ -428,6 +461,17 @@ impl Resident {
             Event::Focus { window, index } => {
                 if let Some(i) = self.fan_of(HWND(window as *mut _)) {
                     self.fans[i].focus(index);
+                }
+            }
+            Event::Dragged { window, drag } => {
+                if let Some(i) = self.fan_of(HWND(window as *mut _)) {
+                    let outcomes = self.fans[i].dragged(drag);
+                    self.outcomes(i, outcomes);
+                }
+            }
+            Event::Targets { number, index, targets } => {
+                if let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == number) {
+                    fan.set_targets(index, targets);
                 }
             }
             Event::Quit => self.quit = true,
@@ -576,8 +620,8 @@ impl Resident {
         }
         let created = FanWindow::new(opening.number, fan, anchor, self.poster.clone(), now(), opening.requested, opening.launched);
         match created {
-            Ok(fan) => {
-                fan.open();
+            Ok(mut fan) => {
+                fan.open(self.poster.clone());
                 self.next_poll = Instant::now() + POLL_INTERVAL;
                 self.fans.push(fan);
                 self.use_found();
@@ -592,6 +636,7 @@ impl Resident {
         let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == *number) else { return };
         let (_, found) = self.found.take().expect("剛才還在");
         fan.fan.set_elevatable(found.elevatable);
+        fan.fan.set_openers(found.openers);
         fan.fan.set_windows(found.windows);
         fan.fan.set_running(found.running, now());
         fan.redraw();
@@ -623,10 +668,112 @@ impl Resident {
                     let over = contains(fan.anchor.button, screens::cursor());
                     self.gate.closed_by_deactivation(&fan.fan.group.id, over, self.started.elapsed());
                 }
+                Outcome::Add(paths) => self.add(i, &paths),
+                Outcome::Reorder { from, to } => self.reorder(i, from, to),
+                Outcome::MoveTo { index, group } => self.move_to(i, index, &group),
+                Outcome::Open { name, opener, files } => self.start(move || launcher::open_with(&name, &opener, &files)),
                 Outcome::Menu { index, x, y } => {
                     self.menu = Some(Menu::Fan { number: self.fans[i].number, index, x, y });
                 }
             }
+        }
+    }
+
+    /// 把檔案加到第 i 個視窗的群組，存成之後馬上換成新內容。
+    fn add(&mut self, i: usize, paths: &[String]) {
+        let shown = self.fans[i].fan.shown_group();
+        match save::add(&paths::groups_file(), &shown, paths, &mut self.backup, |error| error_log::write(error)) {
+            Ok(added) => {
+                self.rebuilder.request(&added.before);
+                self.refresh();
+                self.replace(i, added.group, Changed::Added);
+                if let Some(text) = added.message {
+                    self.show(text, Then::Nothing);
+                }
+            }
+            Err(text) => {
+                self.refresh();
+                self.show(text, Then::Nothing);
+            }
+        }
+    }
+
+    /// 把第 i 個視窗的第 from 個項目移到第 to 個，存成之後馬上換成新的順序；沒有存成就回到原位。
+    fn reorder(&mut self, i: usize, from: usize, to: usize) {
+        let shown = self.fans[i].fan.shown_group();
+        let result = save::reorder(&paths::groups_file(), &shown, from, to, &mut self.backup, |error| error_log::write(error));
+        self.dragged(i, result, Changed::Reordered { from, to });
+    }
+
+    /// 在背景查第 i 個視窗的第 index 個項目可以拖到哪些群組的按鈕上。
+    fn find_targets(&self, i: usize, index: usize) {
+        let (number, shown, poster) = (self.fans[i].number, self.fans[i].fan.shown_group(), self.poster.clone());
+        std::thread::spawn(move || {
+            let targets = drag::targets(&paths::groups_file(), &shown, index, taskbar::locate_groups);
+            poster.post(Event::Targets { number, index, targets });
+        });
+    }
+
+    /// 把第 i 個視窗的第 index 個項目搬到另一個群組，存成之後馬上換成剩下的內容；沒有存成就回到原位。
+    fn move_to(&mut self, i: usize, index: usize, group: &str) {
+        let shown = self.fans[i].fan.shown_group();
+        let result = save::move_to(&paths::groups_file(), &shown, index, group, &mut self.backup, |error| error_log::write(error));
+        self.dragged(i, result, Changed::MovedAway { index });
+    }
+
+    /// 拖圖示存檔之後：換成新內容，沒有剩下項目時收合。
+    fn dragged(&mut self, i: usize, result: Result<save::Saved, String>, changed: Changed) {
+        match result {
+            Ok(saved) => {
+                self.rebuilder.request(&saved.before);
+                self.refresh();
+                if saved.group.items.is_empty() {
+                    self.fans[i].collapse();
+                } else {
+                    self.replace(i, saved.group, changed);
+                }
+            }
+            Err(text) => {
+                self.fans[i].put_back();
+                self.refresh();
+                self.show(text, Then::Nothing);
+            }
+        }
+    }
+
+    /// 第 i 個視窗換成顯示 group；新項目的圖示與執行中的小點在背景查，查好再換上去。
+    /// 排序與搬走之後原本的焦點留著，從桌面拖入時不取得焦點。
+    fn replace(&mut self, i: usize, group: Group, changed: Changed) {
+        self.interrupt();
+        let number = self.number;
+        let (old, poster) = (&self.fans[i], self.poster.clone());
+        let replaced = match changed {
+            Changed::Added => old.replaced(number, group, poster),
+            Changed::Reordered { from, to } => old.reordered(number, group, from, to, poster),
+            Changed::MovedAway { index } => old.without(number, group, index, poster),
+        };
+        let mut fan = match replaced {
+            Ok(fan) => fan,
+            Err(error) => {
+                self.fans[i].put_back();
+                return error_log::write(error);
+            }
+        };
+        // 重讀設定檔時清掉了，這一組的還能用。
+        self.lookup.icons.extend(self.fans[i].fan.icons());
+        if !matches!(changed, Changed::Added) && self.fans[i].is_foreground() {
+            fan.open(self.poster.clone());
+        } else {
+            fan.open_quietly(self.poster.clone());
+        }
+        let items = fan.fan.group.items.clone();
+        // 新的先顯示，舊的才關掉，畫面不會閃一下。
+        self.fans[i] = fan;
+        let plan = self.lookup.plan(&items, false);
+        self.search(plan, None, move |plan, search| Event::Searched { number, plan, search });
+        let (missing, poster) = (self.lookup.missing_icons(items.iter()), self.poster.clone());
+        if !missing.is_empty() {
+            std::thread::spawn(move || poster.post(Event::IconsLoaded(load_icons(&missing, None))));
         }
     }
 
@@ -670,12 +817,16 @@ impl Resident {
     }
 
     fn launch(&mut self, item: Item) {
+        self.start(move || launcher::launch(&item));
+    }
+
+    fn start(&mut self, run: impl FnOnce() -> Launch + Send + 'static) {
         self.busy += 1;
         let poster = self.poster.clone();
         // 啟動時可能停在系統管理員的確認視窗，放在別的執行緒收合動畫才不會卡住。
         std::thread::spawn(move || {
             let _sta = Sta::enter();
-            let failed = match launcher::launch(&item) {
+            let failed = match run() {
                 Launch::Failed(message) => Some(message),
                 Launch::Started | Launch::CancelledByUser => None,
             };
@@ -814,6 +965,15 @@ fn is_showing(fan: &FanWindow, group: &str) -> bool {
     !fan.fan.is_closing() && fan.fan.group.id == group
 }
 
+/// 換上載入好的圖示；載入途中可能又換過內容，所以看視窗裡有沒有這些項目，不看編號。
+fn show_icons(fans: &mut [FanWindow], icons: &Icons) {
+    let has_any = |fan: &&mut FanWindow| fan.fan.group.items.iter().any(|item| icons.iter().any(|(of, _)| of == item));
+    for fan in fans.iter_mut().filter(has_any) {
+        fan.fan.set_icons(icons);
+        fan.redraw();
+    }
+}
+
 fn close_menu() {
     if MENU_OPEN.get() {
         let _ = unsafe { EndMenu() };
@@ -836,6 +996,58 @@ fn load_icons(items: &[Item], stop: Option<&AtomicBool>) -> Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taskbarpop_core::settings::Settings;
+    use taskbarpop_pop::frame::Screen;
+    use taskbarpop_pop::raster::Bitmap;
+    use taskbarpop_pop::theme::Theme;
+    use taskbarpop_pop::view::Icon;
+    use taskbarpop_shell::com::Ole;
+
+    unsafe extern "system" fn plain_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }
+
+    fn icon() -> Arc<Icon> {
+        Arc::new(Icon { image: Bitmap::new(96, 96), pale: false })
+    }
+
+    fn group(names: &[&str]) -> Group {
+        let items = names.iter().map(|name| Item::app(name, name)).collect();
+        Group { id: "dev".into(), name: "開發".into(), items, icon: None }
+    }
+
+    /// 只建立、不顯示。
+    fn window(number: u64, group: Group, icons: Vec<Arc<Icon>>) -> FanWindow {
+        let class = WNDCLASSW { lpfnWndProc: Some(plain_procedure), lpszClassName: fan_window::CLASS, ..Default::default() };
+        // 已經註冊過時會失敗，沿用就好。
+        unsafe { RegisterClassW(&class) };
+        let bounds = Rect { left: 0.0, top: 0.0, right: 2560.0, bottom: 1440.0 };
+        let anchor = Anchor::from_screen(Screen { bounds, work: Rect { bottom: 1392.0, ..bounds }, scale: 1.0, refresh_ms: 8.33 });
+        let settings = Settings::default();
+        let frame = Frame::compute(settings.layout, group.items.len(), &anchor);
+        let fan = Fan::new(group, icons, settings, Theme { light: false, accent: 0xFF0067C0 }, frame, false);
+        FanWindow::new(number, fan, anchor, poster(), 0.0, 0.0, None).unwrap()
+    }
+
+    fn poster() -> Poster {
+        Poster::new(channel().0, HWND::default())
+    }
+
+    #[test]
+    fn icons_loaded_after_the_group_changed_again_are_still_shown() {
+        let _ole = Ole::enter();
+        let (first, other, loaded) = (icon(), icon(), icon());
+        let old = window(1, group(&["甲"]), vec![first.clone()]);
+        // 拖入乙之後開始載入它的圖示，載入完成前又排序了一次。
+        let added = old.replaced(2, group(&["甲", "乙"]), poster()).unwrap();
+        let sorted = added.reordered(3, group(&["乙", "甲"]), 1, 0, poster()).unwrap();
+        assert!(!Arc::ptr_eq(sorted.fan.icon(0), &loaded));
+        let mut fans = [window(4, group(&["丙"]), vec![other.clone()]), sorted];
+        show_icons(&mut fans, &vec![(Item::app("乙", "乙"), loaded.clone())]);
+        assert!(Arc::ptr_eq(fans[1].fan.icon(0), &loaded), "乙要換上載入好的圖示");
+        assert!(Arc::ptr_eq(fans[1].fan.icon(1), &first));
+        assert!(Arc::ptr_eq(fans[0].fan.icon(0), &other));
+    }
 
     /// 回傳要啟動的項目，以及試著切換到哪些視窗。
     fn after(action: Action, switched: bool) -> (Option<Item>, Vec<isize>) {

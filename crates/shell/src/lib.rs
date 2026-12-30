@@ -17,6 +17,7 @@ pub mod open_windows;
 pub mod pin;
 pub mod pipe;
 pub mod presence;
+pub mod rebuild_lock;
 pub mod registry;
 pub mod screens;
 pub mod shell_icon;

@@ -9,7 +9,7 @@ use taskbarpop_core::settings::{Settings, Show, Style, WhenRunning};
 use taskbarpop_core::spring::{self, Pose};
 use taskbarpop_core::texts::Texts;
 
-use crate::frame::{Frame, snap};
+use crate::frame::{Frame, Screen, snap};
 use crate::parts::{self, DISC_SIDE, RADIUS};
 use crate::raster::{Bitmap, Canvas};
 use crate::text::Font;
@@ -17,6 +17,10 @@ use crate::theme::{Color, PLATE_WIDTH, Palette, Theme};
 
 const HOVER_ZOOM: f64 = 1.12;
 const ZOOM_SECONDS: f64 = 0.12;
+/// 拖圖示時，其他圖示滑到讓位後的位置要多久。
+const SLIDE_SECONDS: f64 = 0.15;
+/// 正拿著的圖示留在整組裡的樣子有多淡。
+const LIFTED_OPACITY: f64 = 0.35;
 const HINT_DELAY: f64 = 0.5;
 const DOT_RADIUS: f64 = 2.0;
 /// 相鄰兩個小點的中心相隔多遠。
@@ -26,6 +30,20 @@ const MOST_DOTS: usize = 3;
 const RING_WIDTH: f64 = 2.0;
 /// 完全透明的像素收不到滑鼠，所以墊一層看不出來的底。
 const HIT_AREA: u32 = 0x01000000;
+
+/// 接收拖曳的範圍從項目中心往外多遠。
+const ZONE_REACH: f64 = 44.0;
+
+/// 整組的範圍現在能不能接收拖曳；項目之間的空隙平常是透明的，Windows 會直接穿過去。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DropZone {
+    #[default]
+    Off,
+    /// 可能要拖進來：空隙墊上看不出來的底。
+    Ready,
+    /// 正拖在上面：畫出虛線框與淡底。
+    Over,
+}
 
 /// 用鍵盤移動焦點；數字是往後幾個，負的是往前。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +117,27 @@ pub struct View {
     focused: Option<usize>,
     keyboard: bool,
     closing: bool,
+    zone: DropZone,
+    /// 正拿著的項目。
+    lifted: Option<usize>,
+    /// 每個項目現在離自己原本的位置多遠；沒有在拖圖示時都是 0。
+    shifts: Vec<Point>,
+    shifts_from: Vec<Point>,
+    shifts_to: Vec<Point>,
+    slide_started: f64,
+}
+
+/// 把第 from 個移到第 to 個之後，原本第 index 個在第幾個。
+pub fn slot_after(index: usize, from: usize, to: usize) -> usize {
+    if index == from {
+        to
+    } else if from < index && index <= to {
+        index - 1
+    } else if to <= index && index < from {
+        index + 1
+    } else {
+        index
+    }
 }
 
 impl View {
@@ -143,6 +182,12 @@ impl View {
             focused: None,
             keyboard: false,
             closing: false,
+            zone: DropZone::Off,
+            lifted: None,
+            shifts: vec![Point::default(); frame.centers.len()],
+            shifts_from: Vec::new(),
+            shifts_to: vec![Point::default(); frame.centers.len()],
+            slide_started: 0.0,
             frame: frame.clone(),
         };
         view.settle();
@@ -222,10 +267,18 @@ impl View {
 
     /// 從現在的位置開始收，展開到一半也不會跳動。
     pub fn begin_closing(&mut self) {
+        // 正在讓位的也從現在的位置收。
+        for (pose, shift) in self.poses.iter_mut().zip(&mut self.shifts) {
+            (pose.x, pose.y) = (pose.x + shift.x, pose.y + shift.y);
+            *shift = Point::default();
+        }
+        self.shifts_to.fill(Point::default());
+        self.lifted = None;
         self.closing_from = self.poses.clone();
         self.plate_closing_from = self.plate_pose;
         self.hover(None, 0.0);
         self.closing = true;
+        self.zone = DropZone::Off;
         self.name.image = None;
     }
 
@@ -252,13 +305,74 @@ impl View {
     }
 
     fn center(&self, index: usize) -> Point {
-        let (center, pose) = (self.frame.centers[index], self.poses[index]);
+        let (center, pose) = (self.frame.centers[index] + self.shifts[index], self.poses[index]);
         Point::new(center.x + pose.x, center.y + pose.y)
+    }
+
+    /// 這個位置（像素）最近的是第幾個項目的位置；在整組的範圍外是 None。不受讓位影響。
+    pub fn slot_at(&self, x: f64, y: f64) -> Option<usize> {
+        let (left, top, right, bottom) = self.zone_area();
+        if x < left as f64 || x >= right as f64 || y < top as f64 || y >= bottom as f64 {
+            return None;
+        }
+        let point = Point::new(x / self.frame.scale, y / self.frame.scale);
+        let distance = |i: &usize| point.distance(self.frame.centers[*i]);
+        (0..self.len()).min_by(|a, b| distance(a).total_cmp(&distance(b)))
+    }
+
+    /// 拿起一個項目：它變淡，不再顯示名稱、停留提示與放大，直到 put_down。
+    pub fn lift(&mut self, index: usize, now: f64) {
+        if self.closing {
+            return;
+        }
+        self.hover(None, now);
+        self.lifted = Some(index);
+        self.update_name();
+    }
+
+    /// 其他項目讓出第 to 個位置，拿著的（淡的）排到那裡。
+    pub fn make_room(&mut self, to: usize, now: f64) {
+        if let Some(from) = self.lifted {
+            let centers = &self.frame.centers;
+            self.slide(centers.iter().enumerate().map(|(i, &center)| centers[slot_after(i, from, to)] - center).collect(), now);
+        }
+    }
+
+    /// 不拖了：全部回到原位。
+    pub fn put_down(&mut self, now: f64) {
+        if self.lifted.take().is_some() {
+            self.slide(vec![Point::default(); self.len()], now);
+            self.update_name();
+        }
+    }
+
+    fn slide(&mut self, to: Vec<Point>, now: f64) {
+        if self.shifts_to == to {
+            return;
+        }
+        (self.shifts_from, self.shifts_to, self.slide_started) = (self.shifts.clone(), to, now);
+        if !self.animate {
+            self.shifts = self.shifts_to.clone();
+        }
+    }
+
+    /// 讓位還有沒有要繼續動；順便更新到現在的位置。
+    pub fn sliding(&mut self, now: f64) -> bool {
+        if self.shifts == self.shifts_to {
+            return false;
+        }
+        let part = ((now - self.slide_started) / SLIDE_SECONDS).clamp(0.0, 1.0);
+        let eased = part * (2.0 - part);
+        for ((shift, &from), &to) in self.shifts.iter_mut().zip(&self.shifts_from).zip(&self.shifts_to) {
+            let way = to - from;
+            *shift = if part >= 1.0 { to } else { Point::new(from.x + way.x * eased, from.y + way.y * eased) };
+        }
+        true
     }
 
     /// 滑鼠移到哪個項目上。
     pub fn hover(&mut self, index: Option<usize>, now: f64) {
-        if self.closing || index == self.hovered {
+        if self.closing || self.lifted.is_some() || index == self.hovered {
             return;
         }
         for (i, sprite) in self.sprites.iter_mut().enumerate() {
@@ -333,6 +447,16 @@ impl View {
         self.hint.image.is_some().then_some(&self.hint_text)
     }
 
+    /// 圖示比視窗晚載入好時換上去，其他的都不變。
+    pub fn set_icon(&mut self, index: usize, icon: &Icon) {
+        let sprite = &mut self.sprites[index];
+        sprite.palette = self.theme.palette_for(icon.pale);
+        sprite.icon = parts::icon(&icon.image, self.style, self.frame.scale);
+        sprite.back = Arc::new(back_for(self.style, &self.theme, icon.pale, self.frame.scale));
+        sprite.drawn = None;
+        self.update_name();
+    }
+
     /// 還有沒有滑過時的放大要繼續動；順便更新到現在的大小。
     pub fn zooming(&mut self, now: f64) -> bool {
         let mut moving = false;
@@ -349,9 +473,31 @@ impl View {
         moving
     }
 
+    pub fn drop_zone(&self) -> DropZone {
+        self.zone
+    }
+
+    /// 回傳有沒有改變；收合中一律是 Off。
+    pub fn set_drop_zone(&mut self, zone: DropZone) -> bool {
+        let zone = if self.closing { DropZone::Off } else { zone };
+        std::mem::replace(&mut self.zone, zone) != zone
+    }
+
+    /// 接收拖曳的範圍，整數像素，不超出視窗：左、上、右、下。
+    fn zone_area(&self) -> (usize, usize, usize, usize) {
+        let area = layout::bounds_of(&self.frame.centers, ZONE_REACH);
+        let pixels = self.frame.pixels;
+        let limit = |value: f64, max: i32| (value * self.frame.scale).round().clamp(0.0, max as f64) as usize;
+        (limit(area.left, pixels.width), limit(area.top, pixels.height), limit(area.right, pixels.width), limit(area.bottom, pixels.height))
+    }
+
     pub fn render(&mut self, canvas: &mut Canvas) {
         canvas.clear();
         let scale = self.frame.scale;
+        if self.zone == DropZone::Over {
+            let (left, top, right, bottom) = self.zone_area();
+            parts::drop_zone(canvas, (left as f64, top as f64, right as f64, bottom as f64), self.theme.accent, scale);
+        }
         if let Some(plate) = &self.plate {
             let (k, icon) = (self.plate_pose.scale, self.frame.icon);
             let (x, y) = (icon.x * (1.0 - k) * scale, icon.y * (1.0 - k) * scale);
@@ -362,18 +508,26 @@ impl View {
             let ring = self.keyboard && self.focused == Some(i);
             let image = self.sprites[i].drawing(ring, self.show_dots, self.theme.accent, scale);
             let half = image.width as f64 * pose.scale / 2.0;
-            canvas.draw(image, center.x * scale - half, center.y * scale - half, pose.scale, pose.opacity);
+            let opacity = if self.lifted == Some(i) { pose.opacity * LIFTED_OPACITY } else { pose.opacity };
+            canvas.draw(image, center.x * scale - half, center.y * scale - half, pose.scale, opacity);
         }
         for tag in [&self.name, &self.hint] {
             if let Some(image) = &tag.image {
                 canvas.copy(image, tag.left as i32, tag.top as i32, 256);
             }
         }
+        if self.zone != DropZone::Off {
+            // 最後才補還是透明的像素，看得到的部分才會和平常完全相同。
+            let (left, top, right, bottom) = self.zone_area();
+            for row in canvas.pixels.chunks_exact_mut(canvas.width).take(bottom).skip(top) {
+                row[left..right].iter_mut().filter(|pixel| **pixel == 0).for_each(|pixel| *pixel = HIT_AREA);
+            }
+        }
     }
 
     /// 名稱要顯示在哪個項目上：滑鼠下的，沒有就是用鍵盤選到的。
     fn owner(&self) -> Option<usize> {
-        self.hovered.or(self.focused.filter(|_| self.keyboard)).filter(|_| !self.closing)
+        self.hovered.or(self.focused.filter(|_| self.keyboard)).filter(|_| !self.closing && self.lifted.is_none())
     }
 
     fn update_name(&mut self) {
@@ -447,6 +601,72 @@ fn back_for(style: Style, theme: &Theme, pale: bool, scale: f64) -> Back {
     }
 }
 
+/// 拖曳時游標旁的說明，比螢幕寬時才截斷。
+pub fn label(text: &str, family: Option<&str>, theme: &Theme, screen: &Screen) -> Bitmap {
+    let width = (screen.bounds.right - screen.bounds.left) / screen.scale;
+    tag(text, family, 12.0, 18.0, 3.0, &theme.palette(), width, screen.scale)
+}
+
+/// 拖曳的檔案圖示最大的邊長；游標在圖示裡的哪裡由來源決定。
+const DRAG_IMAGE: f64 = 96.0;
+
+/// 說明的左上角，螢幕上的像素：在游標下方，不超出螢幕，下面放不下就改放上面。
+/// 離游標比檔案的圖示還遠，不管圖示怎麼放都不會被蓋住。
+pub fn label_at(cursor: Point, width: usize, height: usize, screen: &Screen) -> (i32, i32) {
+    label_away(cursor, width, height, DRAG_IMAGE * screen.scale, screen)
+}
+
+/// 同 label_at；image 是從游標到圖示邊緣最遠多少像素。
+fn label_away(cursor: Point, width: usize, height: usize, image: f64, screen: &Screen) -> (i32, i32) {
+    let (bounds, scale) = (screen.bounds, screen.scale);
+    let (width, height) = (width as f64, height as f64);
+    let away = image + 4.0 * scale;
+    let below = cursor.y + away;
+    let top = if below + height <= bounds.bottom { below } else { cursor.y - away - height };
+    let left = (cursor.x + 16.0 * scale).min(bounds.right - width).max(bounds.left);
+    (left.round() as i32, top.min(bounds.bottom - height).max(bounds.top).round() as i32)
+}
+
+/// 拖圖示時跟著游標的圖示，和展開的群組裡一樣大。
+pub fn carried_icon(icon: &Icon, style: Style, screen: &Screen) -> Bitmap {
+    parts::icon(&icon.image, style, screen.scale)
+}
+
+/// 跟著游標的整張圖放在哪裡：螢幕上的左上角與大小，以及圖示與說明在圖裡的左上角。都是像素。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Carried {
+    pub at: (i32, i32),
+    pub size: (usize, usize),
+    pub icon: (i32, i32),
+    pub label: (i32, i32),
+}
+
+impl Carried {
+    /// 圖示的中心在游標上，說明在圖示下方，不超出螢幕也不碰到圖示。
+    pub fn place(cursor: Point, icon: &Bitmap, label: &Bitmap, screen: &Screen) -> Self {
+        let half = (icon.width as i32 / 2, icon.height as i32 / 2);
+        let icon_at = (cursor.x.round() as i32 - half.0, cursor.y.round() as i32 - half.1);
+        let label_at = label_away(cursor, label.width, label.height, icon.height as f64 / 2.0, screen);
+        let at = (icon_at.0.min(label_at.0), icon_at.1.min(label_at.1));
+        let right = (icon_at.0 + icon.width as i32).max(label_at.0 + label.width as i32);
+        let bottom = (icon_at.1 + icon.height as i32).max(label_at.1 + label.height as i32);
+        Self {
+            at,
+            size: ((right - at.0) as usize, (bottom - at.1) as usize),
+            icon: (icon_at.0 - at.0, icon_at.1 - at.1),
+            label: (label_at.0 - at.0, label_at.1 - at.1),
+        }
+    }
+
+    pub fn draw(&self, icon: &Bitmap, label: &Bitmap) -> Bitmap {
+        let mut image = Bitmap::new(self.size.0, self.size.1);
+        let mut canvas = image.canvas();
+        canvas.copy(icon, self.icon.0, self.icon.1, 256);
+        canvas.copy(label, self.label.0, self.label.1, 256);
+        image
+    }
+}
+
 /// 有邊框的一行文字。尺寸是 96 DPI 的單位。
 #[allow(clippy::too_many_arguments)]
 fn tag(text: &str, family: Option<&str>, size: f64, line: f64, padding: f64, palette: &Palette, max: f64, scale: f64) -> Bitmap {
@@ -467,7 +687,7 @@ fn tag(text: &str, family: Option<&str>, size: f64, line: f64, padding: f64, pal
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::frame::{Anchor, Screen};
+    use crate::frame::Anchor;
     use crate::raster::over;
     use taskbarpop_core::language::{Language, LanguageChoice};
     use taskbarpop_core::layout::Rect;
@@ -756,6 +976,61 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn drop_zone_fills_only_the_gaps_and_goes_away_again() {
+        for (kind, count) in [(LayoutKind::Arc, 5), (LayoutKind::Arc, 9), (LayoutKind::Grid, 5), (LayoutKind::Grid, 11)] {
+            for &style in Style::ALL {
+                for scale in [1.0, 1.5] {
+                    let when = format!("{kind:?} {count} {style:?} {scale}");
+                    let frame = frame_of(kind, count, 1280.0 * scale, 48.0, scale);
+                    let items: Vec<Item> = (0..count).map(|_| Item::app("App", "x")).collect();
+                    let settings = Settings { style, ..Default::default() };
+                    let theme = Theme { light: false, accent: ACCENT };
+                    let mut view = View::new(&items, &vec![icon(RED); count], &settings, theme, &frame, false);
+                    let plain = draw(&mut view);
+
+                    // 所有項目中心外擴 44，裁到視窗內。
+                    let edges = layout::bounds_of(&frame.centers, 44.0);
+                    let inside = |p: usize| {
+                        let (x, y) = ((p % plain.width) as f64 + 0.5, (p / plain.width) as f64 + 0.5);
+                        x > edges.left * scale && x < edges.right * scale && y > edges.top * scale && y < edges.bottom * scale
+                    };
+                    let ready: Vec<u32> = (0..plain.pixels.len())
+                        .map(|p| if plain.pixels[p] == 0 && inside(p) { 0x01000000 } else { plain.pixels[p] })
+                        .collect();
+                    let filled = ready.iter().zip(&plain.pixels).filter(|(a, b)| a != b).count();
+                    assert!(filled > 100 && plain.pixels.iter().enumerate().any(|(p, &pixel)| pixel == 0 && !inside(p)), "{when}");
+
+                    assert!(view.set_drop_zone(DropZone::Ready) && !view.set_drop_zone(DropZone::Ready));
+                    assert!(draw(&mut view).pixels == ready, "{when}");
+
+                    assert!(view.set_drop_zone(DropZone::Over));
+                    let over = draw(&mut view);
+                    for (p, &pixel) in over.pixels.iter().enumerate() {
+                        assert!(if inside(p) { pixel >> 24 >= 1 } else { pixel == plain.pixels[p] }, "{when} {p}");
+                    }
+                    // 左右兩邊的線：一段一段的，線上是強調色，中間的空隙是淡底。
+                    let (left, right) = ((edges.left * scale).round() as usize, (edges.right * scale).round() as usize);
+                    let middle = ((edges.top + edges.bottom) / 2.0 * scale) as usize;
+                    for x in [left, right - 1] {
+                        let line: Vec<bool> = (middle - 30..middle + 30).map(|y| close(over.at(x, y), ACCENT)).collect();
+                        assert!(line.windows(2).filter(|pair| pair[0] != pair[1]).count() >= 4, "{when} {x}: {line:?}");
+                    }
+
+                    // 離開後回到 1，結束後回到 0。
+                    view.set_drop_zone(DropZone::Ready);
+                    assert!(draw(&mut view).pixels == ready, "{when}");
+                    view.set_drop_zone(DropZone::Off);
+                    assert!(draw(&mut view) == plain, "{when}");
+                    view.set_drop_zone(DropZone::Over);
+                    view.begin_closing();
+                    assert!(!view.set_drop_zone(DropZone::Ready));
+                    assert!(draw(&mut view) == plain, "{when}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn hovering_zooms_the_icon_and_shows_the_name() {
         let mut view = create(Style::Circle, false);
         view.animate = true;
@@ -820,6 +1095,216 @@ pub(crate) mod tests {
                     view.hover(None, 2.0);
                     assert_eq!(view.tags(), [None, None]);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn drag_labels_stay_on_the_screen_in_every_language() {
+        let theme = Theme { light: false, accent: ACCENT };
+        for (width, height, scale) in [(1920.0, 1080.0, 1.0), (1920.0, 1080.0, 1.5), (1366.0, 768.0, 1.5)] {
+            // 第二個螢幕，原點不在 0。
+            let bounds = Rect { left: -width, top: 100.0, right: 0.0, bottom: 100.0 + height };
+            let screen = Screen { bounds, work: bounds, scale, refresh_ms: 8.33 };
+            for language in Language::ALL {
+                let texts = Texts(language);
+                // 群組名稱最長 40 個字；全形字最寬，一般的名稱不能截斷。
+                let texts_shown = [
+                    (texts.drop_into_group(&"開".repeat(40)), scale == 1.0),
+                    (texts.drop_into_group("工作與開發"), true),
+                    (texts.only_files(), true),
+                    (texts.group_is_full(12), true),
+                    (texts.already_in_group(), true),
+                    (texts.open_with("Visual Studio Code"), true),
+                    (texts.open_with(&"長".repeat(200)), false),
+                    (texts.move_here(), true),
+                    (texts.put_back(), true),
+                ];
+                for (text, whole) in texts_shown {
+                    let image = label(&text, language.font(), &theme, &screen);
+                    assert!(image.width as f64 <= width, "{language:?} {scale}：{text}");
+                    if whole {
+                        let full = Font::new(language.font(), 12.0 * scale).measure(&text).0;
+                        let room = image.width as f64 - 2.0 * (10.0 * scale).round();
+                        assert!(room >= full as f64, "{language:?} {scale}：{text}");
+                    }
+                    for x in [bounds.left, bounds.left + width / 2.0, bounds.right - 1.0] {
+                        for y in [bounds.top, bounds.top + height / 2.0, bounds.bottom - 1.0] {
+                            let (left, top) = label_at(Point::new(x, y), image.width, image.height, &screen);
+                            let (right, bottom) = (left as f64 + image.width as f64, top as f64 + image.height as f64);
+                            assert!(left as f64 >= bounds.left && right <= bounds.right, "{language:?} {x}：{text}");
+                            assert!(top as f64 >= bounds.top && bottom <= bounds.bottom, "{language:?} {y}：{text}");
+                            // 不擋住放開的位置，也不被檔案的圖示蓋住。
+                            let image = 96.0 * scale;
+                            assert!(top as f64 >= y + image || bottom <= y - image, "{language:?} {x} {y}：{text}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn carried_icon_stays_under_the_pointer_and_its_label_beside_it() {
+        let theme = Theme { light: false, accent: ACCENT };
+        for (width, height, scale) in [(1920.0, 1080.0, 1.0), (1366.0, 768.0, 1.5)] {
+            let bounds = Rect { left: -width, top: 100.0, right: 0.0, bottom: 100.0 + height };
+            let screen = Screen { bounds, work: bounds, scale, refresh_ms: 8.33 };
+            for language in Language::ALL {
+                for text in [Texts(language).move_here(), Texts(language).put_back()] {
+                    let words = label(&text, language.font(), &theme, &screen);
+                    for &style in Style::ALL {
+                        let picture = carried_icon(&icon(RED), style, &screen);
+                        for x in [bounds.left, bounds.left + width / 2.0, bounds.right - 1.0] {
+                            for y in [bounds.top, bounds.top + height / 2.0, bounds.bottom - 1.0] {
+                                let when = format!("{language:?} {style:?} {scale} {x} {y}");
+                                let place = Carried::place(Point::new(x, y), &picture, &words, &screen);
+                                let (icon_x, icon_y) = (place.at.0 + place.icon.0, place.at.1 + place.icon.1);
+                                assert_eq!((icon_x + picture.width as i32 / 2, icon_y + picture.height as i32 / 2), (x as i32, y as i32), "{when}");
+                                let (left, top) = (place.at.0 + place.label.0, place.at.1 + place.label.1);
+                                let (right, bottom) = (left + words.width as i32, top + words.height as i32);
+                                assert!(left as f64 >= bounds.left && right as f64 <= bounds.right, "{when}");
+                                assert!(top as f64 >= bounds.top && bottom as f64 <= bounds.bottom, "{when}");
+                                assert!(top >= icon_y + picture.height as i32 || bottom <= icon_y, "{when}");
+                                let image = place.draw(&picture, &words);
+                                assert_eq!((image.width, image.height), place.size, "{when}");
+                                let middle = image.at((x as i32 - place.at.0) as usize, (y as i32 - place.at.1) as usize);
+                                assert_eq!(middle, RED, "{when}");
+                                let edge = image.at(place.label.0 as usize + words.width / 2, place.label.1 as usize);
+                                assert_eq!(edge, words.at(words.width / 2, 0), "{when}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slots_are_the_nearest_item_inside_the_group_and_nothing_outside() {
+        for (kind, count) in [(LayoutKind::Arc, 5), (LayoutKind::Arc, 9), (LayoutKind::Grid, 5), (LayoutKind::Grid, 11)] {
+            for scale in [1.0, 1.5] {
+                let mut view = row(count, &frame_of(kind, count, 1280.0 * scale, 48.0, scale));
+                let centers = view.frame.centers.clone();
+                let at = |view: &View, x: f64, y: f64| view.slot_at(x * scale, y * scale);
+                for moved in [false, true] {
+                    // 讓位之後位置還是照原本的算。
+                    if moved {
+                        view.lift(0, 0.0);
+                        view.make_room(count - 1, 0.0);
+                    }
+                    for (i, c) in centers.iter().enumerate() {
+                        for (dx, dy) in [(0.0, 0.0), (30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
+                            assert_eq!(at(&view, c.x + dx, c.y + dy), Some(i), "{kind:?} {count} {scale} {i} {dx} {dy}");
+                        }
+                    }
+                    let edges = layout::bounds_of(&centers, 44.0);
+                    let middle = ((edges.left + edges.right) / 2.0, (edges.top + edges.bottom) / 2.0);
+                    assert!(at(&view, middle.0, middle.1).is_some());
+                    for (x, y) in [(edges.left - 2.0, middle.1), (edges.right + 2.0, middle.1), (middle.0, edges.top - 2.0), (-500.0, -500.0), (middle.0, 5000.0)] {
+                        assert_eq!(at(&view, x, y), None, "{kind:?} {count} {scale} {x} {y}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slots_after_a_move_are_the_new_order() {
+        for (from, to, expected) in [(0, 2, [2, 0, 1, 3, 4]), (4, 1, [0, 2, 3, 4, 1]), (3, 3, [0, 1, 2, 3, 4]), (0, 4, [4, 0, 1, 2, 3])] {
+            assert_eq!([0, 1, 2, 3, 4].map(|index| slot_after(index, from, to)), expected, "{from} {to}");
+        }
+    }
+
+    /// 每個項目現在在哪一個位置；在半路上的是 None。
+    fn places(view: &View) -> Vec<Option<usize>> {
+        let at = |i| view.frame.centers.iter().position(|c| c.distance(view.center(i)) < 1e-6);
+        (0..view.len()).map(at).collect()
+    }
+
+    #[test]
+    fn others_make_room_for_the_lifted_item_and_everything_comes_back() {
+        for kind in [LayoutKind::Arc, LayoutKind::Grid] {
+            for animate in [true, false] {
+                let when = format!("{kind:?} {animate}");
+                let mut view = row(5, &frame_of(kind, 5, 1280.0, 48.0, 1.0));
+                view.animate = animate;
+                let before = draw(&mut view);
+                view.hover(Some(0), 1.0);
+                view.update_hint(2.0);
+                assert_eq!(view.tags().map(|tag| tag.is_some()), [true, true]);
+
+                // 拿起來：沒有名稱、提示與放大，之後滑過別的也沒有。
+                view.lift(0, 10.0);
+                view.hover(Some(1), 10.0);
+                view.zooming(11.0);
+                assert!(!view.update_hint(20.0));
+                assert_eq!((view.tags(), view.hovered), ([None, None], None), "{when}");
+                assert!(view.sprites.iter().all(|sprite| sprite.zoom == 1.0));
+                view.make_room(0, 20.0);
+                assert!(!view.sliding(20.0));
+                let lifted = draw(&mut view);
+                let (faded, solid) = (at(&view, &lifted, 0, 0, 0), at(&view, &before, 0, 0, 0));
+                assert!((85..=95).contains(&(faded >> 24)), "{when}: {faded:08x}");
+                assert_eq!((solid, at(&view, &lifted, 1, 0, 0)), (RED, RED), "{when}");
+
+                view.make_room(2, 20.0);
+                let there = [Some(2), Some(0), Some(1), Some(3), Some(4)];
+                if animate {
+                    assert_eq!(places(&view), [0, 1, 2, 3, 4].map(Some));
+                    assert!(view.sliding(20.075));
+                    assert_eq!(places(&view), [None, None, None, Some(3), Some(4)], "{when}");
+                    assert!(view.sliding(20.16));
+                }
+                assert!(!view.sliding(20.2));
+                assert_eq!(places(&view), there, "{when}");
+
+                view.put_down(30.0);
+                assert_eq!(view.sliding(30.16), animate);
+                assert_eq!(places(&view), [0, 1, 2, 3, 4].map(Some), "{when}");
+                assert!(draw(&mut view) == before, "{when}");
+                // 放下之後滑過照舊。
+                view.hover(Some(1), 31.0);
+                assert!(view.tags()[0].is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn closing_while_making_room_starts_where_the_items_are() {
+        let mut view = row(5, &frame(5, 1280.0, 48.0, 1.0));
+        view.animate = true;
+        view.lift(4, 1.0);
+        view.make_room(0, 1.0);
+        view.sliding(1.05);
+        let middle: Vec<Point> = (0..5).map(|i| view.center(i)).collect();
+        assert_eq!(places(&view), [None; 5]);
+        view.begin_closing();
+        view.pose_closing(0.0);
+        assert!((0..5).all(|i| view.center(i).distance(middle[i]) < 0.001));
+        assert!(!view.sliding(9.0));
+        view.pose_closing(spring::CLOSE_SECONDS);
+        assert!((0..5).all(|i| view.center(i).distance(view.frame.icon) < 0.001));
+    }
+
+    #[test]
+    fn late_icon_looks_the_same_as_one_that_was_there_from_the_start() {
+        for &style in Style::ALL {
+            for light in [false, true] {
+                // 第二個原本是白色，換成紅色；第一個反過來。
+                let mut view = create(style, light);
+                view.set_running(&[1, 2, 0], 0.0);
+                view.hover(Some(1), 0.0);
+                draw(&mut view);
+                view.set_icon(0, &icon(WHITE));
+                view.set_icon(1, &icon(RED));
+                let items = ["甲", "乙", "丙"].map(|n| Item::app(n, n));
+                let settings = Settings { style, ..Default::default() };
+                let icons = [icon(WHITE), icon(RED), icon(RED)];
+                let mut expected = View::new(&items, &icons, &settings, view.theme, &view.frame, false);
+                expected.set_running(&[1, 2, 0], 0.0);
+                expected.hover(Some(1), 0.0);
+                assert!(draw(&mut view) == draw(&mut expected), "{style:?} {light}");
             }
         }
     }

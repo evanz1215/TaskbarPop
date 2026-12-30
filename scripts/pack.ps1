@@ -10,7 +10,7 @@
 .PARAMETER Output
 安裝檔放在哪個資料夾，預設是 artifacts。裡面的 app 資料夾會整個換掉。
 .PARAMETER PrivateKey
-簽章用的私鑰，預設是 new-update-key.ps1 產生的位置。沒有私鑰時照樣做出安裝檔，但是不能發布。
+簽章用的私鑰，預設是 new-update-key.ps1 產生的位置。沒有私鑰時照樣做出安裝檔，但是不能發布；GitHub 的 Package workflow 就是這樣打包。
 .PARAMETER PublicKey
 測試版要內嵌的公鑰。正式版一律用 crates\update\update-key.pub。
 .PARAMETER Fast

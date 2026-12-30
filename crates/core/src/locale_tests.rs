@@ -60,7 +60,7 @@ fn glossary() -> HashMap<String, HashMap<String, String>> {
     rows[1..].iter().map(|row| (row[0].clone(), names.iter().cloned().zip(row.iter().cloned()).skip(1).collect())).collect()
 }
 
-const WORDS: [(&str, &[&str]); 14] = [
+const WORDS: [(&str, &[&str]); 15] = [
     ("TaskbarPop Settings", &["settingsTitle"]),
     ("Language", &["languageLabel"]),
     ("Use system setting", &["useSystemSetting"]),
@@ -73,6 +73,7 @@ const WORDS: [(&str, &[&str]); 14] = [
     ("Light／Dark", &["themeLight", "themeDark"]),
     ("Running", &["running"]),
     ("Open new window", &["openNewWindow"]),
+    ("Only files, shortcuts, and folders", &["onlyFiles"]),
     ("Run as administrator", &["runAsAdmin"]),
     (
         "Browsers／Chat／Work／Media／Games／Development／AI & Design",
@@ -321,4 +322,36 @@ fn settings_titles_can_be_file_names() {
         let title = Texts(language).settings_title();
         assert_eq!(crate::file_names::sanitize(&title), title);
     }
+}
+
+#[test]
+fn drag_labels_name_the_group_and_have_no_full_stop() {
+    let mut seen = Vec::new();
+    for language in Language::ALL {
+        let texts = Texts(language);
+        let into = texts.drop_into_group("開發");
+        assert!(into.contains(&quoted(language, "開發")), "{language:?}：{into}");
+        let with = texts.open_with("記事本");
+        assert!(with.contains(&quoted(language, "記事本")), "{language:?}：{with}");
+        for text in [into, texts.only_files(), with, texts.move_here(), texts.put_back()] {
+            assert!(!text.ends_with(['.', '。']), "{language:?}：{text}");
+            seen.push(text);
+        }
+    }
+    assert_eq!(seen[..5], ["加入「開發」", "只能放檔案、捷徑或資料夾", "用「記事本」開啟", "移到這裡", "放回原位"]);
+    assert_eq!(seen[5..10], ["Add to “開發”", "Only files, shortcuts, and folders", "Open with “記事本”", "Move here", "Put back"]);
+}
+
+#[test]
+fn labels_for_another_group_name_it_and_have_no_full_stop() {
+    let labels = |language| [Texts(language).move_to_group("聊天"), Texts(language).already_in_that_group("聊天")];
+    for language in Language::ALL {
+        let [to, there] = labels(language);
+        assert_ne!(to, there, "{language:?}");
+        for text in [to, there] {
+            assert!(text.contains(&quoted(language, "聊天")) && !text.ends_with(['.', '。']), "{language:?}：{text}");
+        }
+    }
+    assert_eq!(labels(Language::ZhHant), ["移到「聊天」", "「聊天」裡已經有了"]);
+    assert_eq!(labels(Language::En), ["Move to “聊天”", "Already in “聊天”"]);
 }
