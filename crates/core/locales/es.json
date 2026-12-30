@@ -207,6 +207,8 @@
   "onlyFiles": "Solo archivos, accesos directos y carpetas",
   "openWith": "Abrir con “{app}”",
   "tooManyFiles": "Demasiados archivos a la vez. Ábrelos por partes.",
+  "moveHere": "Mover aquí",
+  "putBack": "Devolver a su lugar",
   "runAsAdmin": "Ejecutar como administrador",
   "alwaysRunAsAdmin": "Ejecutar siempre como administrador",
   "settingsCommand": "Configuración…",

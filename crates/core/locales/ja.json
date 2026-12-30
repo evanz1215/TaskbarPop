@@ -207,6 +207,8 @@
   "onlyFiles": "ファイル、ショートカット、フォルダーのみ",
   "openWith": "「{app}」で開く",
   "tooManyFiles": "一度に開くファイルが多すぎます。何回かに分けて開いてください。",
+  "moveHere": "ここに移動",
+  "putBack": "元の位置に戻す",
   "runAsAdmin": "管理者として実行",
   "alwaysRunAsAdmin": "常に管理者として実行",
   "settingsCommand": "設定…",

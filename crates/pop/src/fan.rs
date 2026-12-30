@@ -12,7 +12,7 @@ use taskbarpop_core::window_match::{Listed, Opener};
 use crate::frame::Frame;
 use crate::raster::Bitmap;
 use crate::theme::Theme;
-use crate::view::{Icon, View};
+use crate::view::{self, Icon, View};
 
 /// 選單最多列出幾個視窗。
 const LISTED_WINDOWS: usize = 9;
@@ -144,6 +144,17 @@ impl Fan {
         fan.view.settle();
         fan.mark_running(now);
         fan
+    }
+
+    /// 第 index 個項目的圖示。
+    pub fn icon(&self, index: usize) -> &Arc<Icon> {
+        &self.icons[index]
+    }
+
+    /// old 的第 from 個移到第 to 個之後成為現在這一份：焦點跟著原本的項目走。
+    pub fn keep_focus(&mut self, old: &Fan, from: usize, to: usize) {
+        self.view.focus(old.view.focused().map(|index| view::slot_after(index, from, to)));
+        self.view.set_keyboard(old.view.keyboard());
     }
 
     /// 換上比視窗晚載入好的圖示；這一組沒有的項目不理會。
@@ -693,6 +704,22 @@ mod tests {
         assert_eq!(colours(&new), [pair("乙", SECOND_ICON), pair("甲", FIRST_ICON), pair("丙", SECOND_ICON)]);
         assert_eq!(new.choose(1, false, 0.0), chosen(admin, Some(11)));
         assert_eq!(new.phase(), Phase::Closing);
+    }
+
+    #[test]
+    fn focus_follows_its_item_to_the_new_order() {
+        for keyboard in [true, false] {
+            for (focused, expected) in [(Some(0), Some(1)), (Some(1), Some(0)), (None, None)] {
+                let mut fan = plain();
+                fan.view.focus(focused);
+                fan.view.set_keyboard(keyboard);
+                let group = Group { items: vec![item("乙"), item("甲")], ..fan.shown_group() };
+                let mut new = fan.replaced(group, &icon(FIRST_ICON), fan.frame.clone(), 0.0);
+                new.keep_focus(&fan, 0, 1);
+                assert_eq!((new.view.focused(), new.view.keyboard()), (expected, keyboard));
+                assert_eq!([0, 1].map(|i| new.icon(i).image.pixels[0]), [SECOND_ICON, FIRST_ICON]);
+            }
+        }
     }
 
     #[test]

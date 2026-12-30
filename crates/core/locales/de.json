@@ -207,6 +207,8 @@
   "onlyFiles": "Nur Dateien, Verknüpfungen und Ordner",
   "openWith": "Mit „{app}“ öffnen",
   "tooManyFiles": "Zu viele Dateien auf einmal. Öffnen Sie sie nach und nach.",
+  "moveHere": "Hierher verschieben",
+  "putBack": "An den alten Platz zurücklegen",
   "runAsAdmin": "Als Administrator ausführen",
   "alwaysRunAsAdmin": "Immer als Administrator ausführen",
   "settingsCommand": "Einstellungen…",

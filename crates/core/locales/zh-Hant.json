@@ -207,6 +207,8 @@
   "onlyFiles": "只能放檔案、捷徑或資料夾",
   "openWith": "用「{app}」開啟",
   "tooManyFiles": "一次放的檔案太多，請分批開啟。",
+  "moveHere": "移到這裡",
+  "putBack": "放回原位",
   "runAsAdmin": "以系統管理員身分執行",
   "alwaysRunAsAdmin": "永遠以系統管理員身分執行",
   "settingsCommand": "設定…",

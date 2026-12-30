@@ -655,6 +655,7 @@ impl Resident {
                     self.gate.closed_by_deactivation(&fan.fan.group.id, over, self.started.elapsed());
                 }
                 Outcome::Add(paths) => self.add(i, &paths),
+                Outcome::Reorder { from, to } => self.reorder(i, from, to),
                 Outcome::Open { name, opener, files } => self.start(move || launcher::open_with(&name, &opener, &files)),
                 Outcome::Menu { index, x, y } => {
                     self.menu = Some(Menu::Fan { number: self.fans[i].number, index, x, y });
@@ -670,7 +671,7 @@ impl Resident {
             Ok(added) => {
                 self.rebuilder.request(&added.before);
                 self.refresh();
-                self.replace(i, added.group);
+                self.replace(i, added.group, None);
                 if let Some(text) = added.message {
                     self.show(text, Then::Nothing);
                 }
@@ -682,17 +683,46 @@ impl Resident {
         }
     }
 
+    /// 把第 i 個視窗的第 from 個項目移到第 to 個，存成之後馬上換成新的順序；沒有存成就回到原位。
+    fn reorder(&mut self, i: usize, from: usize, to: usize) {
+        let shown = self.fans[i].fan.shown_group();
+        match save::reorder(&paths::groups_file(), &shown, from, to, &mut self.backup, |error| error_log::write(error)) {
+            Ok(saved) => {
+                self.rebuilder.request(&saved.before);
+                self.refresh();
+                self.replace(i, saved.group, Some((from, to)));
+            }
+            Err(text) => {
+                self.fans[i].put_back();
+                self.refresh();
+                self.show(text, Then::Nothing);
+            }
+        }
+    }
+
     /// 第 i 個視窗換成顯示 group；新項目的圖示與執行中的小點在背景查，查好再換上去。
-    fn replace(&mut self, i: usize, group: Group) {
+    /// moved 是排序時從第幾個移到第幾個：原本的焦點留著。None 是從桌面拖入，不取得焦點。
+    fn replace(&mut self, i: usize, group: Group, moved: Option<(usize, usize)>) {
         self.interrupt();
         let number = self.number;
-        let mut fan = match self.fans[i].replaced(number, group, self.poster.clone()) {
+        let replaced = match moved {
+            Some((from, to)) => self.fans[i].reordered(number, group, from, to, self.poster.clone()),
+            None => self.fans[i].replaced(number, group, self.poster.clone()),
+        };
+        let mut fan = match replaced {
             Ok(fan) => fan,
-            Err(error) => return error_log::write(error),
+            Err(error) => {
+                self.fans[i].put_back();
+                return error_log::write(error);
+            }
         };
         // 重讀設定檔時清掉了，這一組的還能用。
         self.lookup.icons.extend(self.fans[i].fan.icons());
-        fan.open_quietly(self.poster.clone());
+        if moved.is_some() && self.fans[i].is_foreground() {
+            fan.open(self.poster.clone());
+        } else {
+            fan.open_quietly(self.poster.clone());
+        }
         let items = fan.fan.group.items.clone();
         // 新的先顯示，舊的才關掉，畫面不會閃一下。
         self.fans[i] = fan;

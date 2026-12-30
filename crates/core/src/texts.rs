@@ -690,6 +690,14 @@ impl Texts {
     pub fn too_many_files(self) -> String {
         self.say("tooManyFiles", &[], None)
     }
+    /// 拖圖示排順序：放開就移到現在的位置。
+    pub fn move_here(self) -> String {
+        self.say("moveHere", &[], None)
+    }
+    /// 拖圖示排順序：放開就回到原位，什麼都不改。
+    pub fn put_back(self) -> String {
+        self.say("putBack", &[], None)
+    }
 
     // 系統管理員身分；第二句也用在設定視窗
     pub fn run_as_admin(self) -> String {

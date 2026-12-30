@@ -207,6 +207,8 @@
   "onlyFiles": "Only files, shortcuts, and folders",
   "openWith": "Open with “{app}”",
   "tooManyFiles": "Too many files at once. Open them in smaller batches.",
+  "moveHere": "Move here",
+  "putBack": "Put back",
   "runAsAdmin": "Run as administrator",
   "alwaysRunAsAdmin": "Always run as administrator",
   "settingsCommand": "Settings…",

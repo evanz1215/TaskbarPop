@@ -43,9 +43,9 @@ pub fn admin(group: &str, item: &Item, admin: bool) -> Result<(), String> {
     }
 }
 
-/// 存成的結果。
+/// 拖曳存成的結果。
 #[derive(Debug, PartialEq)]
-pub struct Added {
+pub struct Saved {
     /// 群組的新內容。
     pub group: Group,
     /// 要告訴使用者的話，例如有幾個放不下。
@@ -57,7 +57,26 @@ pub struct Added {
 /// 把檔案依序加到群組最後面。shown 是畫面上的內容，和檔案裡的不同就不寫。沒有存成時回傳要顯示的訊息。
 pub fn add(
     file: &Path, shown: &Group, paths: &[String], backup: &mut DayBackup, log: impl Fn(&std::io::Error),
-) -> Result<Added, String> {
+) -> Result<Saved, String> {
+    let items: Vec<Item> = paths.iter().map(|path| dropped::to_item(path)).collect();
+    change(file, shown, backup, log, |document| dropped::add(document, &shown.id, &items))
+}
+
+/// 把群組的第 from 個項目移到第 to 個，其他和 add 相同。
+pub fn reorder(
+    file: &Path, shown: &Group, from: usize, to: usize, backup: &mut DayBackup, log: impl Fn(&std::io::Error),
+) -> Result<Saved, String> {
+    change(file, shown, backup, log, |document| {
+        document.move_item(&shown.id, from, to);
+        None
+    })
+}
+
+/// 重新載入，確認群組和畫面上的相同，用 edit 改了再存；edit 回傳要告訴使用者的話。
+fn change(
+    file: &Path, shown: &Group, backup: &mut DayBackup, log: impl Fn(&std::io::Error),
+    edit: impl FnOnce(&mut GroupDocument) -> Option<String>,
+) -> Result<Saved, String> {
     let mut document = GroupDocument::load(file);
     let texts = Texts::reload();
     if let Some(error) = &document.read_error {
@@ -70,12 +89,11 @@ pub fn add(
     if !groups.contains(shown) {
         return Err(texts.changed_elsewhere());
     }
-    let items: Vec<Item> = paths.iter().map(|path| dropped::to_item(path)).collect();
-    let message = dropped::add(&mut document, &shown.id, &items);
+    let message = edit(&mut document);
     match document.save_dragged(backup) {
         SaveResult::Saved | SaveResult::Unchanged => {
             let group = document.group(&shown.id).unwrap_or_else(|| shown.clone());
-            Ok(Added { group, message, before: Content::of(groups.iter()) })
+            Ok(Saved { group, message, before: Content::of(groups.iter()) })
         }
         SaveResult::Failed { reason, error } => {
             log(&error);
@@ -175,8 +193,12 @@ mod tests {
             assert!(text.contains(from), "{from}");
             let changed = text.replacen(from, to, 1);
             std::fs::write(&file, &changed).unwrap();
-            let result = add(&file, &shown, &[r"D:\x\甲.txt".into()], &mut DayBackup::default(), no_log);
-            assert_eq!(result, Err("設定檔在別處改過，已重新載入，剛才的改動沒有存。".into()), "{to}");
+            for result in [
+                add(&file, &shown, &[r"D:\x\甲.txt".into()], &mut DayBackup::default(), no_log),
+                reorder(&file, &shown, 0, 1, &mut DayBackup::default(), no_log),
+            ] {
+                assert_eq!(result, Err("設定檔在別處改過，已重新載入，剛才的改動沒有存。".into()), "{to}");
+            }
             assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
             assert!(!temp.file("backups").exists());
         }
@@ -184,9 +206,37 @@ mod tests {
         let (file, shown) = file_with(&temp, 2);
         std::fs::write(&file, broken).unwrap();
         let error = GroupDocument::load(&file).errors[0].clone();
-        let result = add(&file, &shown, &[r"D:\x\甲.txt".into()], &mut DayBackup::default(), no_log);
-        assert_eq!(result, Err(Texts::current().not_saved(&error)));
+        for result in [
+            add(&file, &shown, &[r"D:\x\甲.txt".into()], &mut DayBackup::default(), no_log),
+            reorder(&file, &shown, 0, 1, &mut DayBackup::default(), no_log),
+        ] {
+            assert_eq!(result, Err(Texts::current().not_saved(&error)));
+        }
         assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+    }
+
+    #[test]
+    fn reordering_moves_the_whole_item_and_leaves_the_other_group() {
+        let temp = TempFolder::new();
+        let (file, shown) = file_with(&temp, 5);
+        let ids = |group: &Group| group.items.iter().map(|item| item.name.clone()).collect::<Vec<_>>();
+        let mut backup = DayBackup::default();
+        let before = std::fs::read(&file).unwrap();
+        // 位置沒變就不寫，也不備份。
+        let same = reorder(&file, &shown, 3, 3, &mut backup, no_log).unwrap();
+        assert_eq!((same.group, std::fs::read(&file).unwrap()), (shown.clone(), before));
+        assert!(!temp.file("backups").exists());
+
+        let saved = reorder(&file, &shown, 0, 2, &mut backup, no_log).unwrap();
+        assert_eq!((ids(&saved.group), &saved.message), (["1", "2", "0", "3", "4"].map(String::from).to_vec(), &None));
+        assert_eq!(saved.before, Content::of(GroupDocument::load(&temp.file("backups/groups-original.json")).groups().iter()));
+        assert_eq!(GroupDocument::load(&file).group("dev"), Some(saved.group.clone()));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(r#""mine""#) && text.contains("2.0") && text.matches("1.0").count() == 5, "{text}");
+        // 畫面上還是舊的順序時不寫。
+        let result = reorder(&file, &shown, 0, 2, &mut backup, no_log);
+        assert_eq!(result, Err("設定檔在別處改過，已重新載入，剛才的改動沒有存。".into()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     }
 
     #[test]

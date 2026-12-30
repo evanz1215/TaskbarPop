@@ -761,6 +761,24 @@ mod tests {
     }
 
     #[test]
+    fn moved_item_takes_everything_written_in_it_along() {
+        const FIRST: &str = r#"{ "name": "甲", "appId": "a", "icon": "i.png", "admin": true, "mine": [1, 2.0] }"#;
+        let file = |items: [&str; 5]| {
+            let other = r#"{ "id": "other", "items": [{ "appId": "B", "x": 1.0 }], "note": "留著" }"#;
+            format!(r#"{{ "groups": [{{ "id": "dev", "items": [{}] }}, {other}] }}"#, items.join(","))
+        };
+        let rest = ["乙", "丙", "丁", "戊"].map(|name| format!(r#"{{ "appId": "{name}", "note": 1.0 }}"#));
+        let [b, c, d, e] = rest.each_ref().map(String::as_str);
+        // 移動後要和照新的順序手寫的檔案逐字相同，數字的寫法也是。
+        for (from, to, expected) in [(0, 2, [b, c, FIRST, d, e]), (4, 0, [e, FIRST, b, c, d]), (0, 4, [b, c, d, e, FIRST])] {
+            let (temp, mut document) = open(&file([FIRST, b, c, d, e]));
+            assert!(document.move_item("dev", from, to));
+            assert!(matches!(document.save_dragged(&mut DayBackup::default()), SaveResult::Saved));
+            assert_eq!(text(&temp), serialize(&json::parse_lenient(&file(expected)).unwrap()), "{from} {to}");
+        }
+    }
+
+    #[test]
     fn removed_group_comes_back_where_it_was() {
         let (_temp, mut document) = open(TWO);
         let removed = document.remove_group("dev").unwrap();

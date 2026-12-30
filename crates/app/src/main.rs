@@ -4,6 +4,7 @@
 
 mod automation;
 mod cli;
+mod drag;
 mod drag_label;
 mod drop_target;
 mod events;

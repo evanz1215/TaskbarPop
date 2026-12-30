@@ -22,7 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::automation::{self, Automation};
-use crate::drag_label::Said;
+use crate::drag::{self, ItemDrag};
+use crate::drag_label::{Held, Said};
 use crate::drop_target::{Drag, Landing, Registration, Spot, Spots};
 use crate::events::Poster;
 use crate::frame_trace::{self, FrameTrace};
@@ -102,6 +103,8 @@ pub enum Outcome {
     Menu { index: usize, x: i32, y: i32 },
     /// 把這些檔案加到群組最後面。
     Add(Vec<String>),
+    /// 把第 from 個項目移到第 to 個。沒有存成時要呼叫 put_back。
+    Reorder { from: usize, to: usize },
     /// 用這個 App 開啟這些檔案；name 是它的名稱。
     Open { name: String, opener: Opener, files: Vec<String> },
 }
@@ -123,7 +126,15 @@ pub struct FanWindow {
     /// 顯示之後才登記；登記不了就只是不能拖進來。
     drops: Option<Registration>,
     leave: LeaveWatch,
-    pressed: Option<usize>,
+    /// 按下左鍵之後：點選，或拖圖示排順序。
+    drag: ItemDrag,
+    /// Esc 現在的狀態；沒有拿到焦點時也要能取消拖曳。
+    escape: fn() -> i16,
+    /// 這一次按的 Esc 已經用來取消拖曳了，放開之前不能再拿來收合。
+    escape_used: bool,
+    /// 顯示視窗與取得焦點；測試換成假的。
+    show: fn(HWND, SHOW_WINDOW_CMD),
+    take_focus: fn(HWND),
     had_foreground: bool,
     dirty: bool,
     /// 上一格畫面的時間：展開途中改成收合時接著算，才不會停頓。
@@ -150,6 +161,21 @@ fn button_state(button: i32) -> i16 {
 fn is_shift_down() -> bool {
     async_state(VK_SHIFT.0 as i32) < 0
 }
+
+fn escape_state() -> i16 {
+    async_state(VK_ESCAPE.0 as i32)
+}
+
+fn show(window: HWND, how: SHOW_WINDOW_CMD) {
+    let _ = unsafe { ShowWindow(window, how) };
+}
+
+fn take_focus(window: HWND) {
+    let _ = unsafe { SetForegroundWindow(window) };
+}
+
+/// 滑鼠訊息的 wparam 裡代表左鍵按著的位元。
+const LEFT_HELD: usize = 0x0001;
 
 impl FanWindow {
     /// 建立視窗並畫好第一格，還不顯示。
@@ -180,6 +206,7 @@ impl FanWindow {
         };
         let leave = LeaveWatch::new(fan.settings().collapse_on_leave == CollapseOnLeave::On, [area, anchor.button], screens::cursor);
         let automation = Automation::new(window, poster, automation::State { title, ..Default::default() });
+        let drag = ItemDrag::new(drag::threshold(fan.frame.scale));
         let mut fan_window = Self {
             number,
             fan,
@@ -194,7 +221,11 @@ impl FanWindow {
             spots: Spots::default(),
             drops: None,
             leave,
-            pressed: None,
+            drag,
+            escape: escape_state,
+            escape_used: false,
+            show,
+            take_focus,
             had_foreground: false,
             dirty: true,
             last_frame: now,
@@ -209,10 +240,8 @@ impl FanWindow {
     }
 
     pub fn open(&mut self, poster: Poster) {
-        unsafe {
-            let _ = ShowWindow(self.window, SW_SHOW);
-            let _ = SetForegroundWindow(self.window);
-        }
+        (self.show)(self.window, SW_SHOW);
+        (self.take_focus)(self.window);
         self.accept_drops(poster);
     }
 
@@ -226,9 +255,21 @@ impl FanWindow {
         Self::new(number, self.fan.replaced(group, &icon, frame, now), self.anchor, poster, now, now, None)
     }
 
+    /// 同 replaced，group 是把第 from 個移到第 to 個之後的內容；原本的焦點跟著項目走。
+    pub fn reordered(&self, number: u64, group: Group, from: usize, to: usize, poster: Poster) -> std::io::Result<Self> {
+        let mut new = self.replaced(number, group, poster)?;
+        new.fan.keep_focus(&self.fan, from, to);
+        new.draw();
+        Ok(new)
+    }
+
+    pub fn is_foreground(&self) -> bool {
+        unsafe { GetForegroundWindow() == self.window }
+    }
+
     /// 顯示但不搶焦點：使用者正在用檔案總管或桌面。
     pub fn open_quietly(&mut self, poster: Poster) {
-        let _ = unsafe { ShowWindow(self.window, SW_SHOWNOACTIVATE) };
+        (self.show)(self.window, SW_SHOWNOACTIVATE);
         self.accept_drops(poster);
     }
 
@@ -274,11 +315,11 @@ impl FanWindow {
             self.save_traces();
         }
         self.was_moving = self.fan.is_moving();
-        let zooming = self.fan.view.zooming(now);
-        if moving || zooming || self.dirty {
+        let (zooming, sliding) = (self.fan.view.zooming(now), self.fan.view.sliding(now));
+        if moving || zooming || sliding || self.dirty {
             self.draw();
         }
-        self.fan.is_moving() || zooming
+        self.fan.is_moving() || zooming || sliding
     }
 
     fn save_traces(&mut self) {
@@ -349,6 +390,9 @@ impl FanWindow {
 
     fn after_actions(&mut self) {
         self.dirty = true;
+        if self.fan.is_closing() && self.drag.finish().is_some() {
+            self.release_mouse();
+        }
         if self.fan.phase() == Phase::Closing && !self.traces.iter().any(|trace| trace.is_closing()) {
             self.trace("收合", None, None);
         }
@@ -388,10 +432,26 @@ impl FanWindow {
     /// 處理一個視窗訊息。
     pub fn message(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM, menu_open: bool) -> Vec<Outcome> {
         let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+        if self.drag.carrying().is_some()
+            && let Some(outcomes) = self.while_carrying(message, wparam, (x, y))
+        {
+            return outcomes;
+        }
         let on = || self.fan.view.item_at(x as f64, y as f64);
         match message {
             WM_MOUSEMOVE => {
                 let on = on();
+                // 展開還沒走完或正在收合時不開始拖曳。
+                if wparam.0 & LEFT_HELD != 0
+                    && self.fan.phase() == Phase::Open
+                    && let Some(index) = self.drag.start((x, y))
+                {
+                    // 清掉之前按過 Esc 的紀錄。
+                    (self.escape)();
+                    self.fan.view.lift(index, crate::events::now());
+                    self.carry((x, y));
+                    return Vec::new();
+                }
                 self.hover(on);
                 let mut track = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -405,7 +465,7 @@ impl FanWindow {
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
                 let on = on();
                 self.fan.press(on.filter(|_| message == WM_MBUTTONDOWN));
-                self.pressed = on.filter(|_| message == WM_LBUTTONDOWN);
+                self.drag.press(on.filter(|_| message == WM_LBUTTONDOWN), (x, y));
                 self.dirty = true;
                 if on.is_none() {
                     // 底板的空白處和陰影也算「外面」。
@@ -415,7 +475,7 @@ impl FanWindow {
                 }
             }
             WM_LBUTTONUP => {
-                let (on, pressed) = (on(), self.pressed.take());
+                let (on, pressed) = (on(), self.drag.release());
                 let _ = unsafe { ReleaseCapture() };
                 if let Some(index) = on.filter(|_| on == pressed) {
                     return self.choose(index);
@@ -447,6 +507,75 @@ impl FanWindow {
         Vec::new()
     }
 
+    /// 拿著圖示時收到的訊息；None 是和平常一樣處理。at 是視窗裡的像素。
+    fn while_carrying(&mut self, message: u32, wparam: WPARAM, at: (i32, i32)) -> Option<Vec<Outcome>> {
+        match message {
+            WM_MOUSEMOVE if wparam.0 & LEFT_HELD != 0 => self.carry(at),
+            // 左鍵不知道什麼時候放開了。
+            WM_MOUSEMOVE | WM_LBUTTONDOWN => self.put_back(),
+            WM_LBUTTONUP => {
+                self.carry(at);
+                return Some(self.put_down());
+            }
+            WM_CAPTURECHANGED => {
+                // 也可能是之前自己放開時的通知。
+                if unsafe { GetCapture() } != self.window {
+                    self.put_back();
+                }
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                if VIRTUAL_KEY(wparam.0 as u16) == VK_ESCAPE {
+                    self.escape_used = true;
+                    self.put_back();
+                }
+            }
+            WM_KEYUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP => {}
+            _ => return None,
+        }
+        Some(Vec::new())
+    }
+
+    /// 拿著的圖示跟到這裡，其他的讓位；拖到整組外面時回到原位。
+    fn carry(&mut self, (x, y): (i32, i32)) {
+        let Some(index) = self.drag.carrying().map(|carrying| carrying.index) else { return };
+        let to = self.fan.view.slot_at(x as f64, y as f64).unwrap_or(index);
+        let pixels = self.fan.frame.pixels;
+        self.drag.carry(to, (pixels.x + x, pixels.y + y));
+        self.fan.view.make_room(to, crate::events::now());
+        self.dirty = true;
+    }
+
+    /// 放開了：位置有變才要存檔。存檔期間畫面維持讓位後的樣子，換成新內容時才不會跳動。
+    fn put_down(&mut self) -> Vec<Outcome> {
+        let Some(carrying) = self.drag.finish() else { return Vec::new() };
+        self.release_mouse();
+        self.leave.restart();
+        if carrying.to == carrying.index {
+            self.put_back();
+            return Vec::new();
+        }
+        vec![Outcome::Reorder { from: carrying.index, to: carrying.to }]
+    }
+
+    /// 取消拖曳，或沒有存成：全部回到原位，檔案不變。
+    pub fn put_back(&mut self) {
+        if self.drag.finish().is_some() {
+            self.release_mouse();
+        }
+        self.leave.restart();
+        self.fan.view.put_down(crate::events::now());
+        self.dirty = true;
+    }
+
+    /// 只放開自己的；滑鼠可能已經歸別的視窗管了。
+    fn release_mouse(&self) {
+        unsafe {
+            if GetCapture() == self.window {
+                let _ = ReleaseCapture();
+            }
+        }
+    }
+
     fn hover(&mut self, on: Option<usize>) {
         self.fan.view.hover(on, crate::events::now());
         self.dirty = true;
@@ -454,6 +583,9 @@ impl FanWindow {
 
     fn key(&mut self, key: VIRTUAL_KEY) -> Vec<Outcome> {
         if self.fan.is_closing() {
+            return Vec::new();
+        }
+        if key == VK_ESCAPE && self.escape_used {
             return Vec::new();
         }
         let view = &mut self.fan.view;
@@ -563,15 +695,23 @@ impl FanWindow {
 
     /// 游標旁現在要說的話。
     pub fn said(&self) -> Option<Said> {
-        let (_, text, at) = self.said.as_ref().filter(|_| !self.fan.is_closing())?;
-        Some(Said { text: text.clone(), at: *at, theme: self.fan.theme() })
+        if self.fan.is_closing() {
+            return None;
+        }
+        let theme = self.fan.theme();
+        if let Some(carrying) = self.drag.carrying() {
+            let held = Held { icon: self.fan.icon(carrying.index).clone(), style: self.fan.settings().style };
+            return Some(Said { text: carrying.text().into(), at: carrying.at, theme, held: Some(held) });
+        }
+        let (_, text, at) = self.said.as_ref()?;
+        Some(Said { text: text.clone(), at: *at, theme, held: None })
     }
 
     /// 選單關閉後，它開著時按過的滑鼠鍵都不算；滑鼠可能停在選單上，等它動過才看有沒有離開。
     pub fn forget_presses(&mut self) {
         self.read_presses();
         self.leave.wait_for_move();
-        self.pressed = None;
+        self.drag.press(None, (0, 0));
     }
 
     /// 沒拿到焦點就不會收到失焦通知，要自己看滑鼠有沒有按在外面；選單開著時略過的失焦也在這裡補上。
@@ -591,6 +731,11 @@ impl FanWindow {
         }
         self.dirty |= self.fan.view.update_hint(now);
         let pressed = self.read_presses();
+        if self.drag.carrying().is_some() {
+            return self.poll_carrying(foreground);
+        }
+        // 每次檢查之前都先處理完按鍵訊息，所以放開之後不會再收到同一次的。
+        self.escape_used = self.escape_used && (self.escape)() != 0;
         if self.hold.is_holding() && !menu_open {
             self.leave.restart();
             let under = (self.under)();
@@ -611,6 +756,20 @@ impl FanWindow {
             }
             Decision::Dismiss => self.dismiss_or_hold(),
         }
+    }
+
+    /// 拿著圖示時只看 Esc 與焦點：滑鼠離開多久都不收合。
+    fn poll_carrying(&mut self, foreground: Foreground) -> Vec<Outcome> {
+        self.leave.restart();
+        self.had_foreground |= foreground == Foreground::Own;
+        if (self.escape)() != 0 {
+            self.escape_used = true;
+            self.put_back();
+        } else if self.had_foreground && foreground == Foreground::Other {
+            self.put_back();
+            return self.dismiss_or_hold();
+        }
+        Vec::new()
     }
 
     /// 滑鼠是不是離開得夠久了；pressed 是上次檢查之後按過滑鼠鍵。
@@ -768,6 +927,10 @@ mod tests {
     }
 
     fn window_of(group: Group, settings: Settings) -> FanWindow {
+        window_with(group, settings, false)
+    }
+
+    fn window_with(group: Group, settings: Settings, animate: bool) -> FanWindow {
         let class = WNDCLASSW { lpfnWndProc: Some(procedure), lpszClassName: CLASS, ..Default::default() };
         // 已經註冊過時會失敗，沿用就好。
         unsafe { RegisterClassW(&class) };
@@ -777,7 +940,7 @@ mod tests {
         let count = group.items.len();
         let icon = Arc::new(Icon { image: Bitmap::new(96, 96), pale: false });
         let frame = Frame::compute(settings.layout, count, &anchor);
-        let fan = Fan::new(group, vec![icon; count], settings, Theme { light: false, accent: 0xFF0067C0 }, frame, false);
+        let fan = Fan::new(group, vec![icon; count], settings, Theme { light: false, accent: 0xFF0067C0 }, frame, animate);
         let poster = Poster::new(std::sync::mpsc::channel().0, HWND::default());
         FanWindow::new(1, fan, anchor, poster, 0.0, 0.0, None).unwrap()
     }
@@ -1269,6 +1432,317 @@ mod tests {
             with_fake_mouse(&mut window);
             assert_eq!(drop_on(&mut window, dragged, drops::EVERY), ([DROPEFFECT_NONE; 3], vec![]));
         }
+    }
+
+    const FIVE: [&str; 5] = ["甲", "乙", "丙", "丁", "戊"];
+    const PUT_BACK: &str = "放回原位";
+    const MOVE_HERE: &str = "移到這裡";
+
+    thread_local! {
+        static ESCAPE: Cell<i16> = const { Cell::new(0) };
+        /// 顯示與取得焦點的紀錄；None 是取得焦點。
+        static SHOWN: std::cell::RefCell<Vec<Option<SHOW_WINDOW_CMD>>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// 五個項目，拖曳門檻是 (5, 3)，滑鼠、按鍵與顯示都是假的。
+    fn draggable(settings: Settings, animate: bool) -> FanWindow {
+        let items = FIVE.map(|name| Item::app(name, name)).to_vec();
+        with_fakes(window_with(Group { id: "dev".into(), name: "開發".into(), items, icon: None }, settings, animate))
+    }
+
+    fn with_fakes(mut window: FanWindow) -> FanWindow {
+        with_fake_mouse(&mut window);
+        ESCAPE.set(0);
+        window.escape = || ESCAPE.get();
+        window.show = |_, how| SHOWN.with_borrow_mut(|shown| shown.push(Some(how)));
+        window.take_focus = |_| SHOWN.with_borrow_mut(|shown| shown.push(None));
+        window.drag.set_threshold((5, 3));
+        window
+    }
+
+    /// 項目原本的位置，視窗裡的像素。
+    fn slot(window: &FanWindow, index: usize) -> (i32, i32) {
+        let center = window.fan.frame.centers[index];
+        (center.x.round() as i32, center.y.round() as i32)
+    }
+
+    fn mouse(window: &mut FanWindow, message: u32, at: (i32, i32)) -> Vec<Outcome> {
+        let held = if message == WM_LBUTTONUP { 0 } else { LEFT_HELD };
+        window.message(message, WPARAM(held), LPARAM(((at.1 as i16 as u16 as isize) << 16) | at.0 as i16 as u16 as isize), false)
+    }
+
+    /// 按住第 from 個拖到 at，還沒放開。
+    fn carry_to(window: &mut FanWindow, from: usize, at: (i32, i32)) {
+        let start = slot(window, from);
+        assert_eq!(mouse(window, WM_LBUTTONDOWN, start), []);
+        assert_eq!(mouse(window, WM_MOUSEMOVE, at), []);
+        assert_eq!(window.drag.carrying().map(|carrying| carrying.index), Some(from));
+    }
+
+    /// 每個項目現在在第幾個位置；在半路上的是 None。
+    fn places(window: &FanWindow) -> Vec<Option<usize>> {
+        let view = &window.fan.view;
+        let at = |i| {
+            let (left, top, side) = view.area(i);
+            let (x, y) = (left + side / 2.0, top + side / 2.0);
+            window.fan.frame.centers.iter().position(|c| (c.x - x).hypot(c.y - y) < 1e-6)
+        };
+        (0..view.len()).map(at).collect()
+    }
+
+    fn at_home() -> Vec<Option<usize>> {
+        (0..5).map(Some).collect()
+    }
+
+    const FAR: (i32, i32) = (-900, -900);
+
+    #[test]
+    fn moving_no_farther_than_the_threshold_is_still_a_click() {
+        for ((dx, dy), drags) in [((0, 0), false), ((5, 3), false), ((-5, -3), false), ((6, 0), true), ((0, -4), true)] {
+            let mut window = draggable(Settings::default(), false);
+            let (x, y) = slot(&window, 1);
+            assert_eq!(mouse(&mut window, WM_LBUTTONDOWN, (x, y)), []);
+            assert_eq!(mouse(&mut window, WM_MOUSEMOVE, (x + dx, y + dy)), []);
+            assert_eq!((window.drag.carrying().is_some(), window.said().is_some()), (drags, drags), "{dx} {dy}");
+            let outcomes = mouse(&mut window, WM_LBUTTONUP, (x + dx, y + dy));
+            let chosen = Outcome::Do(Action::Choose { item: Item::app("乙", "乙"), window: None });
+            assert_eq!(outcomes, if drags { vec![] } else { vec![chosen] }, "{dx} {dy}");
+            assert_eq!(window.fan.is_closing(), !drags);
+        }
+        // 沒有按著左鍵的移動不算。
+        let mut window = draggable(Settings::default(), false);
+        let (start, end) = (slot(&window, 0), slot(&window, 2));
+        mouse(&mut window, WM_LBUTTONDOWN, start);
+        window.message(WM_MOUSEMOVE, WPARAM(0), LPARAM((end.1 << 16 | end.0) as isize), false);
+        assert_eq!(window.drag.carrying(), None);
+    }
+
+    #[test]
+    fn nothing_can_be_dragged_while_opening_or_collapsing() {
+        for closing in [false, true] {
+            let mut window = draggable(Settings::default(), true);
+            let phase = if closing { Phase::Closing } else { Phase::Opening };
+            if closing {
+                window.collapse();
+            }
+            assert_eq!(window.fan.phase(), phase);
+            // 動畫中的項目還在起點附近，按在它現在的位置上。
+            let (left, top, side) = window.fan.view.area(0);
+            let start = ((left + side / 2.0) as i32, (top + side / 2.0) as i32);
+            window.drag.press(Some(0), start);
+            mouse(&mut window, WM_MOUSEMOVE, (start.0 - 100, start.1 - 100));
+            assert_eq!((window.drag.carrying(), window.said(), window.fan.phase()), (None, None, phase));
+        }
+    }
+
+    #[test]
+    fn dropping_in_another_place_asks_to_save_the_new_order() {
+        use taskbarpop_core::settings::LayoutKind;
+        for &layout in LayoutKind::ALL {
+            let mut window = draggable(Settings { layout, ..Default::default() }, false);
+            let there = slot(&window, 2);
+            carry_to(&mut window, 0, there);
+            let pixels = window.fan.frame.pixels;
+            let said = window.said().unwrap();
+            assert_eq!((said.text.as_str(), said.at), (MOVE_HERE, (pixels.x + there.0, pixels.y + there.1)));
+            assert!(Arc::ptr_eq(&said.held.unwrap().icon, window.fan.icon(0)));
+            assert_eq!(places(&window), [2, 0, 1, 3, 4].map(Some));
+            // 拖到外面全部回去，再拖回來。
+            mouse(&mut window, WM_MOUSEMOVE, FAR);
+            assert_eq!((window.said().unwrap().text.as_str(), places(&window)), (PUT_BACK, at_home()));
+            mouse(&mut window, WM_MOUSEMOVE, there);
+            assert_eq!(mouse(&mut window, WM_LBUTTONUP, there), [Outcome::Reorder { from: 0, to: 2 }], "{layout:?}");
+            assert_eq!((window.said(), window.fan.is_closing()), (None, false));
+            // 存檔之前維持讓位後的樣子；沒有存成就回去。
+            assert_eq!(places(&window), [2, 0, 1, 3, 4].map(Some));
+            window.put_back();
+            assert_eq!(places(&window), at_home());
+        }
+    }
+
+    #[test]
+    fn every_way_to_cancel_changes_nothing_and_puts_the_icons_back() {
+        type Cancel = fn(&mut FanWindow) -> Vec<Outcome>;
+        let cancels: [(&str, Cancel); 7] = [
+            ("拖回原位", |window| {
+                let home = slot(window, 0);
+                mouse(window, WM_MOUSEMOVE, home);
+                mouse(window, WM_LBUTTONUP, home)
+            }),
+            ("放在外面", |window| mouse(window, WM_LBUTTONUP, FAR)),
+            ("有焦點時按 Esc", |window| {
+                ESCAPE.set(DOWN);
+                window.message(WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(0), false)
+            }),
+            ("沒有焦點時按 Esc", |window| {
+                ESCAPE.set(DOWN);
+                window.poll_at(Foreground::Other, false, 1.0)
+            }),
+            ("很快按一下 Esc", |window| {
+                ESCAPE.set(1);
+                window.poll_at(Foreground::Other, false, 1.0)
+            }),
+            ("失去滑鼠控制", |window| {
+                let _ = unsafe { ReleaseCapture() };
+                window.message(WM_CAPTURECHANGED, WPARAM(0), LPARAM(0), false)
+            }),
+            ("左鍵不知道什麼時候放開了", |window| window.message(WM_MOUSEMOVE, WPARAM(0), LPARAM(0), false)),
+        ];
+        for (when, cancel) in cancels {
+            for animate in [false, true] {
+                let mut window = draggable(Settings::default(), animate);
+                window.frame(0.0);
+                window.frame(5.0);
+                assert_eq!(window.fan.phase(), Phase::Open);
+                let there = slot(&window, 2);
+                carry_to(&mut window, 0, there);
+                window.frame(crate::events::now() + 1.0);
+                assert_eq!(places(&window), [2, 0, 1, 3, 4].map(Some), "{when}");
+
+                assert_eq!(cancel(&mut window), [], "{when}");
+                assert_eq!((window.drag.carrying(), window.said()), (None, None), "{when}");
+                window.frame(crate::events::now() + 1.0);
+                assert_eq!((places(&window), window.fan.is_closing()), (at_home(), false), "{when}");
+                // 取消之後才放開左鍵，不會啟動 App。
+                assert_eq!(mouse(&mut window, WM_LBUTTONUP, there), [], "{when}");
+                assert!(!window.fan.is_closing(), "{when}");
+            }
+        }
+    }
+
+    #[test]
+    fn escape_that_cancelled_a_drag_does_not_also_collapse() {
+        for by_message in [true, false] {
+            let mut window = draggable(Settings::default(), false);
+            window.had_foreground = true;
+            let escape = |window: &mut FanWindow| window.message(WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(0), false);
+            let there = slot(&window, 2);
+            carry_to(&mut window, 0, there);
+            ESCAPE.set(DOWN);
+            if by_message {
+                escape(&mut window);
+            } else {
+                window.poll_at(Foreground::Own, false, 1.0);
+            }
+            assert_eq!(window.drag.carrying(), None);
+            // 還按著：重複送來的不算。
+            for now in [1.1, 1.2] {
+                escape(&mut window);
+                window.poll_at(Foreground::Own, false, now);
+                assert!(!window.fan.is_closing(), "{by_message}");
+            }
+            // 放開後再按一次才收合。
+            ESCAPE.set(0);
+            window.poll_at(Foreground::Own, false, 1.3);
+            escape(&mut window);
+            assert!(window.fan.is_closing(), "{by_message}");
+        }
+    }
+
+    #[test]
+    fn keys_and_other_buttons_do_nothing_while_dragging() {
+        let mut window = draggable(Settings::default(), false);
+        window.fan.view.focus(Some(3));
+        let there = slot(&window, 2);
+        carry_to(&mut window, 0, there);
+        for key in [VK_RETURN, VK_LEFT, VK_APPS, VK_TAB] {
+            assert_eq!(window.message(WM_KEYDOWN, WPARAM(key.0 as usize), LPARAM(0), false), []);
+        }
+        assert_eq!(window.message(WM_KEYUP, WPARAM(VK_SPACE.0 as usize), LPARAM(0), false), []);
+        for message in [WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP] {
+            assert_eq!(mouse(&mut window, message, there), []);
+        }
+        assert_eq!((window.fan.view.focused(), window.fan.is_closing()), (Some(3), false));
+        assert_eq!(window.drag.carrying().map(|carrying| carrying.to), Some(2));
+    }
+
+    #[test]
+    fn losing_the_focus_or_collapsing_ends_the_drag() {
+        for by_message in [true, false] {
+            let mut window = draggable(Settings::default(), true);
+            window.frame(0.0);
+            window.frame(5.0);
+            window.had_foreground = true;
+            let there = slot(&window, 2);
+            carry_to(&mut window, 0, there);
+            assert_eq!(press(&mut window, "", [DOWN, 0, 0], by_message), [Outcome::Dismissed]);
+            assert_eq!((window.fan.phase(), window.drag.carrying(), window.said()), (Phase::Closing, None, None));
+            assert_eq!(mouse(&mut window, WM_LBUTTONUP, there), []);
+        }
+    }
+
+    #[test]
+    fn the_pointer_may_leave_while_dragging_an_icon() {
+        let mut window = watched_window(CollapseOnLeave::On, 0);
+        window.escape = || 0;
+        assert_eq!(poll_for(&mut window, false, 0.0), None);
+        let (start, there) = (slot(&window, 0), slot(&window, 1));
+        mouse(&mut window, WM_LBUTTONDOWN, start);
+        mouse(&mut window, WM_MOUSEMOVE, there);
+        assert!(window.drag.carrying().is_some());
+        POINTER.set(AWAY);
+        assert_eq!(poll_for(&mut window, false, 0.8), None);
+        // 在外面放開之後重新算。
+        assert_eq!(mouse(&mut window, WM_LBUTTONUP, FAR), []);
+        assert_leaves(&mut window);
+    }
+
+    #[test]
+    fn saved_order_is_shown_with_the_same_focus_and_works_as_before() {
+        let _ole = Ole::enter();
+        let temp = TempFolder::new();
+        let groups = temp.file("groups.json");
+        let items = [
+            r#"{"name":"甲","appId":"甲","icon":"i.png","admin":true,"mine":2.0}"#,
+            r#"{"appId":"乙"}"#,
+            r#"{"appId":"丙"}"#,
+            r#"{"appId":"丁"}"#,
+            r#"{"appId":"戊"}"#,
+        ];
+        let other = r#"{"id":"other","items":[{"appId":"B","note":[1,3.0]}]}"#;
+        std::fs::write(&groups, format!(r#"{{"groups":[{{"id":"dev","name":"開發","items":[{}]}},{other}]}}"#, items.join(","))).unwrap();
+        let before = GroupDocument::load(&groups);
+        let mut window = with_fakes(window_of(before.group("dev").unwrap(), Settings::default()));
+        window.fan.view.focus(Some(0));
+        let there = slot(&window, 2);
+        carry_to(&mut window, 0, there);
+        let outcomes = mouse(&mut window, WM_LBUTTONUP, there);
+        let [Outcome::Reorder { from, to }] = outcomes[..] else { panic!("{outcomes:?}") };
+        let log = |error: &std::io::Error| panic!("{error}");
+        let saved = save::reorder(&groups, &window.fan.shown_group(), from, to, &mut DayBackup::default(), log).unwrap();
+        let after = GroupDocument::load(&groups);
+        let first = Item { admin: true, icon: Some("i.png".into()), ..Item::app("甲", "甲") };
+        assert_eq!(after.group("dev").unwrap().items, [Item::app("乙", "乙"), Item::app("丙", "丙"), first, Item::app("丁", "丁"), Item::app("戊", "戊")]);
+        assert_eq!(after.group("other"), before.group("other"));
+        let text = std::fs::read_to_string(&groups).unwrap();
+        assert!(text.contains(r#""mine": 2.0"#) && text.contains("3.0"), "{text}");
+
+        let poster = || Poster::new(channel().0, HWND::default());
+        let new = || with_fakes(window.reordered(2, saved.group.clone(), from, to, poster()).unwrap());
+        let mut fan = new();
+        // 換上去的那一刻，每個項目都在讓位後的地方。
+        assert_eq!(fan.fan.frame, window.fan.frame);
+        assert_eq!((places(&fan), fan.fan.phase()), (at_home(), Phase::Open));
+        assert_eq!(fan.fan.view.focused(), Some(2), "焦點跟著甲");
+        // 方向鍵、右鍵選單、點擊與 Esc 照舊。
+        fan.message(WM_KEYDOWN, WPARAM(VK_RIGHT.0 as usize), LPARAM(0), false);
+        assert_eq!((fan.fan.view.focused(), fan.fan.view.keyboard()), (Some(3), true));
+        let at = slot(&fan, 1);
+        mouse(&mut fan, WM_RBUTTONDOWN, at);
+        let pixels = fan.fan.frame.pixels;
+        assert_eq!(mouse(&mut fan, WM_RBUTTONUP, at), [Outcome::Menu { index: 1, x: pixels.x + at.0, y: pixels.y + at.1 }]);
+        mouse(&mut fan, WM_LBUTTONDOWN, at);
+        let chosen = Action::Choose { item: Item::app("丙", "丙"), window: None };
+        assert_eq!(mouse(&mut fan, WM_LBUTTONUP, at), [Outcome::Do(chosen)]);
+        let mut fan = new();
+        fan.message(WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(0), false);
+        assert!(fan.fan.is_closing());
+
+        // 排序之後接著有焦點；從桌面拖入之後只顯示，不取得焦點。
+        new().open(poster());
+        assert_eq!(SHOWN.take(), [Some(SW_SHOW), None]);
+        with_fakes(window.replaced(3, saved.group.clone(), poster()).unwrap()).open_quietly(poster());
+        assert_eq!(SHOWN.take(), [Some(SW_SHOWNOACTIVATE)]);
     }
 
     #[test]

@@ -333,11 +333,11 @@ fn drag_labels_name_the_group_and_have_no_full_stop() {
         assert!(into.contains(&quoted(language, "開發")), "{language:?}：{into}");
         let with = texts.open_with("記事本");
         assert!(with.contains(&quoted(language, "記事本")), "{language:?}：{with}");
-        for text in [into, texts.only_files(), with] {
+        for text in [into, texts.only_files(), with, texts.move_here(), texts.put_back()] {
             assert!(!text.ends_with(['.', '。']), "{language:?}：{text}");
             seen.push(text);
         }
     }
-    assert_eq!(seen[..3], ["加入「開發」", "只能放檔案、捷徑或資料夾", "用「記事本」開啟"]);
-    assert_eq!(seen[3..6], ["Add to “開發”", "Only files, shortcuts, and folders", "Open with “記事本”"]);
+    assert_eq!(seen[..5], ["加入「開發」", "只能放檔案、捷徑或資料夾", "用「記事本」開啟", "移到這裡", "放回原位"]);
+    assert_eq!(seen[5..10], ["Add to “開發”", "Only files, shortcuts, and folders", "Open with “記事本”", "Move here", "Put back"]);
 }

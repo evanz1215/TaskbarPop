@@ -161,6 +161,19 @@ fn middle(window: HWND, item: &IUIAutomationElement) -> isize {
     (y << 16 | x) as isize
 }
 
+/// 按住 from 拖到 to，還沒放開；位置是滑鼠訊息的格式。
+fn drag(window: HWND, from: isize, to: isize) {
+    const LEFT_HELD: usize = 1;
+    post(window, WM_LBUTTONDOWN, LEFT_HELD, from);
+    post(window, WM_MOUSEMOVE, LEFT_HELD, to);
+}
+
+/// 設定檔裡第一個群組的項目名稱，照檔案的順序。
+fn saved_names(file: &Path) -> Vec<String> {
+    let group = taskbarpop_core::config::load(file).groups.into_iter().next().unwrap();
+    group.items.into_iter().map(|item| item.name).collect()
+}
+
 fn picture(window: HWND) -> Vec<u32> {
     unsafe {
         let mut area = RECT::default();
@@ -203,6 +216,7 @@ fn app(temp: &TempFolder, name: &str) -> (PathBuf, PathBuf) {
 
 const FAN: &str = "TaskbarPop.Fan";
 const MENU: &str = "#32768";
+const LABEL: &str = "TaskbarPop.DragLabel";
 
 #[test]
 fn resident_opens_and_closes_groups_and_launches_apps() {
@@ -254,6 +268,41 @@ fn resident_opens_and_closes_groups_and_launches_apps() {
         key(fan, pressed);
         until("焦點移動", || (focused(&items) == Some(expected)).then_some(()));
     }
+
+    // 拖圖示：按 Esc 與放在外面都不改，也不收合。
+    let groups = temp.file("groups.json");
+    let original = std::fs::read(&groups).unwrap();
+    let (first_at, last_at) = (middle(fan, &items[0]), middle(fan, &items[2]));
+    drag(fan, first_at, last_at);
+    desktop.wait_for(LABEL);
+    key(fan, VK_ESCAPE);
+    desktop.wait_until_gone(LABEL);
+    post(fan, WM_LBUTTONUP, 0, last_at);
+    drag(fan, first_at, last_at);
+    desktop.wait_for(LABEL);
+    const OUTSIDE: isize = 0xFC00_FC00;
+    post(fan, WM_LBUTTONUP, 0, OUTSIDE);
+    desktop.wait_until_gone(LABEL);
+    sleep(Duration::from_millis(300));
+    assert_eq!(desktop.visible_window(FAN), Some(fan), "沒有收合，也沒有換成新的視窗");
+    assert_eq!(std::fs::read(&groups).unwrap(), original);
+
+    // 放在別的位置：存成新的順序，群組留著；再拖回來就和原本一樣。
+    let mut fan = fan;
+    for (from, to, expected) in [(0, 2, ["乙", "丙", "甲"]), (2, 0, ["甲", "乙", "丙"])] {
+        let items = desktop.children(fan);
+        let (start, end) = (middle(fan, &items[from]), middle(fan, &items[to]));
+        drag(fan, start, end);
+        desktop.wait_for(LABEL);
+        post(fan, WM_LBUTTONUP, 0, end);
+        until("存成新的順序", || (saved_names(&groups) == expected).then_some(()));
+        fan = until("換成新的視窗", || desktop.visible_window(FAN).filter(|&window| window != fan));
+        until("說明消失", || desktop.visible_window(LABEL).is_none().then_some(()));
+        let names: Vec<String> = desktop.children(fan).iter().map(name).collect();
+        assert_eq!(names, expected);
+    }
+    assert!(!first_mark.exists() && !second_mark.exists(), "拖曳不會啟動 App");
+    let items = desktop.children(fan);
 
     // 右鍵選單：收到新的要求時會收起來。再點一次同一個群組是收合。
     let at = middle(fan, &items[1]);
