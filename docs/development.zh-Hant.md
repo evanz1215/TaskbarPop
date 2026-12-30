@@ -51,6 +51,7 @@ GitHub 也能打包：到 Actions 頁選「Package」，按「Run workflow」（
 `pwsh scripts\winget.ps1` 在 `artifacts\winget\<版本>` 產生 WinGet 要的三個檔案，再用 `winget validate` 檢查。它讀 `artifacts\TaskbarPop-Setup-<版本>.exe`，找不到或版本不符時就停止。
 
 - `-Version <x.y.z>` 指定版本，預設是 `Cargo.toml` 的 `version`。
+- 檔案用 1.28.0 版的格式。`winget validate` 不認得這個版本時，請先更新 WinGet。
 - `-Installer <檔案>` 改用別的資料夾裡的安裝檔，檔名仍然要是 `TaskbarPop-Setup-<版本>.exe`。
 
 它不會送審。上架檔裡有安裝檔的雜湊與下載網址，所以要等那一版發布之後，用發布的那個安裝檔產生，才能送審。

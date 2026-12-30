@@ -1365,6 +1365,20 @@ fn import_replaces_everything_after_a_backup_and_can_be_undone(cx: &mut TestAppC
     assert!(groups.iter().any(|text| text.contains("\"匯入後改的\"")), "{groups:?}");
 }
 
+// 要不要自己連線由每台電腦各自決定，匯入檔關不掉它。
+#[gpui_kit::test]
+fn automatic_updates_stay_on_whatever_the_file_says(cx: &mut TestAppContext) {
+    const ON: &str = r#"{"theme":"dark","autoUpdate":"on"}"#;
+    let mut test = Test::with(cx, Some(TWO_GROUPS), |bench| std::fs::write(&bench.files.settings, ON).unwrap());
+    test.import(backup(IMPORTED, r#","settings":{"theme":"light","autoUpdate":"off"}"#), false);
+    assert_eq!((test.settings().theme, test.settings().auto_update), (Theme::Light, AutoUpdate::On));
+    assert!(test.settings_text().contains("\"autoUpdate\": \"on\""), "{}", test.settings_text());
+    test.undo_last();
+    test.built();
+    assert_eq!((test.settings().theme, test.settings().auto_update), (Theme::Dark, AutoUpdate::On));
+    assert!(test.settings_text().contains("\"autoUpdate\": \"on\""), "{}", test.settings_text());
+}
+
 #[gpui_kit::test]
 fn import_with_the_same_groups_still_imports_the_settings(cx: &mut TestAppContext) {
     let mut test = Test::before_import(cx);

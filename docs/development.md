@@ -53,6 +53,7 @@ Installed copies only accept an update that is signed with the private key match
 `pwsh scripts\winget.ps1` creates the three files that WinGet needs in `artifacts\winget\<version>` and checks them with `winget validate`. It reads `artifacts\TaskbarPop-Setup-<version>.exe`, and stops if the installer is missing or has another version.
 
 - `-Version <x.y.z>` sets the version. The default is `version` in `Cargo.toml`.
+- The files use manifest version 1.28.0. If `winget validate` rejects that version, update WinGet.
 - `-Installer <file>` uses an installer in another folder. Its name must still be `TaskbarPop-Setup-<version>.exe`.
 
 The script doesn't submit anything. Submit the files only after that version is published, and create them from the installer you published, because they contain its hash and download link.
