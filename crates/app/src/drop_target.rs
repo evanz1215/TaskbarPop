@@ -142,17 +142,24 @@ impl DropTarget {
     }
 }
 
-/// effect 進來時是來源允許的，出去時是我們的回答；回傳回答。
-fn reply(effect: *mut DROPEFFECT, landing: Landing) -> DROPEFFECT {
-    let Some(effect) = (unsafe { effect.as_mut() }) else { return DROPEFFECT_NONE };
+/// effect 進來時是來源允許的，出去時是我們的回答；回傳回答與要給畫面看的結果。
+/// 來源不允許連結也不允許複製時放開沒有作用，畫面和不接受的內容相同。
+fn reply(effect: *mut DROPEFFECT, landing: Landing) -> (DROPEFFECT, Landing) {
+    let refused = Landing::Group(Offer::NoFiles);
+    let Some(effect) = (unsafe { effect.as_mut() }) else { return (DROPEFFECT_NONE, refused) };
+    let landing = if wanted(*effect).is_some() { landing } else { refused };
     *effect = answer(*effect, landing);
-    *effect
+    (*effect, landing)
+}
+
+/// 來源允許的裡面我們要的那一種。
+fn wanted(allowed: DROPEFFECT) -> Option<DROPEFFECT> {
+    [DROPEFFECT_LINK, DROPEFFECT_COPY].into_iter().find(|&effect| allowed.contains(effect))
 }
 
 /// 只回答連結或複製，永遠不回答搬移，來源才不會刪掉使用者的檔案。
 fn answer(allowed: DROPEFFECT, landing: Landing) -> DROPEFFECT {
-    let wanted = [DROPEFFECT_LINK, DROPEFFECT_COPY].into_iter().find(|&effect| allowed.contains(effect));
-    wanted.filter(|_| landing.is_accepted()).unwrap_or(DROPEFFECT_NONE)
+    wanted(allowed).filter(|_| landing.is_accepted()).unwrap_or(DROPEFFECT_NONE)
 }
 
 /// 只要有一個是捷徑、程式或資料夾就不算，整批都加入群組。
@@ -192,21 +199,20 @@ fn files(data: Option<&IDataObject>) -> Vec<String> {
 impl IDropTarget_Impl for DropTarget_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let over = self.over_with(&files(data.as_ref()), (at.x, at.y));
-        *self.over() = over;
-        let effect = reply(effect, over.landing);
+        let (effect, landing) = reply(effect, over.landing);
+        *self.over() = Over { landing, ..over };
         if let Some(images) = &self.images.0 {
             let _ = unsafe { images.DragEnter(HWND(self.window as *mut _), data.as_ref(), &POINT { x: at.x, y: at.y }, effect) };
         }
-        self.post(Drag::Entered { landing: over.landing, at: over.at });
+        self.post(Drag::Entered { landing, at: over.at });
         Ok(())
     }
 
     fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let before = *self.over();
         let now = (at.x, at.y);
-        let landing = self.landing(before.offer, before.documents, now);
+        let (effect, landing) = reply(effect, self.landing(before.offer, before.documents, now));
         *self.over() = Over { landing, at: now, ..before };
-        let effect = reply(effect, landing);
         if let Some(images) = &self.images.0 {
             let _ = unsafe { images.DragOver(&POINT { x: at.x, y: at.y }, effect) };
         }
@@ -228,9 +234,8 @@ impl IDropTarget_Impl for DropTarget_Impl {
 
     fn Drop(&self, data: Ref<IDataObject>, _keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let files = files(data.as_ref());
-        let landing = self.over_with(&files, (at.x, at.y)).landing;
+        let (effect, landing) = reply(effect, self.over_with(&files, (at.x, at.y)).landing);
         *self.over() = Over::NOTHING;
-        let effect = reply(effect, landing);
         if let Some(images) = &self.images.0 {
             let _ = unsafe { images.Drop(data.as_ref(), &POINT { x: at.x, y: at.y }, effect) };
         }
@@ -459,6 +464,34 @@ pub(crate) mod tests {
                 assert_eq!(drags(&events), expected.map(|drag| (7, drag)), "{names:?} {offer:?}");
             }
         }
+    }
+
+    #[test]
+    fn source_that_only_moves_is_shown_as_not_accepted() {
+        let _ole = Ole::enter();
+        let folder = TempFolder::new();
+        let files = create(&folder, &["甲.png"]);
+        let (sender, events) = channel();
+        let target = target(HWND(7 as _), &[], spots(), Poster::new(sender, HWND::default()), None);
+        let (keys, data, mut effects) = (MODIFIERKEYS_FLAGS(1), data(&files), [DROPEFFECT_MOVE; 5]);
+        let (blank, app) = (POINTL { x: 25, y: 60 }, POINTL { x: 75, y: 0 });
+        unsafe {
+            target.DragEnter(&data, keys, blank, &mut effects[0]).unwrap();
+            // 滑鼠沒有動，結果也沒變，不用再通知。
+            target.DragOver(keys, blank, &mut effects[1]).unwrap();
+            target.DragOver(keys, app, &mut effects[2]).unwrap();
+            target.Drop(&data, keys, app, &mut effects[3]).unwrap();
+            target.Drop(&data, keys, blank, &mut effects[4]).unwrap();
+        }
+        assert_eq!(effects, [DROPEFFECT_NONE; 5]);
+        let landing = Landing::Group(Offer::NoFiles);
+        let expected = [
+            Drag::Entered { landing, at: (25, 60) },
+            Drag::Moved { landing, at: (75, 0) },
+            Drag::Dropped { landing, files: Vec::new() },
+            Drag::Dropped { landing, files: Vec::new() },
+        ];
+        assert_eq!(drags(&events), expected.map(|drag| (7, drag)));
     }
 
     #[test]

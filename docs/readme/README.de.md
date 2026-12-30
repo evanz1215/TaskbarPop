@@ -168,22 +168,22 @@ Gemessen mit Version 2.0.0 nach 13 Stunden im Hintergrund, unter Windows 11 26H2
 
 ## Vergleich mit anderen Tools
 
-Laut der offiziellen Seite des jeweiligen Tools, abgerufen am 30. Dezember 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) und [Start11](https://www.stardock.com/products/start11/). „Nicht erwähnt“ heißt, dass die Seite dazu nichts sagt, nicht, dass die Funktion fehlt.
+Laut der offiziellen Seite des jeweiligen Tools, bei Taskbar Groups zusätzlich laut den Versionshinweisen, abgerufen am 30. Dezember 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) und [Start11](https://www.stardock.com/products/start11/). „Nicht erwähnt“ heißt, dass diese Quellen dazu nichts sagen, nicht, dass die Funktion fehlt.
 
 | Merkmal | TaskbarPop | Taskbar Groups | Stacky | Start11 |
 |---|---|---|---|---|
 | Preis und Lizenz | Kostenlos, MIT | Kostenlos, MIT | Kostenlos, Apache-2.0 | Kostenpflichtig, kommerziell |
-| Stand der Versionen | [Neueste Version](../../../../releases/latest) | Neueste ist v0.2.0.0, eine Vorabversion | Wird nicht mehr gepflegt | Nicht erwähnt |
+| Stand der Versionen | [Neueste Version](../../../../releases/latest) | Neueste ist v0.2.0.0, eine Vorabversion | Wird nicht mehr gepflegt | Neueste ist v3 |
 | Windows-Versionen | 11 und 10 (22H2), 64 Bit | Nicht erwähnt | Nicht erwähnt | 11 und 10 |
-| Funktionsweise | Gruppensymbole in der Windows-Taskleiste öffnen sich als Bogen oder Raster | Nicht erwähnt | Ein Ordner mit Verknüpfungen wird zu einem Menü in der Taskleiste | Ersetzt die Taskleiste; Alt + Ziehen gruppiert ausgeführte Apps |
-| Inhalt einer Gruppe | Bis zu 12 Apps, Dateien, Ordner, Verknüpfungen und Websites | Apps, Ordner, .lnk-Verknüpfungen und Steam-Spiele | Verknüpfungen | Ausgeführte Apps |
+| Funktionsweise | Gruppensymbole in der Windows-Taskleiste öffnen sich als Bogen oder Raster | Eine an die Taskleiste angeheftete Verknüpfung öffnet eine Gruppe | Ein Ordner mit Verknüpfungen wird zu einem Menü in der Taskleiste | Ersetzt das Startmenü und passt die Taskleiste an; Alt + Ziehen gruppiert Apps in der Taskleiste |
+| Inhalt einer Gruppe | Bis zu 12 Apps, Dateien, Ordner, Verknüpfungen und Websites | Apps, Ordner, .lnk-Verknüpfungen und Steam-Spiele | Verknüpfungen | Apps in der Taskleiste; eine angeheftete Gruppe kann mehrere Apps mit einem Klick starten |
 | Tastenkombination zum Öffnen einer Gruppe | Ja | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
 | Tasten in einer geöffneten Gruppe | Pfeiltasten und Eingabetaste; keine Zifferntasten, kein gleichzeitiges Öffnen aller Apps | 1–0 öffnen Elemente, Strg+Eingabe öffnet alle | Nicht erwähnt | Nicht erwähnt |
 | Zu einem bereits geöffneten Fenster wechseln | Ja | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
 | Eigene Symbole | PNG, JPG, BMP, ICO oder das Symbol eines Programms oder einer Verknüpfung | PNG, JPG, ICO, EXE, LNK | Nicht erwähnt | Nicht erwähnt |
 | Automatische Updates | Ja, abschaltbar | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
 | Sprachen der Oberfläche | 9 | Nicht erwähnt | Nicht erwähnt | 9 |
-| Position der Taskleiste | Nur am unteren Bildschirmrand | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
+| Position der Taskleiste | Nur am unteren Bildschirmrand | Auch vertikal und oben | Nicht erwähnt | Auch vertikal |
 | Digital signiertes Installationsprogramm | Noch nicht | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
 
 ## Datenschutz und Verbindungen

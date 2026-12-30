@@ -168,22 +168,22 @@ Get-StartApps code
 
 ## 和其他工具比較
 
-資料來自各工具的官方頁面，查詢日期是 2026 年 12 月 30 日：[Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups)、[Stacky](https://github.com/pawelt/stacky)、[Start11](https://www.stardock.com/products/start11/)。「未提到」是指那個頁面沒有寫，不代表沒有這個功能。
+資料來自各工具的官方頁面，Taskbar Groups 另外查了發行說明，查詢日期是 2026 年 12 月 30 日：[Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups)、[Stacky](https://github.com/pawelt/stacky)、[Start11](https://www.stardock.com/products/start11/)。「未提到」是指這些資料沒有寫，不代表沒有這個功能。
 
 | 項目 | TaskbarPop | Taskbar Groups | Stacky | Start11 |
 |---|---|---|---|---|
 | 價格與授權 | 免費，MIT | 免費，MIT | 免費，Apache-2.0 | 付費商業軟體 |
-| 版本狀態 | [最新版本](../../../../releases/latest) | 最新是 v0.2.0.0 預先發行版 | 不再維護 | 未提到 |
+| 版本狀態 | [最新版本](../../../../releases/latest) | 最新是 v0.2.0.0 預先發行版 | 不再維護 | 最新是 v3 |
 | Windows 版本 | 11 與 10（22H2），64 位元 | 未提到 | 未提到 | 11 與 10 |
-| 做法 | Windows 工作列上的群組圖示，展開成弧形或格狀 | 未提到 | 放捷徑的資料夾變成工作列上的選單 | 取代工作列；用 Alt 加拖曳把執行中的 App 分成一組 |
-| 群組可以放什麼 | 最多 12 個 App、檔案、資料夾、捷徑或網站 | App、資料夾、.lnk 捷徑、Steam 遊戲 | 捷徑 | 執行中的 App |
+| 做法 | Windows 工作列上的群組圖示，展開成弧形或格狀 | 釘選在工作列上的捷徑可以展開群組 | 放捷徑的資料夾變成工作列上的選單 | 取代開始功能表，並自訂工作列；用 Alt 加拖曳把工作列上的 App 分成一組 |
+| 群組可以放什麼 | 最多 12 個 App、檔案、資料夾、捷徑或網站 | App、資料夾、.lnk 捷徑、Steam 遊戲 | 捷徑 | 工作列上的 App；釘選的群組按一下就能啟動多個 App |
 | 用快捷鍵展開群組 | 有 | 未提到 | 未提到 | 未提到 |
 | 展開後的按鍵 | 方向鍵與 Enter；沒有數字鍵，也不能一次全部開啟 | 數字鍵 1–0 開啟項目，Ctrl+Enter 全部開啟 | 未提到 | 未提到 |
 | 切換到已經開著的視窗 | 有 | 未提到 | 未提到 | 未提到 |
 | 自訂圖示 | PNG、JPG、BMP、ICO，或程式與捷徑的圖示 | PNG、JPG、ICO、EXE、LNK | 未提到 | 未提到 |
 | 自動更新 | 有，可以關掉 | 未提到 | 未提到 | 未提到 |
 | 介面語言 | 9 種 | 未提到 | 未提到 | 9 種 |
-| 工作列的位置 | 只支援螢幕底部 | 未提到 | 未提到 | 未提到 |
+| 工作列的位置 | 只支援螢幕底部 | 也支援垂直與頂端 | 未提到 | 也支援垂直 |
 | 安裝檔的數位簽章 | 尚未簽章 | 未提到 | 未提到 | 未提到 |
 
 ## 隱私與連線

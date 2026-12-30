@@ -168,22 +168,22 @@ Medido com a versão 2.0.0 após 13 horas em segundo plano, no Windows 11 26H2 (
 
 ## Comparação com outras ferramentas
 
-Segundo a página oficial de cada ferramenta, consultada em 30 de dezembro de 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) e [Start11](https://www.stardock.com/products/start11/). “Não mencionado” significa que a página não informa, não que o recurso não exista.
+Segundo a página oficial de cada ferramenta e, no caso do Taskbar Groups, também as notas de versão, consultadas em 30 de dezembro de 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) e [Start11](https://www.stardock.com/products/start11/). “Não mencionado” significa que essas fontes não informam, não que o recurso não exista.
 
 | Recurso | TaskbarPop | Taskbar Groups | Stacky | Start11 |
 |---|---|---|---|---|
 | Preço e licença | Grátis, MIT | Grátis, MIT | Grátis, Apache-2.0 | Pago, comercial |
-| Situação das versões | [Versão mais recente](../../../../releases/latest) | A mais recente é a v0.2.0.0, um pré-lançamento | Não é mais mantido | Não mencionado |
+| Situação das versões | [Versão mais recente](../../../../releases/latest) | A mais recente é a v0.2.0.0, um pré-lançamento | Não é mais mantido | A mais recente é a v3 |
 | Versões do Windows | 11 e 10 (22H2), 64 bits | Não mencionado | Não mencionado | 11 e 10 |
-| Como funciona | Ícones de grupo na barra de tarefas do Windows que abrem em arco ou grade | Não mencionado | Uma pasta de atalhos vira um menu na barra de tarefas | Substitui a barra de tarefas; Alt + arrastar agrupa aplicativos em execução |
-| O que cabe em um grupo | Até 12 aplicativos, arquivos, pastas, atalhos e sites | Aplicativos, pastas, atalhos .lnk e jogos do Steam | Atalhos | Aplicativos em execução |
+| Como funciona | Ícones de grupo na barra de tarefas do Windows que abrem em arco ou grade | Um atalho fixado na barra de tarefas abre um grupo | Uma pasta de atalhos vira um menu na barra de tarefas | Substitui o menu Iniciar e personaliza a barra de tarefas; Alt + arrastar agrupa aplicativos da barra de tarefas |
+| O que cabe em um grupo | Até 12 aplicativos, arquivos, pastas, atalhos e sites | Aplicativos, pastas, atalhos .lnk e jogos do Steam | Atalhos | Aplicativos da barra de tarefas; um grupo fixado pode iniciar vários aplicativos com um clique |
 | Tecla de atalho para abrir um grupo | Sim | Não mencionado | Não mencionado | Não mencionado |
 | Teclas em um grupo aberto | Setas e Enter; sem teclas numéricas nem opção de abrir tudo de uma vez | 1–0 abrem itens, Ctrl+Enter abre todos | Não mencionado | Não mencionado |
 | Alternar para uma janela já aberta | Sim | Não mencionado | Não mencionado | Não mencionado |
 | Ícones personalizados | PNG, JPG, BMP, ICO ou o ícone de um programa ou atalho | PNG, JPG, ICO, EXE, LNK | Não mencionado | Não mencionado |
 | Atualizações automáticas | Sim, podem ser desativadas | Não mencionado | Não mencionado | Não mencionado |
 | Idiomas da interface | 9 | Não mencionado | Não mencionado | 9 |
-| Posição da barra de tarefas | Só na parte inferior da tela | Não mencionado | Não mencionado | Não mencionado |
+| Posição da barra de tarefas | Só na parte inferior da tela | Também vertical e na parte superior | Não mencionado | Também vertical |
 | Instalador com assinatura digital | Ainda não | Não mencionado | Não mencionado | Não mencionado |
 
 ## Privacidade e conexões

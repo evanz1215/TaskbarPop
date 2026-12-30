@@ -168,22 +168,22 @@ Medido con la versión 2.0.0 tras 13 horas en segundo plano, en Windows 11 26H2 
 
 ## Comparación con otras herramientas
 
-Según la página oficial de cada herramienta, consultada el 30 de diciembre de 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) y [Start11](https://www.stardock.com/products/start11/). “No se menciona” significa que esa página no lo dice, no que la función no exista.
+Según la página oficial de cada herramienta y, en el caso de Taskbar Groups, también las notas de versión, consultadas el 30 de diciembre de 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) y [Start11](https://www.stardock.com/products/start11/). “No se menciona” significa que esas fuentes no lo dicen, no que la función no exista.
 
 | Característica | TaskbarPop | Taskbar Groups | Stacky | Start11 |
 |---|---|---|---|---|
 | Precio y licencia | Gratis, MIT | Gratis, MIT | Gratis, Apache-2.0 | De pago, comercial |
-| Estado de las versiones | [Última versión](../../../../releases/latest) | La última es v0.2.0.0, una versión preliminar | Ya no se mantiene | No se menciona |
+| Estado de las versiones | [Última versión](../../../../releases/latest) | La última es v0.2.0.0, una versión preliminar | Ya no se mantiene | La última es v3 |
 | Versiones de Windows | 11 y 10 (22H2), 64 bits | No se menciona | No se menciona | 11 y 10 |
-| Cómo funciona | Iconos de grupo en la barra de tareas de Windows que se abren en arco o cuadrícula | No se menciona | Una carpeta de accesos directos se convierte en un menú de la barra de tareas | Sustituye la barra de tareas; Alt + arrastrar agrupa aplicaciones en ejecución |
-| Qué admite un grupo | Hasta 12 aplicaciones, archivos, carpetas, accesos directos y sitios web | Aplicaciones, carpetas, accesos directos .lnk y juegos de Steam | Accesos directos | Aplicaciones en ejecución |
+| Cómo funciona | Iconos de grupo en la barra de tareas de Windows que se abren en arco o cuadrícula | Un acceso directo anclado a la barra de tareas abre un grupo | Una carpeta de accesos directos se convierte en un menú de la barra de tareas | Sustituye el menú Inicio y personaliza la barra de tareas; Alt + arrastrar agrupa aplicaciones de la barra de tareas |
+| Qué admite un grupo | Hasta 12 aplicaciones, archivos, carpetas, accesos directos y sitios web | Aplicaciones, carpetas, accesos directos .lnk y juegos de Steam | Accesos directos | Aplicaciones de la barra de tareas; un grupo anclado puede iniciar varias aplicaciones con un clic |
 | Atajo de teclado para abrir un grupo | Sí | No se menciona | No se menciona | No se menciona |
 | Teclas en un grupo abierto | Flechas y Entrar; sin teclas numéricas ni opción de abrir todo a la vez | 1–0 abren elementos, Ctrl+Entrar abre todos | No se menciona | No se menciona |
 | Cambiar a una ventana ya abierta | Sí | No se menciona | No se menciona | No se menciona |
 | Iconos personalizados | PNG, JPG, BMP, ICO o el icono de un programa o acceso directo | PNG, JPG, ICO, EXE, LNK | No se menciona | No se menciona |
 | Actualizaciones automáticas | Sí, se pueden desactivar | No se menciona | No se menciona | No se menciona |
 | Idiomas de la interfaz | 9 | No se menciona | No se menciona | 9 |
-| Posición de la barra de tareas | Solo en la parte inferior de la pantalla | No se menciona | No se menciona | No se menciona |
+| Posición de la barra de tareas | Solo en la parte inferior de la pantalla | También vertical y superior | No se menciona | También vertical |
 | Instalador con firma digital | Todavía no | No se menciona | No se menciona | No se menciona |
 
 ## Privacidad y conexiones

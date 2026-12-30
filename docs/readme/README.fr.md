@@ -168,22 +168,22 @@ Mesuré avec la version 2.0.0 après 13 heures en arrière-plan, sous Windows 11
 
 ## Comparaison avec d’autres outils
 
-D’après la page officielle de chaque outil, consultée le 30 décembre 2026 : [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) et [Start11](https://www.stardock.com/products/start11/). « Non mentionné » signifie que la page n’en parle pas, pas que la fonction n’existe pas.
+D’après la page officielle de chaque outil et, pour Taskbar Groups, également les notes de version, consultées le 30 décembre 2026 : [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) et [Start11](https://www.stardock.com/products/start11/). « Non mentionné » signifie que ces sources n’en parlent pas, pas que la fonction n’existe pas.
 
 | Caractéristique | TaskbarPop | Taskbar Groups | Stacky | Start11 |
 |---|---|---|---|---|
 | Prix et licence | Gratuit, MIT | Gratuit, MIT | Gratuit, Apache-2.0 | Payant, commercial |
-| État des versions | [Dernière version](../../../../releases/latest) | La dernière est la v0.2.0.0, une préversion | N’est plus maintenu | Non mentionné |
+| État des versions | [Dernière version](../../../../releases/latest) | La dernière est la v0.2.0.0, une préversion | N’est plus maintenu | La dernière est la v3 |
 | Versions de Windows | 11 et 10 (22H2), 64 bits | Non mentionné | Non mentionné | 11 et 10 |
-| Fonctionnement | Des icônes de groupe dans la barre des tâches de Windows s’ouvrent en arc ou en grille | Non mentionné | Un dossier de raccourcis devient un menu dans la barre des tâches | Remplace la barre des tâches ; Alt + glisser regroupe des applications en cours d’exécution |
-| Contenu d’un groupe | Jusqu’à 12 applications, fichiers, dossiers, raccourcis et sites web | Applications, dossiers, raccourcis .lnk et jeux Steam | Raccourcis | Applications en cours d’exécution |
+| Fonctionnement | Des icônes de groupe dans la barre des tâches de Windows s’ouvrent en arc ou en grille | Un raccourci épinglé à la barre des tâches ouvre un groupe | Un dossier de raccourcis devient un menu dans la barre des tâches | Remplace le menu Démarrer et personnalise la barre des tâches ; Alt + glisser regroupe des applications de la barre des tâches |
+| Contenu d’un groupe | Jusqu’à 12 applications, fichiers, dossiers, raccourcis et sites web | Applications, dossiers, raccourcis .lnk et jeux Steam | Raccourcis | Applications de la barre des tâches ; un groupe épinglé peut lancer plusieurs applications en un clic |
 | Raccourci clavier pour ouvrir un groupe | Oui | Non mentionné | Non mentionné | Non mentionné |
 | Touches dans un groupe ouvert | Flèches et Entrée ; pas de touches numériques, pas d’ouverture de tout à la fois | 1–0 ouvrent les éléments, Ctrl+Entrée ouvre tout | Non mentionné | Non mentionné |
 | Basculer vers une fenêtre déjà ouverte | Oui | Non mentionné | Non mentionné | Non mentionné |
 | Icônes personnalisées | PNG, JPG, BMP, ICO, ou l’icône d’un programme ou d’un raccourci | PNG, JPG, ICO, EXE, LNK | Non mentionné | Non mentionné |
 | Mises à jour automatiques | Oui, désactivables | Non mentionné | Non mentionné | Non mentionné |
 | Langues de l’interface | 9 | Non mentionné | Non mentionné | 9 |
-| Position de la barre des tâches | En bas de l’écran uniquement | Non mentionné | Non mentionné | Non mentionné |
+| Position de la barre des tâches | En bas de l’écran uniquement | Également verticale et en haut | Non mentionné | Également verticale |
 | Programme d’installation signé numériquement | Pas encore | Non mentionné | Non mentionné | Non mentionné |
 
 ## Confidentialité et connexions

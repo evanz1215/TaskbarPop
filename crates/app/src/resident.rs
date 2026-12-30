@@ -423,11 +423,8 @@ impl Resident {
                     self.when_idle();
                 }
             }
-            Event::IconsLoaded { number, icons } => {
-                if let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == number) {
-                    fan.fan.set_icons(&icons);
-                    fan.redraw();
-                }
+            Event::IconsLoaded(icons) => {
+                show_icons(&mut self.fans, &icons);
                 self.lookup.icons.extend(icons);
             }
             Event::Launched(message) => {
@@ -776,7 +773,7 @@ impl Resident {
         self.search(plan, None, move |plan, search| Event::Searched { number, plan, search });
         let (missing, poster) = (self.lookup.missing_icons(items.iter()), self.poster.clone());
         if !missing.is_empty() {
-            std::thread::spawn(move || poster.post(Event::IconsLoaded { number, icons: load_icons(&missing, None) }));
+            std::thread::spawn(move || poster.post(Event::IconsLoaded(load_icons(&missing, None))));
         }
     }
 
@@ -968,6 +965,15 @@ fn is_showing(fan: &FanWindow, group: &str) -> bool {
     !fan.fan.is_closing() && fan.fan.group.id == group
 }
 
+/// 換上載入好的圖示；載入途中可能又換過內容，所以看視窗裡有沒有這些項目，不看編號。
+fn show_icons(fans: &mut [FanWindow], icons: &Icons) {
+    let has_any = |fan: &&mut FanWindow| fan.fan.group.items.iter().any(|item| icons.iter().any(|(of, _)| of == item));
+    for fan in fans.iter_mut().filter(has_any) {
+        fan.fan.set_icons(icons);
+        fan.redraw();
+    }
+}
+
 fn close_menu() {
     if MENU_OPEN.get() {
         let _ = unsafe { EndMenu() };
@@ -990,6 +996,58 @@ fn load_icons(items: &[Item], stop: Option<&AtomicBool>) -> Icons {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taskbarpop_core::settings::Settings;
+    use taskbarpop_pop::frame::Screen;
+    use taskbarpop_pop::raster::Bitmap;
+    use taskbarpop_pop::theme::Theme;
+    use taskbarpop_pop::view::Icon;
+    use taskbarpop_shell::com::Ole;
+
+    unsafe extern "system" fn plain_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }
+
+    fn icon() -> Arc<Icon> {
+        Arc::new(Icon { image: Bitmap::new(96, 96), pale: false })
+    }
+
+    fn group(names: &[&str]) -> Group {
+        let items = names.iter().map(|name| Item::app(name, name)).collect();
+        Group { id: "dev".into(), name: "開發".into(), items, icon: None }
+    }
+
+    /// 只建立、不顯示。
+    fn window(number: u64, group: Group, icons: Vec<Arc<Icon>>) -> FanWindow {
+        let class = WNDCLASSW { lpfnWndProc: Some(plain_procedure), lpszClassName: fan_window::CLASS, ..Default::default() };
+        // 已經註冊過時會失敗，沿用就好。
+        unsafe { RegisterClassW(&class) };
+        let bounds = Rect { left: 0.0, top: 0.0, right: 2560.0, bottom: 1440.0 };
+        let anchor = Anchor::from_screen(Screen { bounds, work: Rect { bottom: 1392.0, ..bounds }, scale: 1.0, refresh_ms: 8.33 });
+        let settings = Settings::default();
+        let frame = Frame::compute(settings.layout, group.items.len(), &anchor);
+        let fan = Fan::new(group, icons, settings, Theme { light: false, accent: 0xFF0067C0 }, frame, false);
+        FanWindow::new(number, fan, anchor, poster(), 0.0, 0.0, None).unwrap()
+    }
+
+    fn poster() -> Poster {
+        Poster::new(channel().0, HWND::default())
+    }
+
+    #[test]
+    fn icons_loaded_after_the_group_changed_again_are_still_shown() {
+        let _ole = Ole::enter();
+        let (first, other, loaded) = (icon(), icon(), icon());
+        let old = window(1, group(&["甲"]), vec![first.clone()]);
+        // 拖入乙之後開始載入它的圖示，載入完成前又排序了一次。
+        let added = old.replaced(2, group(&["甲", "乙"]), poster()).unwrap();
+        let sorted = added.reordered(3, group(&["乙", "甲"]), 1, 0, poster()).unwrap();
+        assert!(!Arc::ptr_eq(sorted.fan.icon(0), &loaded));
+        let mut fans = [window(4, group(&["丙"]), vec![other.clone()]), sorted];
+        show_icons(&mut fans, &vec![(Item::app("乙", "乙"), loaded.clone())]);
+        assert!(Arc::ptr_eq(fans[1].fan.icon(0), &loaded), "乙要換上載入好的圖示");
+        assert!(Arc::ptr_eq(fans[1].fan.icon(1), &first));
+        assert!(Arc::ptr_eq(fans[0].fan.icon(0), &other));
+    }
 
     /// 回傳要啟動的項目，以及試著切換到哪些視窗。
     fn after(action: Action, switched: bool) -> (Option<Item>, Vec<isize>) {

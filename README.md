@@ -168,22 +168,22 @@ Measured with version 2.0.0 after 13 hours in the background, on Windows 11 26H2
 
 ## Compared with other tools
 
-From each tool's official page, checked on December 30, 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) and [Start11](https://www.stardock.com/products/start11/). “Not mentioned” means that page doesn't say, not that the feature is missing.
+From each tool's official page, plus the release notes of Taskbar Groups, checked on December 30, 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) and [Start11](https://www.stardock.com/products/start11/). “Not mentioned” means those sources don't say, not that the feature is missing.
 
 | Feature | TaskbarPop | Taskbar Groups | Stacky | Start11 |
 |---|---|---|---|---|
 | Price and license | Free, MIT | Free, MIT | Free, Apache-2.0 | Paid, commercial |
-| Release status | [Latest release](../../releases/latest) | Latest is v0.2.0.0, a pre-release | No longer maintained | Not mentioned |
+| Release status | [Latest release](../../releases/latest) | Latest is v0.2.0.0, a pre-release | No longer maintained | Latest is v3 |
 | Windows versions | 11 and 10 (22H2), 64-bit | Not mentioned | Not mentioned | 11 and 10 |
-| How it works | Group icons on the Windows taskbar open in an arc or a grid | Not mentioned | A folder of shortcuts becomes a menu on the taskbar | Replaces the taskbar; Alt + drag groups running apps |
-| What a group can hold | Up to 12 apps, files, folders, shortcuts and websites | Apps, folders, .lnk shortcuts and Steam games | Shortcuts | Running apps |
+| How it works | Group icons on the Windows taskbar open in an arc or a grid | A shortcut pinned to the taskbar opens a group | A folder of shortcuts becomes a menu on the taskbar | Replaces the Start menu and customizes the taskbar; Alt + drag groups taskbar apps |
+| What a group can hold | Up to 12 apps, files, folders, shortcuts and websites | Apps, folders, .lnk shortcuts and Steam games | Shortcuts | Taskbar apps; a pinned group can launch several apps with one click |
 | Hotkey to open a group | Yes | Not mentioned | Not mentioned | Not mentioned |
 | Keys in an open group | Arrow keys and Enter; no number keys, no way to open all at once | 1–0 open items, Ctrl+Enter opens all | Not mentioned | Not mentioned |
 | Switch to a window that's already open | Yes | Not mentioned | Not mentioned | Not mentioned |
 | Custom icons | PNG, JPG, BMP, ICO, or the icon of a program or shortcut | PNG, JPG, ICO, EXE, LNK | Not mentioned | Not mentioned |
 | Automatic updates | Yes, can be turned off | Not mentioned | Not mentioned | Not mentioned |
 | Interface languages | 9 | Not mentioned | Not mentioned | 9 |
-| Taskbar position | Bottom of the screen only | Not mentioned | Not mentioned | Not mentioned |
+| Taskbar position | Bottom of the screen only | Also vertical and top | Not mentioned | Also vertical |
 | Digitally signed installer | No, not yet | Not mentioned | Not mentioned | Not mentioned |
 
 ## Privacy and connections
