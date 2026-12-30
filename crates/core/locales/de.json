@@ -205,6 +205,8 @@
   "openNewWindowHint": "Umschalt + Klick: neues Fenster",
   "dropIntoGroup": "Zu „{group}“ hinzufügen",
   "onlyFiles": "Nur Dateien, Verknüpfungen und Ordner",
+  "openWith": "Mit „{app}“ öffnen",
+  "tooManyFiles": "Zu viele Dateien auf einmal. Öffnen Sie sie nach und nach.",
   "runAsAdmin": "Als Administrator ausführen",
   "alwaysRunAsAdmin": "Immer als Administrator ausführen",
   "settingsCommand": "Einstellungen…",

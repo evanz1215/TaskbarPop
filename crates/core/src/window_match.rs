@@ -1,5 +1,7 @@
 //! 視窗屬於哪個 App、要切換到哪一個。規則寫在這裡，實際的視窗由執行檔那邊列出。
 
+use std::path::Path;
+
 use crate::json::same_text;
 
 /// Windows 隱藏的視窗：在別的虛擬桌面，或 App 已經關掉。
@@ -39,6 +41,32 @@ pub struct AppIdentity {
     /// 這次沒查到，例如網路上的捷徑暫時連不上，之後要再查。
     pub not_found: bool,
     pub can_run_as_admin: bool,
+    /// 從商店安裝的 App，包括包成商店 App 的桌面程式。
+    pub is_store_app: bool,
+}
+
+/// 怎麼把檔案交給 App 開啟。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opener {
+    /// 執行檔的完整路徑，檔案的路徑當參數。
+    Program(String),
+    /// 商店 App 的識別碼。
+    Store(String),
+}
+
+impl AppIdentity {
+    /// 不是 App 的（文件、資料夾、網址、帶參數的捷徑、.msc 之類）是 None；還沒查到的也是。
+    pub fn opener(&self) -> Option<Opener> {
+        if self.is_store_app {
+            return self.id.clone().map(Opener::Store);
+        }
+        // 網址的結尾也可能是 .exe，但不是完整路徑。
+        let is_program = |target: &&String| {
+            let path = Path::new(target);
+            path.is_absolute() && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+        };
+        self.target.as_ref().filter(|_| !self.has_arguments).filter(is_program).cloned().map(Opener::Program)
+    }
 }
 
 /// 決定視窗會不會出現在工作列上的條件。
@@ -128,6 +156,30 @@ mod tests {
         }
         let by_path = AppIdentity { is_path: true, ..app(None, Some(r"D:\P\PTTStar.exe")) };
         assert!(owns(&by_path, Some("PTTStar.AppID.NoVersion"), Some(r"d:\p\pttstar.EXE")));
+    }
+
+    #[test]
+    fn only_programs_without_arguments_and_store_apps_open_files() {
+        const EXE: &str = r"C:\P\App.EXE";
+        let program = || Some(Opener::Program(EXE.into()));
+        let store = |target: Option<&str>| AppIdentity { is_store_app: true, ..app(Some("Store!App"), target) };
+        for (identity, expected) in [
+            (AppIdentity { is_path: true, ..app(None, Some(EXE)) }, program()),
+            (app(Some("App"), Some(EXE)), program()),
+            (AppIdentity { has_arguments: true, ..app(Some("App"), Some(EXE)) }, None),
+            // 有沒有執行檔路徑都用商店的方式開。
+            (store(None), Some(Opener::Store("Store!App".into()))),
+            (store(Some(EXE)), Some(Opener::Store("Store!App".into()))),
+            (app(Some("App"), None), None),
+            (app(Some("App"), Some(r"C:\W\services.msc")), None),
+            (app(Some("App"), Some(r"C:\W\a.bat")), None),
+            (app(Some("App"), Some(r"C:\W\a.chm")), None),
+            (app(Some("App"), Some("https://example.com/a.exe")), None),
+            (AppIdentity { not_found: true, ..app(Some("App"), None) }, None),
+            (AppIdentity::default(), None),
+        ] {
+            assert_eq!(identity.opener(), expected, "{identity:?}");
+        }
     }
 
     #[test]

@@ -92,7 +92,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 - 語氣：简体中文不用「您」；日本語句子用です・ます，按鈕與標題用名詞或動詞原形；한국어句子用 합니다 體；Español 用 tú 的命令式；Português 用 você 的命令式；Français 用 vous，按鈕用原形動詞；Deutsch 句子用 Sie，按鈕用原形動詞。
 - 數量：西、葡、法、德的 1 用單數（aplicación、aplicativo、application、App），其他數字用複數；法文的 0 也用單數。中、日、韓不分。相關的動詞與形容詞也要一致。
 - 提到別的按鈕時，要和那個按鈕的文字完全相同（例如 AppNotFound 裡的 BrowseFiles、EmptyGroupHint 裡的 AddApps、NoGroups 裡的 NewGroup、NoGroupsInstalled 裡的 SettingsTitle、ShowDotsHint 裡的 SwitchToOpenWindows）。
-- 拖曳時游標旁的說明是一句短語，寫「放開會怎樣」，結尾不加句號，名稱照各語言的引號：DropIntoGroup 是「加入「{group}」」（en：Add to “{group}”），動詞和 DropToAdd 相同（zh-Hans 添加、ja 追加、ko 추가、es Agregar、pt-BR Adicionar、fr Ajouter、de hinzufügen）。放不進去時說原因：OnlyFiles、GroupIsFull、AlreadyInGroup，後兩句和群組頁共用。
+- 拖曳時游標旁的說明是一句短語，寫「放開會怎樣」，結尾不加句號，名稱照各語言的引號：DropIntoGroup 是「加入「{group}」」（en：Add to “{group}”），動詞和 DropToAdd 相同（zh-Hans 添加、ja 追加、ko 추가、es Agregar、pt-BR Adicionar、fr Ajouter、de hinzufügen）。放不進去時說原因：OnlyFiles、GroupIsFull、AlreadyInGroup，後兩句和群組頁共用。放在 App 圖示上是 OpenWith「用「{app}」開啟」（en：Open with “{app}”），用各語言的 Windows「開啟檔案」的說法（zh-Hans 用…打开、ja で開く、ko 앱으로 열기、es Abrir con、pt-BR Abrir com、fr Ouvrir avec、de Mit … öffnen）。檔案太多時的 TooManyFiles 是完整的句子，接在 CannotOpen 的 {reason}，要有句號。
 - groups.json、appId、path、id、UTF-8、\\u、TaskbarPop、Windows 不翻譯。Shift 鍵照當地鍵盤的寫法：Español 用 Mayús、Français 用 Maj、Deutsch 用 Umschalt，其他用 Shift。Deutsch 說明文字裡的 id 寫成 ID。
 - 說明群組 id 的規則時，西、葡、法、德要寫明不含重音字母（a-z）。
 - English：引號用 “ ”，省略號用 …，數量 1 用單數（`1 app`、`1 app wasn’t added`），Windows 的指令名稱用 Pin to taskbar、Unpin from taskbar。CannotOpenShortcutsFolder 裡的捷徑資料夾不加引號：Couldn’t open the shortcuts folder。

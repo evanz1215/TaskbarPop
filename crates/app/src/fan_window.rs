@@ -7,6 +7,7 @@ use taskbarpop_core::dropped::Offer;
 use taskbarpop_core::layout::{MAX_ITEMS, Rect};
 use taskbarpop_core::settings::CollapseOnLeave;
 use taskbarpop_core::texts::Texts;
+use taskbarpop_core::window_match::Opener;
 use taskbarpop_pop::fan::{Action, Fan, Phase};
 use taskbarpop_pop::frame::{Anchor, Frame};
 use taskbarpop_pop::raster::Canvas;
@@ -22,7 +23,7 @@ use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::automation::{self, Automation};
 use crate::drag_label::Said;
-use crate::drop_target::{Drag, Registration};
+use crate::drop_target::{Drag, Landing, Registration, Spot, Spots};
 use crate::events::Poster;
 use crate::frame_trace::{self, FrameTrace};
 use crate::leave_watch::LeaveWatch;
@@ -101,6 +102,8 @@ pub enum Outcome {
     Menu { index: usize, x: i32, y: i32 },
     /// 把這些檔案加到群組最後面。
     Add(Vec<String>),
+    /// 用這個 App 開啟這些檔案；name 是它的名稱。
+    Open { name: String, opener: Opener, files: Vec<String> },
 }
 
 pub struct FanWindow {
@@ -113,8 +116,10 @@ pub struct FanWindow {
     presses: PressWatch,
     hold: PressHold,
     under: fn() -> Under,
-    /// 正拖在上面時游標旁要說的話，以及滑鼠的位置。
-    said: Option<(String, (i32, i32))>,
+    /// 正拖在上面時放開會怎樣、游標旁要說的話，以及滑鼠的位置。
+    said: Option<(Landing, String, (i32, i32))>,
+    /// 接收拖曳的那一端看的：每個項目在哪裡、是不是 App。
+    spots: Spots,
     /// 顯示之後才登記；登記不了就只是不能拖進來。
     drops: Option<Registration>,
     leave: LeaveWatch,
@@ -186,6 +191,7 @@ impl FanWindow {
             hold: PressHold::new(),
             under: press_hold::under_cursor,
             said: None,
+            spots: Spots::default(),
             drops: None,
             leave,
             pressed: None,
@@ -227,7 +233,7 @@ impl FanWindow {
     }
 
     fn accept_drops(&mut self, poster: Poster) {
-        match Registration::new(self.window, &self.fan.group.items, poster) {
+        match Registration::new(self.window, &self.fan.group.items, self.spots.clone(), poster) {
             Ok(drops) => self.drops = Some(drops),
             Err(error) => error_log::write(error),
         }
@@ -290,6 +296,19 @@ impl FanWindow {
         self.fan.view.render(&mut self.surface.canvas());
         self.surface.present(self.window, None);
         self.automation.update(self.state());
+        self.spots.set(self.item_spots());
+    }
+
+    /// 和點擊相同的圓形範圍，也跟著動畫移動。
+    fn item_spots(&self) -> Vec<Spot> {
+        let pixels = self.fan.frame.pixels;
+        let spot = |index| {
+            let (left, top, side) = self.fan.view.area(index);
+            let reach = side / 2.0;
+            let (x, y) = (pixels.x as f64 + left + reach, pixels.y as f64 + top + reach);
+            Spot { x, y, reach, is_app: self.fan.opener(index).is_some() }
+        };
+        (0..self.fan.view.len()).map(spot).collect()
     }
 
     fn state(&self) -> automation::State {
@@ -492,14 +511,12 @@ impl FanWindow {
         }
         let mut outcomes = Vec::new();
         match drag {
-            Drag::Entered { offer, at } => {
-                self.hold.entered(usize::from(offer == Offer::Add));
-                self.said = Some((self.explain(offer), at));
-            }
-            Drag::Moved { at } => {
-                if let Some((_, before)) = &mut self.said {
-                    *before = at;
-                }
+            Drag::Entered { landing, at } | Drag::Moved { landing, at } => {
+                self.hold.entered(usize::from(landing.is_accepted()));
+                // 結果沒變就只移動，不用每次都重讀語言。
+                let same = self.said.take().filter(|(before, ..)| *before == landing);
+                let text = same.map_or_else(|| self.explain(landing), |(_, text, _)| text);
+                self.said = Some((landing, text, at));
             }
             Drag::Left => {
                 self.said = None;
@@ -509,13 +526,23 @@ impl FanWindow {
                     return Vec::new();
                 }
             }
-            Drag::Dropped(paths) => {
+            Drag::Dropped { landing, files } => {
                 self.said = None;
                 self.hold.finish();
                 // 群組留著，而前景還是桌面：當成從來沒有拿到焦點，之後在別處按下才收合。
                 self.had_foreground = false;
                 self.leave.restart();
-                outcomes.extend((!paths.is_empty()).then_some(Outcome::Add(paths)));
+                match landing {
+                    _ if files.is_empty() => {}
+                    Landing::Group(_) => outcomes.push(Outcome::Add(files)),
+                    Landing::App(index) => {
+                        if let Some(opener) = self.fan.opener(index).cloned() {
+                            let name = self.fan.group.items[index].name.clone();
+                            self.collapse();
+                            return vec![Outcome::Open { name, opener, files }];
+                        }
+                    }
+                }
             }
         }
         self.show_zone();
@@ -523,19 +550,20 @@ impl FanWindow {
     }
 
     /// 在這裡放開會怎樣。
-    fn explain(&self, offer: Offer) -> String {
+    fn explain(&self, landing: Landing) -> String {
         let texts = Texts::reload();
-        match offer {
-            Offer::Add => texts.drop_into_group(&self.fan.group.name),
-            Offer::NoFiles => texts.only_files(),
-            Offer::AlreadyThere => texts.already_in_group(),
-            Offer::Full => texts.group_is_full(MAX_ITEMS as i32),
+        match landing {
+            Landing::App(index) => texts.open_with(&self.fan.group.items[index].name),
+            Landing::Group(Offer::Add) => texts.drop_into_group(&self.fan.group.name),
+            Landing::Group(Offer::NoFiles) => texts.only_files(),
+            Landing::Group(Offer::AlreadyThere) => texts.already_in_group(),
+            Landing::Group(Offer::Full) => texts.group_is_full(MAX_ITEMS as i32),
         }
     }
 
     /// 游標旁現在要說的話。
     pub fn said(&self) -> Option<Said> {
-        let (text, at) = self.said.as_ref().filter(|_| !self.fan.is_closing())?;
+        let (_, text, at) = self.said.as_ref().filter(|_| !self.fan.is_closing())?;
         Some(Said { text: text.clone(), at: *at, theme: self.fan.theme() })
     }
 
@@ -1008,7 +1036,8 @@ mod tests {
         assert!(window.hold.is_holding() && !window.fan.is_closing());
     }
 
-    const ENTERED: Drag = Drag::Entered { offer: Offer::Add, at: (100, 200) };
+    const ENTERED: Drag = Drag::Entered { landing: ADD, at: (100, 200) };
+    const ADD: Landing = Landing::Group(Offer::Add);
 
     /// 從桌面拖了一個檔案到視窗上，還沒放開。
     fn dragged_over() -> FanWindow {
@@ -1053,7 +1082,7 @@ mod tests {
             if released_first {
                 assert!(!closes_at(&mut window, 10.0));
             }
-            assert_eq!(window.dragged(Drag::Dropped(vec!["甲.txt".into()])), [Outcome::Add(vec!["甲.txt".into()])]);
+            assert_eq!(window.dragged(Drag::Dropped { landing: ADD, files: vec!["甲.txt".into()] }), [Outcome::Add(vec!["甲.txt".into()])]);
             assert_eq!(window.fan.view.drop_zone(), DropZone::Off);
             assert!(!closes_at(&mut window, 10.1) && !closes_at(&mut window, 100.0), "{released_first}");
             assert_eq!(press(&mut window, "Shell_TrayWnd", [DOWN, 0, 0], false), [Outcome::Dismissed]);
@@ -1071,9 +1100,10 @@ mod tests {
         ] {
             let mut window = focused_window();
             assert_eq!(said(&window), None);
-            window.dragged(Drag::Entered { offer, at: (100, 200) });
+            let landing = Landing::Group(offer);
+            window.dragged(Drag::Entered { landing, at: (100, 200) });
             assert_eq!((said(&window), window.fan.view.drop_zone()), (Some((text.into(), (100, 200))), zone));
-            window.dragged(Drag::Moved { at: (101, 199) });
+            window.dragged(Drag::Moved { landing, at: (101, 199) });
             assert_eq!(said(&window), Some((text.into(), (101, 199))));
             window.dragged(Drag::Left);
             assert_eq!(said(&window), None);
@@ -1082,19 +1112,98 @@ mod tests {
         for paths in [vec!["甲.txt".to_string()], Vec::new()] {
             let mut window = dragged_over();
             let expected = if paths.is_empty() { vec![] } else { vec![Outcome::Add(paths.clone())] };
-            assert_eq!(window.dragged(Drag::Dropped(paths)), expected);
+            assert_eq!(window.dragged(Drag::Dropped { landing: ADD, files: paths }), expected);
             assert_eq!(said(&window), None);
         }
         let mut window = dragged_over();
         window.collapse();
         assert_eq!(said(&window), None);
-        assert_eq!(window.dragged(Drag::Dropped(vec!["甲.txt".into()])), [], "已經在收合");
+        assert_eq!(window.dragged(Drag::Dropped { landing: ADD, files: vec!["甲.txt".into()] }), [], "已經在收合");
+    }
+
+    const PROGRAM: &str = r"C:\P\A.exe";
+
+    /// 三個項目：甲是有執行檔的 App，乙不是 App，丙是商店 App。
+    /// known 是已經查好身分；admin 是丙設成永遠以系統管理員身分執行。
+    fn window_with_apps(known: bool, admin: bool) -> FanWindow {
+        let items = vec![Item::app("甲", "甲"), Item::app("乙", "乙"), Item { admin, ..Item::app("丙", "丙") }];
+        let mut window = window_of(Group { id: "dev".into(), name: "開發".into(), items: items.clone(), icon: None }, Settings::default());
+        with_fake_mouse(&mut window);
+        if known {
+            let openers = [(items[0].clone(), Opener::Program(PROGRAM.into())), (items[2].clone(), Opener::Store("丙!App".into()))];
+            window.fan.set_openers(openers.into());
+            // 常駐程式也是這樣換上查到的結果。
+            window.redraw();
+            window.frame(1.0);
+        }
+        window
+    }
+
+    /// 項目中心往右 dx 的位置，螢幕上的像素。
+    fn beside(window: &FanWindow, index: usize, dx: f64) -> POINTL {
+        let (frame, center) = (&window.fan.frame, window.fan.frame.centers[index]);
+        POINTL { x: frame.pixels.x + (center.x + dx).round() as i32, y: frame.pixels.y + center.y.round() as i32 }
+    }
+
+    #[test]
+    fn documents_dropped_on_an_app_open_with_it_and_the_group_collapses() {
+        let _ole = Ole::enter();
+        let temp = TempFolder::new();
+        std::fs::create_dir(temp.file("資料夾")).unwrap();
+        drops::create(&temp, &["甲.png", "乙.txt", "丙.lnk", "丁.url", "戊.exe"]);
+        let paths = |names: &[&str]| names.iter().map(|name| temp.file(name)).collect::<Vec<_>>();
+        let (documents, texts) = (paths(&["甲.png", "乙.txt"]), Texts(Language::ZhHant));
+        let program = |files| Outcome::Open { name: "甲".into(), opener: Opener::Program(PROGRAM.into()), files };
+        let store = |files| Outcome::Open { name: "丙".into(), opener: Opener::Store("丙!App".into()), files };
+        type Expected<'a> = &'a dyn Fn(Vec<String>) -> Outcome;
+        let into_group = Outcome::Add;
+        for (known, admin, index, dx, files, expected, said) in [
+            (true, false, 0, 0.0, documents.clone(), &program as Expected, texts.open_with("甲")),
+            (true, false, 0, 26.0, documents.clone(), &program, texts.open_with("甲")),
+            (true, false, 2, 0.0, documents.clone(), &store, texts.open_with("丙")),
+            // 圓形範圍的外面是空位。
+            (true, false, 2, 31.0, documents.clone(), &into_group, "加入「開發」".into()),
+            // 不是 App、還沒查好、永遠以系統管理員身分執行。
+            (true, false, 1, 0.0, documents.clone(), &into_group, "加入「開發」".into()),
+            (false, false, 0, 0.0, documents.clone(), &into_group, "加入「開發」".into()),
+            (true, true, 2, 0.0, documents.clone(), &into_group, "加入「開發」".into()),
+            // 捷徑、程式與資料夾，或混在一起的。
+            (true, false, 0, 0.0, paths(&["丙.lnk"]), &into_group, "加入「開發」".into()),
+            (true, false, 0, 0.0, paths(&["丁.url"]), &into_group, "加入「開發」".into()),
+            (true, false, 0, 0.0, paths(&["戊.exe"]), &into_group, "加入「開發」".into()),
+            (true, false, 0, 0.0, paths(&["資料夾"]), &into_group, "加入「開發」".into()),
+            (true, false, 0, 0.0, paths(&["甲.png", "丙.lnk"]), &into_group, "加入「開發」".into()),
+        ] {
+            let mut window = window_with_apps(known, admin);
+            let when = format!("{known} {admin} {index} {dx} {files:?}");
+            let (sender, events) = channel();
+            let poster = Poster::new(sender, HWND::default());
+            let target = drop_target::target(window.window, &window.fan.group.items, window.spots.clone(), poster, None);
+            let (keys, at, data, mut effect) = (MODIFIERKEYS_FLAGS(1), beside(&window, index, dx), drops::data(&files), drops::EVERY);
+            unsafe { target.DragEnter(&data, keys, at, &mut effect) }.unwrap();
+            for (_, drag) in drops::drags(&events) {
+                assert_eq!(window.dragged(drag), []);
+            }
+            assert_eq!(window.said().map(|said| said.text), Some(said), "{when}");
+            assert_eq!((window.fan.view.drop_zone(), window.fan.is_closing()), (DropZone::Over, false), "{when}");
+
+            let mut effect = drops::EVERY;
+            unsafe { target.Drop(&data, keys, at, &mut effect) }.unwrap();
+            assert_eq!(effect, DROPEFFECT_LINK, "{when}");
+            let outcomes: Vec<Outcome> = drops::drags(&events).into_iter().flat_map(|(_, drag)| window.dragged(drag)).collect();
+            let expected = expected(files.iter().map(|file| drops::text(file)).collect());
+            let opens = matches!(expected, Outcome::Open { .. });
+            assert_eq!(outcomes, [expected], "{when}");
+            // 開啟後收合，加入後留著。
+            assert_eq!((window.fan.is_closing(), window.said()), (opens, None), "{when}");
+        }
     }
 
     /// 對接收拖曳的那一端直接送檔案，回傳每一步的回答與視窗要別人做的事。
     fn drop_on(window: &mut FanWindow, files: &[std::path::PathBuf], allowed: DROPEFFECT) -> ([DROPEFFECT; 3], Vec<Outcome>) {
         let (sender, events) = channel();
-        let target = drop_target::target(window.window, &window.fan.group.items, Poster::new(sender, HWND::default()));
+        let poster = Poster::new(sender, HWND::default());
+        let target = drop_target::target(window.window, &window.fan.group.items, window.spots.clone(), poster, None);
         let (keys, at, data, mut effects) = (MODIFIERKEYS_FLAGS(1), POINTL { x: 10, y: 20 }, drops::data(files), [allowed; 3]);
         unsafe {
             target.DragEnter(&data, keys, at, &mut effects[0]).unwrap();

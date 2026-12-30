@@ -7,7 +7,7 @@ use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::settings::{Settings, Style, WhenRunning};
 use taskbarpop_core::spring;
 use taskbarpop_core::texts::Texts;
-use taskbarpop_core::window_match::Listed;
+use taskbarpop_core::window_match::{Listed, Opener};
 
 use crate::frame::Frame;
 use crate::raster::Bitmap;
@@ -74,6 +74,8 @@ pub struct Fan {
     /// 開著的 App 的全部視窗，由前到後。
     windows: HashMap<Item, Vec<Listed>>,
     elevatable: HashSet<Item>,
+    /// 可以把檔案拖上去開啟的 App。
+    openers: HashMap<Item, Opener>,
     /// 展開之後才在選單改過的；項目本身要等下次展開才會更新。
     admin_changes: HashMap<Item, bool>,
     middle_pressed: Option<usize>,
@@ -99,6 +101,7 @@ impl Fan {
             running: HashMap::new(),
             windows: HashMap::new(),
             elevatable: HashSet::new(),
+            openers: HashMap::new(),
             admin_changes: HashMap::new(),
             middle_pressed: None,
         }
@@ -135,6 +138,7 @@ impl Fan {
             fan.running.extend(self.running.get(old).map(|&window| (new.clone(), window)));
             fan.windows.extend(self.windows.get(old).map(|windows| (new.clone(), windows.clone())));
             fan.elevatable.extend(self.elevatable.contains(old).then(|| new.clone()));
+            fan.openers.extend(self.openers.get(old).map(|opener| (new.clone(), opener.clone())));
         }
         fan.phase = Phase::Open;
         fan.view.settle();
@@ -216,6 +220,17 @@ impl Fan {
     /// 可以用系統管理員身分啟動的 App，打開選單時才用到。
     pub fn set_elevatable(&mut self, items: HashSet<Item>) {
         self.elevatable = items;
+    }
+
+    /// 可以把檔案拖上去開啟的 App。
+    pub fn set_openers(&mut self, openers: HashMap<Item, Opener>) {
+        self.openers = openers;
+    }
+
+    /// 檔案放在這個項目上要怎麼開啟；不是 App、還沒查好，或設成永遠以系統管理員身分執行的是 None。
+    pub fn opener(&self, index: usize) -> Option<&Opener> {
+        let item = self.group.items.get(index)?;
+        self.openers.get(item).filter(|_| !self.is_admin(item))
     }
 
     /// 開著的 App 的全部視窗，由前到後；小點的數量與選單的視窗清單用。要在 set_running 之前呼叫。
@@ -678,6 +693,29 @@ mod tests {
         assert_eq!(colours(&new), [pair("乙", SECOND_ICON), pair("甲", FIRST_ICON), pair("丙", SECOND_ICON)]);
         assert_eq!(new.choose(1, false, 0.0), chosen(admin, Some(11)));
         assert_eq!(new.phase(), Phase::Closing);
+    }
+
+    #[test]
+    fn files_open_only_with_known_apps_that_are_not_always_administrator() {
+        let program = |name: &str| Opener::Program(format!(r"C:\{name}.exe"));
+        let mut fan = plain();
+        assert_eq!([0, 1].map(|index| fan.opener(index)), [None; 2], "not known yet");
+        fan.set_openers(HashMap::from([(item("甲"), program("甲"))]));
+        assert_eq!([0, 1, 2].map(|index| fan.opener(index)), [Some(&program("甲")), None, None]);
+
+        let items = vec![item("乙"), item("甲"), item("丙")];
+        let new = fan.replaced(Group { items, ..fan.shown_group() }, &icon(FIRST_ICON), frame(3, 1000.0, 48.0, 1.0), 0.0);
+        assert_eq!([0, 1, 2].map(|index| new.opener(index)), [None, Some(&program("甲")), None]);
+
+        // 在選單改成永遠用系統管理員身分，再改回來。
+        for admin in [true, false] {
+            fan.admin_saved(item("甲"), admin);
+            assert_eq!(fan.opener(0), (!admin).then_some(&program("甲")));
+        }
+        let admin = Item { admin: true, ..item("甲") };
+        let mut fan = create(WhenRunning::Switch, admin.clone(), false);
+        fan.set_openers(HashMap::from([(admin, program("甲"))]));
+        assert_eq!(fan.opener(0), None);
     }
 
     #[test]

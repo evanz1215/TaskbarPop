@@ -205,6 +205,8 @@
   "openNewWindowHint": "Maj + clic\u00A0: nouvelle fenêtre",
   "dropIntoGroup": "Ajouter à «\u00A0{group}\u00A0»",
   "onlyFiles": "Fichiers, raccourcis et dossiers uniquement",
+  "openWith": "Ouvrir avec «\u00A0{app}\u00A0»",
+  "tooManyFiles": "Trop de fichiers à la fois. Ouvrez-les en plusieurs fois.",
   "runAsAdmin": "Exécuter en tant qu’administrateur",
   "alwaysRunAsAdmin": "Toujours exécuter en tant qu’administrateur",
   "settingsCommand": "Paramètres…",

@@ -509,12 +509,17 @@ pub fn label(text: &str, family: Option<&str>, theme: &Theme, screen: &Screen) -
     tag(text, family, 12.0, 18.0, 3.0, &theme.palette(), width, screen.scale)
 }
 
-/// 說明的左上角，螢幕上的像素：在游標右下方，不超出螢幕，下面放不下就改放上面。
+/// 拖曳的檔案圖示最大的邊長；游標在圖示裡的哪裡由來源決定。
+const DRAG_IMAGE: f64 = 96.0;
+
+/// 說明的左上角，螢幕上的像素：在游標下方，不超出螢幕，下面放不下就改放上面。
+/// 離游標比檔案的圖示還遠，不管圖示怎麼放都不會被蓋住。
 pub fn label_at(cursor: Point, width: usize, height: usize, screen: &Screen) -> (i32, i32) {
     let (bounds, scale) = (screen.bounds, screen.scale);
     let (width, height) = (width as f64, height as f64);
-    let below = cursor.y + 24.0 * scale;
-    let top = if below + height <= bounds.bottom { below } else { cursor.y - 8.0 * scale - height };
+    let away = (DRAG_IMAGE + 4.0) * scale;
+    let below = cursor.y + away;
+    let top = if below + height <= bounds.bottom { below } else { cursor.y - away - height };
     let left = (cursor.x + 16.0 * scale).min(bounds.right - width).max(bounds.left);
     (left.round() as i32, top.min(bounds.bottom - height).max(bounds.top).round() as i32)
 }
@@ -967,6 +972,8 @@ pub(crate) mod tests {
                     (texts.only_files(), true),
                     (texts.group_is_full(12), true),
                     (texts.already_in_group(), true),
+                    (texts.open_with("Visual Studio Code"), true),
+                    (texts.open_with(&"長".repeat(200)), false),
                 ];
                 for (text, whole) in texts_shown {
                     let image = label(&text, language.font(), &theme, &screen);
@@ -982,8 +989,9 @@ pub(crate) mod tests {
                             let (right, bottom) = (left as f64 + image.width as f64, top as f64 + image.height as f64);
                             assert!(left as f64 >= bounds.left && right <= bounds.right, "{language:?} {x}：{text}");
                             assert!(top as f64 >= bounds.top && bottom <= bounds.bottom, "{language:?} {y}：{text}");
-                            // 不擋住放開的位置。
-                            assert!(top as f64 > y || bottom < y, "{language:?} {x} {y}：{text}");
+                            // 不擋住放開的位置，也不被檔案的圖示蓋住。
+                            let image = 96.0 * scale;
+                            assert!(top as f64 >= y + image || bottom <= y - image, "{language:?} {x} {y}：{text}");
                         }
                     }
                 }

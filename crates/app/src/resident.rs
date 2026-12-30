@@ -622,6 +622,7 @@ impl Resident {
         let Some(fan) = self.fans.iter_mut().find(|fan| fan.number == *number) else { return };
         let (_, found) = self.found.take().expect("剛才還在");
         fan.fan.set_elevatable(found.elevatable);
+        fan.fan.set_openers(found.openers);
         fan.fan.set_windows(found.windows);
         fan.fan.set_running(found.running, now());
         fan.redraw();
@@ -654,6 +655,7 @@ impl Resident {
                     self.gate.closed_by_deactivation(&fan.fan.group.id, over, self.started.elapsed());
                 }
                 Outcome::Add(paths) => self.add(i, &paths),
+                Outcome::Open { name, opener, files } => self.start(move || launcher::open_with(&name, &opener, &files)),
                 Outcome::Menu { index, x, y } => {
                     self.menu = Some(Menu::Fan { number: self.fans[i].number, index, x, y });
                 }
@@ -742,12 +744,16 @@ impl Resident {
     }
 
     fn launch(&mut self, item: Item) {
+        self.start(move || launcher::launch(&item));
+    }
+
+    fn start(&mut self, run: impl FnOnce() -> Launch + Send + 'static) {
         self.busy += 1;
         let poster = self.poster.clone();
         // 啟動時可能停在系統管理員的確認視窗，放在別的執行緒收合動畫才不會卡住。
         std::thread::spawn(move || {
             let _sta = Sta::enter();
-            let failed = match launcher::launch(&item) {
+            let failed = match run() {
                 Launch::Failed(message) => Some(message),
                 Launch::Started | Launch::CancelledByUser => None,
             };

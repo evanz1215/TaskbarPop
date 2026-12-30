@@ -82,6 +82,7 @@ impl OpenWindows {
                     id,
                     target: text(&found, &LINK_TARGET),
                     has_arguments: text(&found, &LINK_ARGUMENTS).is_some(),
+                    is_store_app: matches!(host_environment(&found), STORE_APP | PACKAGED_DESKTOP_APP),
                     ..Default::default()
                 },
                 None => AppIdentity { id, not_found: true, ..Default::default() },
@@ -174,7 +175,7 @@ pub fn can_run_as_admin(item: &Item) -> bool {
         return is_program(&name) && !Path::new(&name).is_dir();
     }
     let Some(found) = shell_item(&name) else { return false };
-    match unsafe { found.GetUInt32(&HOST_ENVIRONMENT) }.unwrap_or(0) {
+    match host_environment(&found) {
         STORE_APP => false,
         PACKAGED_DESKTOP_APP => true,
         _ => text(&found, &LINK_TARGET).is_some_and(|target| is_program(&target)),
@@ -204,6 +205,11 @@ fn extended_style(window: HWND) -> WINDOW_EX_STYLE {
 /// Shell 找不到這個名稱時是 None。
 fn shell_item(name: &str) -> Option<IShellItem2> {
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(name), None) }.ok()
+}
+
+/// 查不到時是 0。
+fn host_environment(item: &IShellItem2) -> u32 {
+    unsafe { item.GetUInt32(&HOST_ENVIRONMENT) }.unwrap_or(0)
 }
 
 fn text(item: &IShellItem2, key: &PROPERTYKEY) -> Option<String> {
@@ -251,6 +257,7 @@ mod tests {
     use crate::com::in_sta;
     use taskbarpop_core::json::same_text;
     use taskbarpop_core::testing::TempFolder;
+    use taskbarpop_core::window_match::Opener;
     use windows_core::w;
 
     const SYSTEM: &str = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}";
@@ -354,6 +361,46 @@ mod tests {
                 (Item::app("a", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"), !crate::testing::is_windows_server()),
             ] {
                 assert_eq!(can_run_as_admin(&item), expected, "{item:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn only_apps_can_be_given_files() {
+        in_sta(|| {
+            let temp = TempFolder::new();
+            let windows = OpenWindows::new(true);
+            std::fs::write(temp.file("a.txt"), "").unwrap();
+            std::fs::write(temp.file("a.msc"), "").unwrap();
+            let own = |name: &str| Item::path("a", temp.file(name).to_str().unwrap());
+            let opener = |item: &Item| match windows.identity(item).opener() {
+                Some(Opener::Program(path)) => format!("程式 {}", path.to_lowercase()),
+                Some(Opener::Store(id)) => format!("商店 {id}"),
+                None => String::new(),
+            };
+            let notepad = format!("程式 {}", system("notepad.exe").to_lowercase());
+            let cmd = format!("程式 {}", system("cmd.exe").to_lowercase());
+            for (item, expected) in [
+                (Item::path("a", &system("notepad.exe")), notepad.as_str()),
+                (shortcut(&temp.file("b.lnk"), &system("notepad.exe"), ""), &notepad),
+                (Item::app("a", &format!(r"{SYSTEM}\cmd.exe")), &cmd),
+                (shortcut(&temp.file("c.lnk"), &system("notepad.exe"), "a.txt"), ""),
+                (shortcut(&temp.file("d.lnk"), temp.file("a.msc").to_str().unwrap(), ""), ""),
+                (Item::app("a", "Microsoft.Windows.AdministrativeTools"), ""),
+                (own("a.txt"), ""),
+                (own("a.msc"), ""),
+                (Item::path("a", temp.path().to_str().unwrap()), ""),
+                (Item::path("a", "https://example.com/a.exe"), ""),
+                (Item::app("a", "TaskbarPop.Tests.NoSuchApp"), ""),
+            ] {
+                assert_eq!(opener(&item), expected, "{item:?}");
+            }
+            const SETTINGS: &str = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+            assert_eq!(opener(&Item::app("設定", SETTINGS)), format!("商店 {SETTINGS}"));
+            // Windows Server 沒有這一個。
+            if !crate::testing::is_windows_server() {
+                const NOTEPAD: &str = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
+                assert_eq!(opener(&Item::app("記事本", NOTEPAD)), format!("商店 {NOTEPAD}"));
             }
         });
     }

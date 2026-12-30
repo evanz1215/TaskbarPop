@@ -205,6 +205,8 @@
   "openNewWindowHint": "Shift + click for a new window",
   "dropIntoGroup": "Add to “{group}”",
   "onlyFiles": "Only files, shortcuts, and folders",
+  "openWith": "Open with “{app}”",
+  "tooManyFiles": "Too many files at once. Open them in smaller batches.",
   "runAsAdmin": "Run as administrator",
   "alwaysRunAsAdmin": "Always run as administrator",
   "settingsCommand": "Settings…",

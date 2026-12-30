@@ -205,6 +205,8 @@
   "openNewWindowHint": "按住 Shift 键点击可打开新窗口",
   "dropIntoGroup": "添加到“{group}”",
   "onlyFiles": "只能放文件、快捷方式或文件夹",
+  "openWith": "用“{app}”打开",
+  "tooManyFiles": "一次放的文件太多，请分批打开。",
   "runAsAdmin": "以管理员身份运行",
   "alwaysRunAsAdmin": "始终以管理员身份运行",
   "settingsCommand": "设置…",

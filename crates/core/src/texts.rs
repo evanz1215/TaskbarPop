@@ -683,6 +683,13 @@ impl Texts {
     pub fn only_files(self) -> String {
         self.say("onlyFiles", &[], None)
     }
+    pub fn open_with(self, app: &str) -> String {
+        self.say("openWith", &[("app", &app)], None)
+    }
+    /// 打不開的原因：命令列放不下這麼多檔案。
+    pub fn too_many_files(self) -> String {
+        self.say("tooManyFiles", &[], None)
+    }
 
     // 系統管理員身分；第二句也用在設定視窗
     pub fn run_as_admin(self) -> String {
