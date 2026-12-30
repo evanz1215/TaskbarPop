@@ -331,6 +331,21 @@ impl Texts {
     }
 
     // 外觀頁；風格的名稱也用在展開後的右鍵選單
+    pub fn layout(self) -> String {
+        self.say("layout", &[], None)
+    }
+    pub fn layout_arc(self) -> String {
+        self.say("layoutArc", &[], None)
+    }
+    pub fn layout_arc_hint(self) -> String {
+        self.say("layoutArcHint", &[], None)
+    }
+    pub fn layout_grid(self) -> String {
+        self.say("layoutGrid", &[], None)
+    }
+    pub fn layout_grid_hint(self) -> String {
+        self.say("layoutGridHint", &[], None)
+    }
     pub fn style(self) -> String {
         self.say("style", &[], None)
     }
@@ -410,6 +425,30 @@ impl Texts {
     }
     pub fn switch_to_open_windows_hint(self) -> String {
         self.say("switchToOpenWindowsHint", &[], None)
+    }
+    pub fn collapse_on_leave(self) -> String {
+        self.say("collapseOnLeave", &[], None)
+    }
+    pub fn collapse_on_leave_hint(self) -> String {
+        self.say("collapseOnLeaveHint", &[], None)
+    }
+    pub fn show_names(self) -> String {
+        self.say("showNames", &[], None)
+    }
+    pub fn show_names_hint(self) -> String {
+        self.say("showNamesHint", &[], None)
+    }
+    pub fn show_dots(self) -> String {
+        self.say("showDots", &[], None)
+    }
+    pub fn show_dots_hint(self) -> String {
+        self.say("showDotsHint", &[], None)
+    }
+    pub fn show_hint(self) -> String {
+        self.say("showHint", &[], None)
+    }
+    pub fn show_hint_hint(self) -> String {
+        self.say("showHintHint", &[], None)
     }
     pub fn on(self) -> String {
         self.say("on", &[], None)

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use taskbarpop_core::config::Item;
-use taskbarpop_core::layout::Point;
-use taskbarpop_core::settings::{Settings, Style, WhenRunning};
+use taskbarpop_core::layout::{self, Point};
+use taskbarpop_core::settings::{Settings, Show, Style, WhenRunning};
 use taskbarpop_core::spring::{self, Pose};
 use taskbarpop_core::texts::Texts;
 
@@ -24,10 +24,17 @@ const DOT_SPACING: f64 = 6.0;
 /// 視窗再多也只畫這麼多個小點。
 const MOST_DOTS: usize = 3;
 const RING_WIDTH: f64 = 2.0;
-/// 名稱和項目之間的距離。
-const TAG_GAP: f64 = 4.0;
 /// 完全透明的像素收不到滑鼠，所以墊一層看不出來的底。
 const HIT_AREA: u32 = 0x01000000;
+
+/// 用鍵盤移動焦點；數字是往後幾個，負的是往前。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// 照順序，頭尾相接。
+    Item(isize),
+    /// 上一列或下一列，只有格狀才有作用。
+    Row(isize),
+}
 
 /// App 的圖示；pale 是幾乎全白，淺色底板上會看不清楚。
 #[derive(Debug)]
@@ -71,6 +78,9 @@ pub struct View {
     style: Style,
     feel: taskbarpop_core::settings::Feel,
     click_switches: bool,
+    show_names: bool,
+    show_dots: bool,
+    show_hint: bool,
     theme: Theme,
     frame: Frame,
     animate: bool,
@@ -113,6 +123,9 @@ impl View {
             style,
             feel: settings.feel,
             click_switches: settings.when_running == WhenRunning::Switch,
+            show_names: settings.show_names == Show::On,
+            show_dots: settings.show_dots == Show::On,
+            show_hint: settings.show_hint == Show::On,
             theme,
             animate,
             origins: frame.centers.iter().map(|&c| frame.icon - c).collect(),
@@ -172,14 +185,26 @@ impl View {
         self.update_name();
     }
 
-    pub fn move_focus(&mut self, step: isize) {
+    pub fn move_focus(&mut self, to: Move) {
         let count = self.len() as isize;
-        let next = match self.focused {
-            None => if step > 0 { 0 } else { count - 1 },
-            Some(from) => (from as isize + step).rem_euclid(count),
+        let next = match (to, self.focused) {
+            (Move::Row(_), _) if self.frame.plate.is_none() => return,
+            (Move::Item(step) | Move::Row(step), None) => if step > 0 { 0 } else { count as usize - 1 },
+            (Move::Item(step), Some(from)) => (from as isize + step).rem_euclid(count) as usize,
+            (Move::Row(step), Some(from)) => self.in_row(from, step),
         };
         self.keyboard = true;
-        self.focus(Some(next as usize));
+        self.focus(Some(next));
+    }
+
+    /// 往下 step 列中離 from 水平最近的項目，一樣近選左邊；沒有那一列就是 from 自己。
+    /// 用欄列算，不用對齊過像素的位置，縮放比例才不會影響結果。
+    fn in_row(&self, from: usize, step: isize) -> usize {
+        let cells = layout::grid_cells(self.len());
+        let row = cells[from].row.checked_add_signed(step);
+        let there = (0..cells.len()).filter(|&i| Some(cells[i].row) == row);
+        // 一樣近時 min_by_key 取先遇到的，也就是左邊的。
+        there.min_by_key(|&i| cells[i].x.abs_diff(cells[from].x)).unwrap_or(from)
     }
 
     pub fn pose_opening(&mut self, elapsed: f64) {
@@ -268,7 +293,8 @@ impl View {
     /// 停留夠久而且直接點會切換視窗時，在整組正上方提示怎麼開新視窗；放不下就不顯示。回傳有沒有改變。
     pub fn update_hint(&mut self, now: f64) -> bool {
         let shown = self.hint.image.is_some();
-        let wanted = self.click_switches
+        let wanted = self.show_hint
+            && self.click_switches
             && now - self.hovered_since >= HINT_DELAY
             && self.hovered.is_some_and(|i| self.sprites[i].windows > 0);
         if wanted == shown {
@@ -284,9 +310,9 @@ impl View {
             let image = tag(&text, texts.0.font(), 11.0, 15.0, 1.0, &palette, f64::INFINITY, scale);
             let right = self.frame.pixels.width as f64 - image.width as f64;
             let name_height = 24.0 * scale;
-            let highest = self.frame.centers.iter().map(|c| c.y).fold(f64::INFINITY, f64::min);
-            if right >= 0.0 && (highest - RADIUS - TAG_GAP) * scale - name_height >= image.height as f64 {
-                let middle = self.frame.arcs[0].center.x * scale;
+            let highest = self.frame.highest();
+            if right >= 0.0 && (highest - RADIUS - self.frame.name_gap) * scale - name_height >= image.height as f64 {
+                let middle = self.frame.middle_x() * scale;
                 self.hint.left = (middle - image.width as f64 / 2.0).clamp(0.0, right).round();
                 self.hint.image = Some(image);
                 self.hint_text = text;
@@ -334,7 +360,7 @@ impl View {
         for i in 0..self.sprites.len() {
             let (center, pose) = (self.center(i), self.poses[i]);
             let ring = self.keyboard && self.focused == Some(i);
-            let image = self.sprites[i].drawing(ring, self.theme.accent, scale);
+            let image = self.sprites[i].drawing(ring, self.show_dots, self.theme.accent, scale);
             let half = image.width as f64 * pose.scale / 2.0;
             canvas.draw(image, center.x * scale - half, center.y * scale - half, pose.scale, pose.opacity);
         }
@@ -351,7 +377,7 @@ impl View {
     }
 
     fn update_name(&mut self) {
-        self.name.image = self.owner().map(|i| {
+        self.name.image = self.owner().filter(|_| self.show_names).map(|i| {
             let sprite = &self.sprites[i];
             tag(&sprite.name, None, 12.0, 18.0, 2.0, &sprite.palette, self.frame.width(), self.frame.scale)
         });
@@ -363,14 +389,16 @@ impl View {
         let (center, pose, scale) = (self.frame.centers[owner], self.poses[owner], self.frame.scale);
         let (width, height) = (image.width as f64 / scale, image.height as f64 / scale);
         let left = (center.x - width / 2.0).clamp(0.0, (self.frame.width() - width).max(0.0));
-        let top = (center.y - RADIUS - TAG_GAP - height).max(0.0);
+        // 格狀時放在整組的上方，才不會蓋住上一列；項目上下移動時不跟著動。
+        let (from, moved) = if self.frame.plate.is_some() { (self.frame.highest(), 0.0) } else { (center.y, pose.y) };
+        let top = (from - RADIUS - self.frame.name_gap - height).max(0.0);
         self.name.left = snap(left + pose.x, scale) * scale;
-        self.name.top = snap(top + pose.y, scale) * scale;
+        self.name.top = snap(top + moved, scale) * scale;
     }
 }
 
 impl Sprite {
-    fn drawing(&mut self, ring: bool, accent: Color, scale: f64) -> &Bitmap {
+    fn drawing(&mut self, ring: bool, show_dots: bool, accent: Color, scale: f64) -> &Bitmap {
         if self.drawn.as_ref().is_none_or(|(with_ring, _)| *with_ring != ring) {
             let side = parts::even_pixels(DISC_SIDE, scale);
             let mut image = Bitmap::new(side, side);
@@ -382,7 +410,7 @@ impl Sprite {
             let corner = middle - self.icon.width as f64 * self.zoom / 2.0;
             canvas.draw(&self.icon, corner, corner, self.zoom, 1.0);
             // 多個小點以一個小點的位置為中心左右排開。
-            let dots = self.windows.min(MOST_DOTS);
+            let dots = if show_dots { self.windows.min(MOST_DOTS) } else { 0 };
             for dot in 0..dots {
                 let aside = ((dot as f64 - (dots - 1) as f64 / 2.0) * DOT_SPACING * scale).round();
                 canvas.disc(middle + aside, middle + (self.back.dot * scale).round(), DOT_RADIUS * scale, accent);
@@ -443,7 +471,7 @@ pub(crate) mod tests {
     use crate::raster::over;
     use taskbarpop_core::language::{Language, LanguageChoice};
     use taskbarpop_core::layout::Rect;
-    use taskbarpop_core::settings::Feel;
+    use taskbarpop_core::settings::{Feel, LayoutKind};
     use taskbarpop_core::settings::Theme as Choice;
 
     const ACCENT: u32 = 0xFF0067C0;
@@ -453,11 +481,16 @@ pub(crate) mod tests {
     const WHITE: u32 = 0xFFFFFFFF;
 
     pub(crate) fn frame(count: usize, icon_x: f64, taskbar: f64, scale: f64) -> Frame {
+        frame_of(LayoutKind::Arc, count, icon_x * scale, taskbar, scale)
+    }
+
+    /// icon_x 是實體像素。
+    pub(crate) fn frame_of(kind: LayoutKind, count: usize, icon_x: f64, taskbar: f64, scale: f64) -> Frame {
         let (width, height) = (2560.0 * scale, 1440.0 * scale);
         let bounds = Rect { left: 0.0, top: 0.0, right: width, bottom: height };
         let work = Rect { bottom: height - taskbar * scale, ..bounds };
         let screen = Screen { bounds, work, scale, refresh_ms: 8.33 };
-        Frame::compute(count, &Anchor::from_cursor(Point::new(icon_x * scale, height - 40.0), screen))
+        Frame::compute(kind, count, &Anchor::from_cursor(Point::new(icon_x, height - 40.0), screen))
     }
 
     pub(crate) fn icon(color: u32) -> Arc<Icon> {
@@ -466,9 +499,12 @@ pub(crate) mod tests {
 
     /// 三個項目：紅、白、紅。
     fn create(style: Style, light: bool) -> View {
+        create_with(Settings { style, ..Default::default() }, light)
+    }
+
+    fn create_with(settings: Settings, light: bool) -> View {
         let items = ["甲", "乙", "丙"].map(|n| Item::app(n, n));
         let theme = Theme::new(if light { Choice::Light } else { Choice::Dark }, ACCENT, || unreachable!());
-        let settings = Settings { style, ..Default::default() };
         View::new(&items, &[icon(RED), icon(WHITE), icon(RED)], &settings, theme, &frame(3, 1000.0, 48.0, 1.0), false)
     }
 
@@ -604,8 +640,8 @@ pub(crate) mod tests {
 
         let mut view = create(Style::Fan, false);
         let before = draw(&mut view);
-        view.move_focus(1);
-        view.move_focus(1);
+        view.move_focus(Move::Item(1));
+        view.move_focus(Move::Item(1));
         view.name.image = None;
         let after = draw(&mut view);
         assert_ne!(at(&view, &before, 1, 0, 25), at(&view, &after, 1, 0, 25));
@@ -637,6 +673,48 @@ pub(crate) mod tests {
                         for turn in 0..=(2.0 * end / 0.01) as i32 {
                             assert_color!(on(inner, inner.radius + 24.0 + step as f64, turn as f64 * 0.01 - end), DARK);
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grid_plate_is_one_rounded_rectangle_around_every_item() {
+        let palette = crate::theme::DARK;
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for count in 1..=12 {
+                let frame = frame_of(LayoutKind::Grid, count, 1280.0 * scale, 48.0, scale);
+                let image = parts::plate(&frame, &palette);
+                let on = |x: f64, y: f64| image.at((x * scale) as usize, (y * scale) as usize);
+                let edges = layout::bounds_of(&frame.centers, 0.0);
+                // 每一側最外面的項目，以及往外的方向。
+                for c in &frame.centers {
+                    for (outermost, dx, dy) in [
+                        (c.x == edges.left, -1.0, 0.0),
+                        (c.x == edges.right, 1.0, 0.0),
+                        (c.y == edges.top, 0.0, -1.0),
+                        (c.y == edges.bottom, 0.0, 1.0),
+                    ] {
+                        if outermost {
+                            assert_color!(on(c.x + 30.0 * dx, c.y + 30.0 * dy), DARK);
+                            assert_ne!(on(c.x + 40.0 * dx, c.y + 40.0 * dy) >> 24, 255);
+                            if scale.fract() == 0.0 {
+                                assert_color!(on(c.x + 32.5 * dx, c.y + 32.5 * dy), palette.edge);
+                            }
+                        }
+                    }
+                }
+                // 底板外框的角往內 3 在圓角外面，只有陰影。
+                for x in [edges.left - 30.0, edges.right + 30.0] {
+                    for y in [edges.top - 30.0, edges.bottom + 30.0] {
+                        assert!(on(x, y) >> 24 <= 100, "{count} {scale}: {:08x}", on(x, y));
+                    }
+                }
+                // 相鄰的兩列與兩欄正中間；最後一列置中時，上下兩個差半格。
+                for (i, a) in frame.centers.iter().enumerate() {
+                    for b in frame.centers[i + 1..].iter().filter(|b| a.distance(**b) < 80.0) {
+                        assert_color!(on((a.x + b.x) / 2.0, (a.y + b.y) / 2.0), DARK);
                     }
                 }
             }
@@ -720,9 +798,9 @@ pub(crate) mod tests {
         for language in Language::ALL {
             let texts = Texts(language);
             for count in [1, 3, 5, 6, 8, 12] {
-                for taskbar in [32.0, 48.0] {
+                for (kind, taskbar) in [(LayoutKind::Arc, 32.0), (LayoutKind::Arc, 48.0), (LayoutKind::Grid, 32.0), (LayoutKind::Grid, 48.0)] {
                     for scale in [1.0, 1.5] {
-                        let frame = frame(count, 1280.0, taskbar, scale);
+                        let frame = frame_of(kind, count, 1280.0 * scale, taskbar, scale);
                         let room = frame.pixels.width as f64;
                         let palette = crate::theme::DARK;
                         let image = tag(&texts.open_new_window_hint(), language.font(), 11.0, 15.0, 1.0, &palette, f64::INFINITY, scale);
@@ -742,6 +820,120 @@ pub(crate) mod tests {
                     view.hover(None, 2.0);
                     assert_eq!(view.tags(), [None, None]);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn grid_names_stay_above_the_whole_group_with_the_hint_over_them() {
+        for count in [1, 3, 5, 6, 8, 12] {
+            for (taskbar, scale) in [(32.0, 1.0), (48.0, 1.0), (32.0, 1.5), (48.0, 1.5)] {
+                let mut view = row(count, &frame_of(LayoutKind::Grid, count, 1280.0 * scale, taskbar, scale));
+                let highest = view.frame.highest();
+                for index in 0..count {
+                    let when = format!("{count} {taskbar} {scale} {index}");
+                    view.hover(Some(index), 1.0);
+                    assert!(!view.update_hint(1.4));
+                    assert!(view.update_hint(1.5), "{when}");
+                    assert_clear(&view);
+                    let [Some((left, top, width, height)), Some(hint)] = view.tags() else { panic!("{when}") };
+                    // 底板含邊的上緣再往上 4；不管是哪一列的項目都一樣高。
+                    let bottom = top + height;
+                    assert!((bottom - (highest - 37.0) * scale).abs() <= 1.0, "{when}: {bottom}");
+                    assert!(view.frame.centers.iter().all(|c| bottom <= (c.y - 31.0) * scale), "{when}");
+                    // 名稱對齊那個項目，提示在整組正中間。
+                    let room = view.frame.pixels.width as f64;
+                    assert!(left >= 0.0 && left + width <= room, "{when}");
+                    let wanted = (view.frame.centers[index].x * scale - width / 2.0).clamp(0.0, room - width);
+                    assert!((left - wanted).abs() <= 1.0, "{when}: {left} != {wanted}");
+                    let edges = layout::bounds_of(&view.frame.centers, 0.0);
+                    let middle = (edges.left + edges.right) / 2.0 * scale;
+                    assert!((hint.0 + hint.2 / 2.0 - middle).abs() <= 1.0, "{when}");
+                    view.hover(None, 2.0);
+                    assert_eq!(view.tags(), [None, None]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn names_follow_the_item_up_and_down_only_in_the_arc() {
+        let mut odd = [false; 2];
+        for (kind, index) in [(LayoutKind::Arc, 0), (LayoutKind::Arc, 2), (LayoutKind::Grid, 0), (LayoutKind::Grid, 4)] {
+            // 每台電腦的字寬不同，多試幾個名稱，寬度是奇數與偶數都要測到。
+            for name in ["App", "Apps", "Apple", "Mail", "Music", "Notes", "iii", "iiii", "WWW", "WWWW"] {
+                let mut view = row(5, &frame_of(kind, 5, 1280.0, 48.0, 1.0));
+                view.sprites[index].name = name.into();
+                view.hover(Some(index), 0.0);
+                let (left, top, width, height) = view.tags()[0].unwrap();
+                odd[width as usize % 2] = true;
+                let center = view.frame.centers[index];
+                // 弧形在自己的項目上方 4，格狀在整組的底板上方 4。
+                let expected = if kind == LayoutKind::Arc { center.y - 33.0 } else { view.frame.highest() - 37.0 };
+                assert_eq!(top + height, expected, "{kind:?} {index} {name}");
+                view.pose_opening(0.12);
+                let pose = view.poses[index];
+                assert!(pose.y > 1.0);
+                let moved = view.tags()[0].unwrap();
+                // 位置會對齊像素，所以和對齊之前的位置比；不能拿兩個對齊過的相減，誤差會加倍。
+                let free = (center.x - width / 2.0).clamp(0.0, view.frame.width() - width);
+                assert!((left - free).abs() <= 0.5, "{kind:?} {index} {name}: {left} != {free}");
+                assert!((moved.0 - free - pose.x).abs() <= 0.5, "{kind:?} {index} {name}: {}", moved.0);
+                let down = if kind == LayoutKind::Arc { pose.y } else { 0.0 };
+                assert!((moved.1 - top - down).abs() <= if down == 0.0 { 0.0 } else { 0.5 }, "{kind:?} {index} {name}");
+            }
+        }
+        assert_eq!(odd, [true; 2]);
+    }
+
+    /// 從 from 移動一次之後焦點在哪裡；序號從 0 起算。
+    fn moved(view: &mut View, from: Option<usize>, to: Move) -> Option<usize> {
+        view.focus(from);
+        view.move_focus(to);
+        view.focused()
+    }
+
+    #[test]
+    fn arrow_keys_move_between_the_rows_of_a_grid() {
+        const UP: Move = Move::Row(-1);
+        const DOWN: Move = Move::Row(1);
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            for icon_x in [1280.0, 1281.0] {
+                let mut view = row(5, &frame_of(LayoutKind::Grid, 5, icon_x, 48.0, scale));
+                for (from, to, expected) in [
+                    (Some(0), DOWN, 3),
+                    (Some(1), DOWN, 3),
+                    (Some(2), DOWN, 4),
+                    (Some(4), UP, 1),
+                    (Some(3), UP, 0),
+                    (Some(0), UP, 0),
+                    (Some(2), UP, 2),
+                    (Some(3), DOWN, 3),
+                    (Some(4), DOWN, 4),
+                    (None, DOWN, 0),
+                    (None, UP, 4),
+                    (Some(2), Move::Item(1), 3),
+                    (Some(4), Move::Item(1), 0),
+                    (Some(0), Move::Item(-1), 4),
+                    (None, Move::Item(1), 0),
+                    (None, Move::Item(-1), 4),
+                ] {
+                    assert_eq!(moved(&mut view, from, to), Some(expected), "{scale} {icon_x} {from:?} {to:?}");
+                    assert!(view.keyboard());
+                }
+                // 三列時一次只走一列；最後一列只有兩個。
+                let mut view = row(10, &frame_of(LayoutKind::Grid, 10, icon_x, 48.0, scale));
+                for (from, to, expected) in [(0, DOWN, 4), (4, DOWN, 8), (7, DOWN, 9), (9, UP, 6), (6, UP, 2)] {
+                    assert_eq!(moved(&mut view, Some(from), to), Some(expected), "{scale} {icon_x} {from} {to:?}");
+                }
+            }
+        }
+        // 弧形時上下鍵沒有作用，也不會讓焦點框出現。
+        let mut view = row(5, &frame(5, 1280.0, 48.0, 1.0));
+        for from in [None, Some(0), Some(2)] {
+            for to in [UP, DOWN] {
+                assert_eq!(moved(&mut view, from, to), from);
+                assert!(!view.keyboard());
             }
         }
     }
@@ -769,6 +961,77 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn without_names_only_the_name_is_missing() {
+        for &style in Style::ALL {
+            let mut shown = create(style, false);
+            let mut hidden = create_with(Settings { style, show_names: Show::Off, ..Default::default() }, false);
+            // 滑過：圖示照樣放大，也點得到。
+            for view in [&mut shown, &mut hidden] {
+                view.hover(Some(0), 1.0);
+                assert_eq!((view.sprites[0].zoom, view.sprites[1].zoom), (HOVER_ZOOM, 1.0));
+                let c = view.frame.centers[0];
+                assert_eq!(view.item_at(c.x, c.y), Some(0));
+            }
+            assert_eq!((shown.tags()[0].is_some(), hidden.tags()[0]), (true, None));
+            // 用鍵盤選到：焦點框照樣有。
+            for view in [&mut shown, &mut hidden] {
+                view.hover(None, 2.0);
+                view.move_focus(Move::Item(1));
+                assert_eq!((view.focused(), view.keyboard()), (Some(0), true));
+            }
+            assert_eq!((shown.tags()[0].is_some(), hidden.tags()[0]), (true, None));
+            // 除了名稱，畫面逐像素相同，而且真的畫了焦點框。
+            shown.name.image = None;
+            let image = draw(&mut hidden);
+            assert!(draw(&mut shown) == image, "{style:?}");
+            hidden.set_keyboard(false);
+            assert!(draw(&mut hidden) != image, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn without_dots_running_apps_look_closed_but_still_count() {
+        for &style in Style::ALL {
+            for light in [false, true] {
+                let mut view = create_with(Settings { style, show_dots: Show::Off, ..Default::default() }, light);
+                let before = draw(&mut view);
+                for windows in [1, 2, 3] {
+                    view.set_running(&[windows, 0, windows], 0.0);
+                    assert!(draw(&mut view) == before, "{style:?} {light} {windows}");
+                    assert_eq!([0, 1, 2].map(|i| view.windows(i)), [windows, 0, windows]);
+                    assert_eq!([0, 1, 2].map(|i| view.is_running(i)), [true, false, true]);
+                }
+                view.hover(Some(0), 1.0);
+                assert!(!view.update_hint(1.4));
+                assert!(view.update_hint(1.5) && view.tags()[1].is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn names_dots_and_the_hint_are_switched_separately() {
+        let show = |on| if on { Show::On } else { Show::Off };
+        for names in [true, false] {
+            for dots in [true, false] {
+                for hint in [true, false] {
+                    let settings = Settings { show_names: show(names), show_dots: show(dots), show_hint: show(hint), ..Default::default() };
+                    let mut view = create_with(settings, false);
+                    view.set_running(&[1; 3], 0.0);
+                    view.hover(Some(0), 1.0);
+                    assert!(!view.update_hint(1.4));
+                    assert_eq!(view.update_hint(1.5), hint);
+                    // 停再久也一樣。
+                    assert!(!view.update_hint(1000.0));
+                    assert_eq!(view.tags().map(|tag| tag.is_some()), [names, hint]);
+                    assert_eq!(view.hint_text().is_some(), hint);
+                    let image = draw(&mut view);
+                    assert_eq!(close(at(&view, &image, 1, 0, 21), ACCENT), dots, "{names} {dots} {hint}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn feel_changes_the_way_it_opens() {
         let pose = |feel| {
             let mut view = create(Style::Fan, false);
@@ -786,8 +1049,10 @@ pub(crate) mod tests {
         let Ok(folder) = std::env::var("TASKBARPOP_SCREENS") else { return };
         for &style in Style::ALL {
             for light in [false, true] {
-                for (count, scale) in [(5, 1.0), (9, 1.5)] {
-                    let frame = frame(count, 1280.0, 48.0, scale);
+                for (kind, count, scale) in
+                    [(LayoutKind::Arc, 5, 1.0), (LayoutKind::Arc, 9, 1.5), (LayoutKind::Grid, 5, 1.0), (LayoutKind::Grid, 11, 1.5)]
+                {
+                    let frame = frame_of(kind, count, 1280.0 * scale, 48.0, scale);
                     let colors = [RED, WHITE, 0xFF107C41, 0xFF0078D4, 0xFFFFB900];
                     let items: Vec<Item> = (0..count).map(|_| Item::app("檔案總管 Explorer", "x")).collect();
                     let icons: Vec<_> = (0..count).map(|i| icon(colors[i % 5])).collect();
@@ -800,7 +1065,7 @@ pub(crate) mod tests {
                     view.render(&mut image.canvas());
                     let back = if light { 0xFFDDE3EA } else { 0xFF50606E };
                     let bytes: Vec<u8> = image.pixels.iter().flat_map(|&p| over(back, p).to_le_bytes()).collect();
-                    let name = format!("{}-{}-{count}.{}x{}.bgra", style.value(), if light { "light" } else { "dark" }, image.width, image.height);
+                    let name = format!("{}-{}-{}-{count}.{}x{}.bgra", kind.value(), style.value(), if light { "light" } else { "dark" }, image.width, image.height);
                     std::fs::write(std::path::Path::new(&folder).join(name), bytes).unwrap();
                 }
             }

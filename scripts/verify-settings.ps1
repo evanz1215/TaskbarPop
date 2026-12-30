@@ -401,7 +401,7 @@ function Check-Pages {
         Save-Shot "外觀 $name"
         Check "選「$name」：存檔，視窗馬上換顏色" ($saved -and $changed) "存檔=$saved，平均亮度 $script:shade"
     }
-    Use-Named '扇形底板' 'RadioButton'
+    Use-Named '共用底板' 'RadioButton'
     Use-Named 'Q 彈' 'RadioButton'
     Start-Sleep 1.5
     # 量的時候不用 UI Automation 查視窗，否則會拖慢動畫。

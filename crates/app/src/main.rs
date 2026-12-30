@@ -9,6 +9,7 @@ mod fan_window;
 mod frame_clock;
 mod frame_trace;
 mod hotkeys;
+mod leave_watch;
 mod lookup;
 mod menu;
 mod press_watch;

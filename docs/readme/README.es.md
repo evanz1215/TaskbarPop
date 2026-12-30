@@ -2,19 +2,19 @@
 
 [English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español** · [Português (Brasil)](README.pt-BR.md) · [Français](README.fr.md) · [Deutsch](README.de.md)
 
-Agrupa las aplicaciones de la barra de tareas. Haz clic en el icono de un grupo y sus aplicaciones aparecerán encima formando un arco.
+Agrupa las aplicaciones de la barra de tareas. Haz clic en el icono de un grupo y sus aplicaciones aparecerán encima formando un arco o una cuadrícula.
 
 <img src="../images/demo.gif" width="720" alt="Tres grupos de la barra de tareas que se abren uno tras otro">
 
 - **Menos desorden.** Un solo icono reúne hasta 12 aplicaciones, archivos, carpetas o sitios web.
 - **Fácil de configurar.** La primera vez busca aplicaciones comunes en tu PC y te propone grupos.
 - **Vuelve a tus ventanas.** Las aplicaciones ya abiertas tienen un pequeño punto debajo. Haz clic en una para volver a su ventana.
-- **A tu gusto.** Tres estilos, tres animaciones y tema claro u oscuro.
+- **A tu gusto.** Dos disposiciones, tres estilos, tres animaciones y tema claro u oscuro.
 - **9 idiomas.** Usa el idioma de Windows, o el que tú elijas.
 
-<img src="../images/styles.png" width="732" alt="Los tres estilos: Círculos, Arco y Solo iconos">
+<img src="../images/styles.png" width="732" alt="Los tres estilos: Círculos, Fondo compartido y Solo iconos">
 
-*Estilos, de izquierda a derecha: Círculos, Arco, Solo iconos.*
+*Estilos, de izquierda a derecha: Círculos, Fondo compartido, Solo iconos.*
 
 ## Instalación
 
@@ -57,11 +57,12 @@ Abre TaskbarPop desde el menú Inicio, selecciona un grupo y marca “Mostrar en
 |---|---|
 | Abrir o cerrar un grupo | Haz clic en su icono. También se cierra con Esc o al hacer clic en otro lugar. |
 | Abrir un grupo con el teclado | Pulsa el atajo de teclado del grupo, por ejemplo Ctrl+Alt+1. La primera aplicación queda seleccionada, así que puedes usar enseguida las flechas izquierda y derecha y Entrar. Pulsa de nuevo el atajo para cerrar el grupo. El atajo se asigna en la página “Grupos” de la configuración. |
-| Abrir una aplicación | Haz clic en ella, o selecciónala con las flechas izquierda y derecha y pulsa Entrar. Si ya está abierta, se muestra su ventana. |
+| Abrir una aplicación | Haz clic en ella, o selecciónala con las flechas izquierda y derecha y pulsa Entrar. En la cuadrícula, las flechas arriba y abajo cambian de fila. Si ya está abierta, se muestra su ventana. |
 | Iniciar de nuevo una aplicación abierta | Haz clic en ella con el botón derecho y elige “Abrir ventana nueva”. También puedes hacer clic en ella con la tecla Mayús pulsada o con el botón central. |
 | Elegir una ventana de una aplicación | Haz clic en ella con el botón derecho y elige la ventana al principio del menú. Las ventanas aparecen cuando la aplicación tiene dos o más, hasta 9, empezando por la última que usaste. |
 | Ejecutar una aplicación como administrador | Haz clic en ella con el botón derecho y elige “Ejecutar como administrador”. Para hacerlo siempre, elige “Ejecutar siempre como administrador” o haz clic en el escudo junto a la aplicación en la configuración. Es posible que Windows te pida confirmación. Solo aparece en las aplicaciones compatibles. |
-| Cambiar el estilo | Haz clic con el botón derecho en una aplicación de un grupo abierto y elige “Círculos”, “Arco” o “Solo iconos”. |
+| Cambiar la disposición | Abre la configuración, elige “Apariencia” y, en “Disposición”, elige “Arco” o “Cuadrícula”. Se aplica a todos los grupos. |
+| Cambiar el estilo | Haz clic con el botón derecho en una aplicación de un grupo abierto y elige “Círculos”, “Fondo compartido” o “Solo iconos”. |
 | Abrir la configuración | Haz clic en el icono de TaskbarPop en el extremo derecho de la barra de tareas, o abre TaskbarPop desde el menú Inicio. |
 | Salir | Haz clic con el botón derecho en el icono de TaskbarPop en el extremo derecho de la barra de tareas y elige “Salir”. Al hacer clic en cualquier grupo se inicia de nuevo. |
 
@@ -76,8 +77,8 @@ Los atajos de teclado solo funcionan mientras TaskbarPop está en ejecución, as
 Los cambios se guardan solos y se aplican la próxima vez que abras un grupo.
 
 - **Grupos:** crea, renombra y elimina grupos. Agrega, quita y reordena aplicaciones. También puedes arrastrar archivos y accesos directos a un grupo. Haz clic en el icono de un grupo o de una aplicación para usar tu propia imagen: PNG, JPG, BMP, ICO o el icono de un programa o acceso directo. Elige “Agregar sitio web…” para agregar un sitio web: el nombre y el icono son opcionales, y si no eliges un icono, TaskbarPop intenta usar el del sitio. Los elementos que no se encuentran aparecen marcados, y con “Ubicar…” puedes indicar su nueva ubicación. Para asignar un atajo de teclado a un grupo, haz clic en el botón pequeño “Atajo de teclado”, debajo del nombre del grupo. En el cuadro que se abre, haz clic en el campo y pulsa las teclas que quieras, por ejemplo Ctrl+Alt+1. El atajo se guarda al momento; pulsa Esc para cancelar. Después, el botón muestra el atajo. Para desactivarlo sin perderlo, haz clic en el botón y desmarca “Activar el atajo de teclado”. Las letras y los números necesitan dos de las teclas Ctrl, Alt y Shift, y de F1 a F12 hace falta Ctrl o Alt. No se pueden usar Alt+F4 ni la tecla Windows.
-- **Apariencia:** elige el estilo, la animación y el tema, con vista previa.
-- **General:** elige el idioma, si TaskbarPop se inicia con Windows, si al hacer clic en una aplicación abierta se cambia a su ventana y si TaskbarPop se actualiza automáticamente. En “Informes de problemas” puedes abrir el archivo de registro, copiar la información de diagnóstico e informar de un problema.
+- **Apariencia:** elige la disposición, el estilo, la animación y el tema, con vista previa.
+- **General:** elige el idioma, si TaskbarPop se inicia con Windows, si al hacer clic en una aplicación abierta se cambia a su ventana y si TaskbarPop se actualiza automáticamente. Cuatro opciones cambian el comportamiento de un grupo abierto: “Cerrar al alejar el puntero” (desactivada al principio), “Mostrar los nombres de las aplicaciones”, “Mostrar puntos en las aplicaciones abiertas” y “Mostrar la sugerencia de ventana nueva”. En “Informes de problemas” puedes abrir el archivo de registro, copiar la información de diagnóstico e informar de un problema.
 
 Si cambias el nombre de un grupo ya anclado, desánclalo y vuelve a anclarlo para que el nombre se actualice en la barra de tareas.
 
@@ -125,15 +126,20 @@ Un atajo de teclado que agregues o cambies aquí funciona después de abrir cual
 
 TaskbarPop guarda una copia de `groups.json` en `%USERPROFILE%\.taskbarpop\backups` antes de cambiarlo desde la ventana de configuración. Con ese cambio se pierden los comentarios y el formato del archivo.
 
-El estilo, la animación, el tema, el idioma, lo que ocurre al hacer clic en una aplicación abierta y las actualizaciones automáticas están en `settings.json`, en la misma carpeta:
+La disposición, el estilo, la animación, el tema, el idioma, lo que ocurre al hacer clic en una aplicación abierta, las cuatro opciones de los grupos abiertos y las actualizaciones automáticas están en `settings.json`, en la misma carpeta:
 
 | Opción | Valores |
 |---|---|
+| `layout` | `arc`, `grid` |
 | `style` | `circle`, `fan`, `bare` |
 | `feel` | `smooth`, `soft`, `bouncy` |
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `collapseOnLeave` | `on`, `off` |
+| `showNames` | `on`, `off` |
+| `showDots` | `on`, `off` |
+| `showHint` | `on`, `off` |
 | `autoUpdate` | `on`, `off` |
 
 ## Tamaño y recursos

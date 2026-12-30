@@ -60,14 +60,15 @@ fn glossary() -> HashMap<String, HashMap<String, String>> {
     rows[1..].iter().map(|row| (row[0].clone(), names.iter().cloned().zip(row.iter().cloned()).skip(1).collect())).collect()
 }
 
-const WORDS: [(&str, &[&str]); 13] = [
+const WORDS: [(&str, &[&str]); 14] = [
     ("TaskbarPop Settings", &["settingsTitle"]),
     ("Language", &["languageLabel"]),
     ("Use system setting", &["useSystemSetting"]),
     ("Groups／Appearance／General", &["groupsPage", "appearancePage", "generalPage"]),
     ("Undo／Cancel", &["undo", "cancel"]),
     ("Settings…／Exit", &["settingsCommand", "exitCommand"]),
-    ("Circles／Arc／Icons only", &["styleCircle", "styleFan", "styleBare"]),
+    ("Layout／Arc／Grid", &["layout", "layoutArc", "layoutGrid"]),
+    ("Circles／Shared plate／Icons only", &["styleCircle", "styleFan", "styleBare"]),
     ("Smooth／Soft／Bouncy", &["feelSmooth", "feelSoft", "feelBouncy"]),
     ("Light／Dark", &["themeLight", "themeDark"]),
     ("Running", &["running"]),
@@ -110,6 +111,21 @@ fn glossary_words_are_used_exactly() {
             }
         }
     }
+}
+
+// 共用底板在格狀時不是弧形，所以風格的名稱不能和布局的相同。
+#[test]
+fn shared_plate_is_not_named_after_a_layout() {
+    for language in Language::ALL {
+        let texts = Texts(language);
+        for layout in [texts.layout_arc(), texts.layout_grid()] {
+            assert_ne!(texts.style_fan(), layout, "{language:?}");
+        }
+    }
+    let texts = Texts(Language::ZhHant);
+    assert_eq!([texts.style_fan(), texts.style_fan_hint()], ["共用底板", "整組共用一塊底板"]);
+    assert_eq!([texts.layout(), texts.layout_arc(), texts.layout_grid()], ["布局", "弧形", "格狀"]);
+    assert_eq!([texts.layout_arc_hint(), texts.layout_grid_hint()], ["排成半圓，7 個以上分兩圈", "排成整齊的行列，每列最多 4 個"]);
 }
 
 #[test]
@@ -160,6 +176,7 @@ fn buttons_are_mentioned_by_their_own_text() {
             ("next", "putOnTaskbarDirectlyHint"),
             ("putOnTaskbar", "putOnTaskbarDirectlyHint"),
             ("openFolder", "notPinnedOpenFolder"),
+            ("switchToOpenWindows", "showDotsHint"),
         ] {
             assert!(texts[sentence].contains(&quoted(language, &texts[button])), "{language:?} {sentence}：{}", texts[sentence]);
         }
@@ -169,7 +186,7 @@ fn buttons_are_mentioned_by_their_own_text() {
             Language::De => "Umschalt",
             _ => "Shift",
         };
-        for sentence in ["groupShortcutsHint", "pinFromFolderHint", "switchToOpenWindowsHint", "openNewWindowKeys", "openNewWindowHint"] {
+        for sentence in ["groupShortcutsHint", "pinFromFolderHint", "switchToOpenWindowsHint", "showHintHint", "openNewWindowKeys", "openNewWindowHint"] {
             assert!(texts[sentence].contains(key), "{language:?} {sentence}");
             assert!(key == "Shift" || !texts[sentence].contains("Shift"), "{language:?} {sentence}");
         }
@@ -235,7 +252,7 @@ fn only_the_listed_texts_are_the_same_as_in_english() {
             Language::Ja => vec!["ok"],
             Language::Es => vec!["generalPage", "chatGroup"],
             Language::PtBr => vec!["ok", "unnamedApp", "chatGroup"],
-            Language::Fr => vec!["pages", "ok", "style", "styleFan", "feel", "versionLabel"],
+            Language::Fr => vec!["pages", "ok", "layoutArc", "style", "feel", "versionLabel"],
             Language::De => vec!["ok", "groupName", "feel", "chatGroup", "versionLabel"],
             _ => vec![],
         };

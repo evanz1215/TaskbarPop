@@ -1,9 +1,12 @@
 //! 一個群組展開的視窗。收合後就關閉，下次展開是新的視窗。
 
+use taskbarpop_core::layout::Rect;
+use taskbarpop_core::settings::CollapseOnLeave;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_pop::fan::{Action, Fan, Phase};
 use taskbarpop_pop::frame::Anchor;
 use taskbarpop_pop::raster::Canvas;
+use taskbarpop_pop::view::Move;
 use taskbarpop_shell::com::to_io;
 use taskbarpop_shell::screens;
 use windows::Win32::Foundation::*;
@@ -17,6 +20,7 @@ use windows_core::{HSTRING, PCWSTR, w};
 use crate::automation::{self, Automation};
 use crate::events::Poster;
 use crate::frame_trace::{self, FrameTrace};
+use crate::leave_watch::LeaveWatch;
 use crate::press_watch::PressWatch;
 
 pub const CLASS: PCWSTR = w!("TaskbarPop.Fan");
@@ -88,6 +92,7 @@ pub struct FanWindow {
     surface: Surface,
     automation: Automation,
     presses: PressWatch,
+    leave: LeaveWatch,
     pressed: Option<usize>,
     had_foreground: bool,
     dirty: bool,
@@ -131,6 +136,13 @@ impl FanWindow {
                 return Err(to_io(error));
             }
         };
+        let area = Rect {
+            left: pixels.x as f64,
+            top: pixels.y as f64,
+            right: (pixels.x + pixels.width) as f64,
+            bottom: (pixels.y + pixels.height) as f64,
+        };
+        let leave = LeaveWatch::new(fan.settings().collapse_on_leave == CollapseOnLeave::On, [area, anchor.button], screens::cursor);
         let automation = Automation::new(window, poster, automation::State { title, ..Default::default() });
         let mut fan_window = Self {
             number,
@@ -140,6 +152,7 @@ impl FanWindow {
             surface,
             automation,
             presses: PressWatch::new(async_state),
+            leave,
             pressed: None,
             had_foreground: false,
             dirty: true,
@@ -286,6 +299,7 @@ impl FanWindow {
     pub fn focus(&mut self, index: usize) {
         if index < self.fan.view.len() && !self.fan.is_closing() {
             self.fan.view.focus(Some(index));
+            self.leave.wait_for_move();
             self.fan.view.set_keyboard(true);
             self.dirty = true;
         }
@@ -368,11 +382,13 @@ impl FanWindow {
             return Vec::new();
         }
         let view = &mut self.fan.view;
+        if let Some(to) = focus_key(key, key_down(VK_SHIFT), &mut self.leave) {
+            view.move_focus(to);
+            self.dirty = true;
+            return Vec::new();
+        }
         match key {
             VK_ESCAPE => self.collapse(),
-            VK_LEFT => view.move_focus(-1),
-            VK_RIGHT => view.move_focus(1),
-            VK_TAB => view.move_focus(if key_down(VK_SHIFT) { -1 } else { 1 }),
             VK_RETURN => {
                 if let Some(index) = view.focused() {
                     return self.choose(index);
@@ -391,33 +407,105 @@ impl FanWindow {
         Vec::new()
     }
 
-    /// 選單關閉後，它開著時按過的滑鼠鍵都不算。
+    /// 選單關閉後，它開著時按過的滑鼠鍵都不算；滑鼠可能停在選單上，等它動過才看有沒有離開。
     pub fn forget_presses(&mut self) {
         self.presses.poll();
+        self.leave.wait_for_move();
         self.pressed = None;
     }
 
     /// 沒拿到焦點就不會收到失焦通知，要自己看滑鼠有沒有按在外面；選單開著時略過的失焦也在這裡補上。
-    /// 停留提示也在這裡更新。
+    /// 停留提示與滑鼠離開後的收合也在這裡。
     pub fn poll(&mut self, menu_open: bool) -> Vec<Outcome> {
         if self.fan.is_closing() {
             return Vec::new();
         }
         self.dirty |= self.fan.view.update_hint(crate::events::now());
         let pressed = self.presses.poll();
-        let foreground = unsafe { GetForegroundWindow() };
-        if foreground == self.window {
-            self.had_foreground = true;
-            return Vec::new();
+        let foreground = match unsafe { GetForegroundWindow() } {
+            window if window == self.window => Foreground::Own,
+            window if window.is_invalid() => Foreground::Nothing,
+            _ => Foreground::Other,
+        };
+        self.had_foreground |= foreground == Foreground::Own;
+        let left = self.check_leave(foreground, menu_open, pressed, crate::events::now());
+        let pressed_outside = pressed && !menu_open && foreground != Foreground::Own && !is_own_window_under_cursor();
+        match decide(foreground, self.had_foreground, menu_open, pressed_outside, left) {
+            Decision::Stay => Vec::new(),
+            Decision::Collapse => {
+                self.collapse();
+                Vec::new()
+            }
+            Decision::Dismiss => self.dismiss(),
         }
+    }
+
+    /// 滑鼠是不是離開得夠久了；pressed 是上次檢查之後按過滑鼠鍵。
+    fn check_leave(&mut self, foreground: Foreground, menu_open: bool, pressed: bool, now: f64) -> bool {
         if menu_open {
-            return Vec::new();
+            self.leave.wait_for_move();
+            return false;
         }
-        // 切換視窗的瞬間會沒有前景視窗，等下一次再判斷。
-        if self.had_foreground && !foreground.is_invalid() || pressed && !is_own_window_under_cursor() {
-            return self.dismiss();
+        if is_switching(foreground, self.had_foreground) {
+            // 這時不會收合，問了會用掉只有一次的回報；前景恢復後重新算。
+            self.leave.restart();
+            return false;
         }
-        Vec::new()
+        self.leave.poll(now, pressed || self.presses.is_down())
+    }
+}
+
+/// 現在的前景視窗是誰。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Foreground {
+    Own,
+    Other,
+    Nothing,
+}
+
+/// 一次 poll 之後要做的事；Dismiss 是因為使用者去了別的地方，Collapse 和按 Esc 相同。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Decision {
+    Stay,
+    Collapse,
+    Dismiss,
+}
+
+/// 切換視窗的瞬間會沒有前景視窗，等下一次再判斷。
+fn is_switching(foreground: Foreground, had_foreground: bool) -> bool {
+    had_foreground && foreground == Foreground::Nothing
+}
+
+/// left 是滑鼠離開得夠久了。
+fn decide(foreground: Foreground, had_foreground: bool, menu_open: bool, pressed_outside: bool, left: bool) -> Decision {
+    if menu_open {
+        return Decision::Stay;
+    }
+    let lost = had_foreground && foreground == Foreground::Other;
+    if lost || pressed_outside && foreground != Foreground::Own {
+        return Decision::Dismiss;
+    }
+    if left && !is_switching(foreground, had_foreground) { Decision::Collapse } else { Decision::Stay }
+}
+
+/// 同 focus_move；用鍵盤移動焦點之後，滑鼠要動過才算離開。
+fn focus_key(key: VIRTUAL_KEY, shift: bool, leave: &mut LeaveWatch) -> Option<Move> {
+    let to = focus_move(key, shift);
+    if to.is_some() {
+        leave.wait_for_move();
+    }
+    to
+}
+
+/// 這個鍵怎麼移動焦點；不是移動焦點的鍵是 None。
+fn focus_move(key: VIRTUAL_KEY, shift: bool) -> Option<Move> {
+    match key {
+        VK_LEFT => Some(Move::Item(-1)),
+        VK_RIGHT => Some(Move::Item(1)),
+        VK_TAB => Some(Move::Item(if shift { -1 } else { 1 })),
+        VK_UP => Some(Move::Row(-1)),
+        VK_DOWN => Some(Move::Row(1)),
+        _ => None,
     }
 }
 
@@ -450,7 +538,230 @@ fn status(texts: Texts, windows: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::sync::Arc;
+    use taskbarpop_core::config::{Group, Item};
     use taskbarpop_core::language::Language;
+    use taskbarpop_core::layout::Point;
+    use taskbarpop_core::settings::Settings;
+    use taskbarpop_pop::frame::{Frame, Screen};
+    use taskbarpop_pop::raster::Bitmap;
+    use taskbarpop_pop::theme::Theme;
+    use taskbarpop_pop::view::Icon;
+
+    #[test]
+    fn arrow_keys_and_tab_move_the_focus_and_other_keys_do_not() {
+        for shift in [false, true] {
+            let moves = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN].map(|key| focus_move(key, shift));
+            assert_eq!(moves, [Some(Move::Item(-1)), Some(Move::Item(1)), Some(Move::Row(-1)), Some(Move::Row(1))]);
+            assert_eq!([VK_ESCAPE, VK_RETURN, VK_SPACE, VK_F10].map(|key| focus_move(key, shift)), [None; 4]);
+        }
+        assert_eq!([false, true].map(|shift| focus_move(VK_TAB, shift)), [Some(Move::Item(1)), Some(Move::Item(-1))]);
+    }
+
+    #[test]
+    fn only_keys_that_move_the_focus_pause_leaving() {
+        thread_local!(static CURSOR: Cell<Point> = const { Cell::new(Point { x: 0.0, y: 0.0 }) });
+        fn cursor() -> Point {
+            CURSOR.get()
+        }
+        let area = Rect { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 };
+        // 離開 0.25 秒時按這個鍵，滑鼠不再動；回傳 0.5 秒時收不收。
+        let leaves = |key, shift| {
+            let mut leave = LeaveWatch::new(true, [area, area], cursor);
+            CURSOR.set(Point::new(5.0, 5.0));
+            assert!(!leave.poll(1.0, false));
+            CURSOR.set(Point::new(50.0, 5.0));
+            assert!(!leave.poll(2.0, false));
+            assert!(!leave.poll(2.25, false));
+            assert_eq!(focus_key(key, shift, &mut leave), focus_move(key, shift));
+            leave.poll(2.5, false)
+        };
+        for shift in [false, true] {
+            assert_eq!([VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_TAB].map(|key| leaves(key, shift)), [false; 5]);
+            assert_eq!([VK_ESCAPE, VK_RETURN, VK_SPACE, VK_F10, VK_SHIFT, VK_A].map(|key| leaves(key, shift)), [true; 6]);
+        }
+    }
+
+    unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }
+
+    /// 兩個項目的視窗，只建立、不顯示。
+    fn hidden_window(settings: Settings) -> FanWindow {
+        let class = WNDCLASSW { lpfnWndProc: Some(procedure), lpszClassName: CLASS, ..Default::default() };
+        // 已經註冊過時會失敗，沿用就好。
+        unsafe { RegisterClassW(&class) };
+        let bounds = Rect { left: 0.0, top: 0.0, right: 2560.0, bottom: 1440.0 };
+        let screen = Screen { bounds, work: Rect { bottom: 1392.0, ..bounds }, scale: 1.0, refresh_ms: 8.33 };
+        let anchor = Anchor::from_screen(screen);
+        let items = ["甲", "乙"].map(|name| Item::app(name, name)).to_vec();
+        let group = Group { id: "dev".into(), name: "開發".into(), items, icon: None };
+        let icon = Arc::new(Icon { image: Bitmap::new(96, 96), pale: false });
+        let frame = Frame::compute(settings.layout, 2, &anchor);
+        let fan = Fan::new(group, vec![icon; 2], settings, Theme { light: false, accent: 0xFF0067C0 }, frame, false);
+        let poster = Poster::new(std::sync::mpsc::channel().0, HWND::default());
+        FanWindow::new(1, fan, anchor, poster, 0.0, 0.0, None).unwrap()
+    }
+
+    #[test]
+    fn focus_moved_by_assistive_technology_pauses_leaving() {
+        thread_local!(static CURSOR: Cell<Point> = const { Cell::new(Point { x: 0.0, y: 0.0 }) });
+        fn cursor() -> Point {
+            CURSOR.get()
+        }
+        let area = Rect { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 };
+        // 離開 0.25 秒時移動焦點；沒有第 2 個項目，焦點沒有移動就照常收合。
+        for (index, focused, leaves) in [(1, Some(1), false), (2, None, true)] {
+            let mut window = hidden_window(Settings::default());
+            window.leave = LeaveWatch::new(true, [area, area], cursor);
+            CURSOR.set(Point::new(5.0, 5.0));
+            assert!(!window.leave.poll(1.0, false));
+            CURSOR.set(Point::new(50.0, 5.0));
+            assert!(!window.leave.poll(2.0, false));
+            assert!(!window.leave.poll(2.25, false));
+            window.focus(index);
+            assert_eq!(window.fan.view.focused(), focused);
+            assert_eq!(window.leave.poll(2.5, false), leaves, "{index}");
+            if !leaves {
+                // 滑鼠動過之後重新算。
+                assert!(!window.leave.poll(12.5, false));
+                CURSOR.set(Point::new(51.0, 5.0));
+                assert!(!window.leave.poll(13.0, false));
+                assert!(window.leave.poll(13.5, false));
+            }
+        }
+    }
+
+    thread_local! {
+        static POINTER: Cell<Point> = const { Cell::new(Point { x: 0.0, y: 0.0 }) };
+        static BUTTON: Cell<i16> = const { Cell::new(0) };
+    }
+
+    /// 離展開的視窗與工作列按鈕都很遠的兩個位置。
+    const AWAY: Point = Point { x: 10.0, y: 10.0 };
+    const FARTHER: Point = Point { x: 11.0, y: 10.0 };
+
+    /// 滑鼠位置與按鍵都是假的、滑鼠在視窗裡的視窗；button 是建立時滑鼠鍵的狀態。
+    fn watched_window(collapse_on_leave: CollapseOnLeave, button: i16) -> FanWindow {
+        let mut window = hidden_window(Settings { collapse_on_leave, ..Default::default() });
+        let pixels = window.fan.frame.pixels;
+        POINTER.set(Point::new((pixels.x + pixels.width / 2) as f64, (pixels.y + pixels.height / 2) as f64));
+        BUTTON.set(button);
+        window.leave.read_from(|| POINTER.get());
+        window.presses = PressWatch::new(|_| BUTTON.get());
+        window
+    }
+
+    /// 照常駐程式的方式一直問，直到收合或過了 seconds 秒；回傳過了幾秒收合。
+    fn poll_for(window: &mut FanWindow, menu_open: bool, seconds: f64) -> Option<f64> {
+        let start = crate::events::now();
+        loop {
+            // 和按 Esc 一樣，自己收合，沒有要別人做的事。
+            assert_eq!(window.poll(menu_open), []);
+            let elapsed = crate::events::now() - start;
+            if window.fan.is_closing() {
+                return Some(elapsed);
+            }
+            if elapsed >= seconds {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// 時限內收合，而且不早於半秒。
+    fn assert_leaves(window: &mut FanWindow) {
+        let elapsed = poll_for(window, false, 10.0).expect("10 秒內要收合");
+        assert!(elapsed >= 0.5, "{elapsed}");
+    }
+
+    #[test]
+    fn polling_collapses_after_leaving_only_when_turned_on() {
+        for setting in [CollapseOnLeave::On, CollapseOnLeave::Off] {
+            let mut window = watched_window(setting, 0);
+            assert_eq!(poll_for(&mut window, false, 0.0), None);
+            POINTER.set(AWAY);
+            match setting {
+                CollapseOnLeave::On => assert_leaves(&mut window),
+                CollapseOnLeave::Off => assert_eq!(poll_for(&mut window, false, 0.8), None),
+            }
+        }
+    }
+
+    #[test]
+    fn polling_waits_for_the_pointer_to_move_after_a_menu() {
+        let mut window = watched_window(CollapseOnLeave::On, 0);
+        assert_eq!(poll_for(&mut window, false, 0.0), None);
+        POINTER.set(AWAY);
+        assert_eq!(poll_for(&mut window, true, 0.8), None);
+        window.forget_presses();
+        assert_eq!(poll_for(&mut window, false, 0.8), None);
+        POINTER.set(FARTHER);
+        assert_leaves(&mut window);
+    }
+
+    #[test]
+    fn polling_takes_the_held_button_from_the_press_watch() {
+        // 建立時就按著，不算新按下。
+        let mut window = watched_window(CollapseOnLeave::On, i16::MIN);
+        assert_eq!(poll_for(&mut window, false, 0.0), None);
+        POINTER.set(AWAY);
+        assert_eq!(poll_for(&mut window, false, 0.8), None);
+        BUTTON.set(0);
+        assert_leaves(&mut window);
+    }
+
+    #[test]
+    fn switching_windows_starts_leaving_over() {
+        use Foreground::*;
+        // 沒有前景視窗的時間點；之後第 4 秒恢復，滑鼠一直停在同一個地方。
+        for gaps in [&[3.75][..], &[2.25, 2.5, 3.0, 3.75]] {
+            let mut window = watched_window(CollapseOnLeave::On, 0);
+            window.had_foreground = true;
+            assert!(!window.check_leave(Own, false, false, 1.0));
+            POINTER.set(AWAY);
+            let left = if gaps.len() == 1 { 3.5 } else { 2.0 };
+            assert!(!window.check_leave(Own, false, false, left));
+            for &now in gaps {
+                assert!(!window.check_leave(Nothing, false, false, now), "{now}");
+            }
+            let reports = [4.0, 4.25, 4.375, 4.5].map(|now| window.check_leave(Own, false, false, now));
+            assert_eq!(reports, [false, false, false, true], "{gaps:?}");
+        }
+    }
+
+    #[test]
+    fn leaving_collapses_only_while_nothing_else_decides() {
+        use Decision::*;
+        use Foreground::*;
+        // 現在的前景、曾是前景、按在外面 → 滑鼠沒離開時、離開時。選單沒有開著。
+        for (foreground, had, pressed, staying, left) in [
+            (Own, false, false, Stay, Collapse),
+            (Own, false, true, Stay, Collapse),
+            (Own, true, false, Stay, Collapse),
+            (Own, true, true, Stay, Collapse),
+            (Other, false, false, Stay, Collapse),
+            (Other, false, true, Dismiss, Dismiss),
+            (Other, true, false, Dismiss, Dismiss),
+            (Other, true, true, Dismiss, Dismiss),
+            (Nothing, false, false, Stay, Collapse),
+            (Nothing, false, true, Dismiss, Dismiss),
+            (Nothing, true, false, Stay, Stay),
+            (Nothing, true, true, Dismiss, Dismiss),
+        ] {
+            let when = format!("{foreground:?} {had} {pressed}");
+            assert_eq!(decide(foreground, had, false, pressed, false), staying, "{when}");
+            assert_eq!(decide(foreground, had, false, pressed, true), left, "{when}");
+            assert_eq!([false, true].map(|left| decide(foreground, had, true, pressed, left)), [Stay; 2], "{when}");
+            // 2.3 的判斷；關閉設定時 left 永遠是 false。
+            for menu_open in [false, true] {
+                let before = foreground != Own && !menu_open && (had && foreground != Nothing || pressed);
+                let expected = if before { Dismiss } else { Stay };
+                assert_eq!(decide(foreground, had, menu_open, pressed, false), expected, "{when} {menu_open}");
+            }
+        }
+    }
 
     #[test]
     fn status_tells_how_many_windows_are_open() {

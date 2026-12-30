@@ -1,4 +1,4 @@
-//! 外觀頁：選風格、動畫手感與主題，選了就存，並在旁邊播給使用者看。
+//! 外觀頁：選布局、風格、動畫手感與主題，選了就存，並在旁邊播給使用者看。
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::Button;
@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use taskbarpop_core::language::LanguageChoice;
 use taskbarpop_core::safe_file;
-use taskbarpop_core::settings::{Change, Feel, Settings, Style, Theme, WhenRunning};
+use taskbarpop_core::settings::{Change, Feel, LayoutKind, Settings, Style, Theme, WhenRunning};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::error_log;
 
@@ -25,17 +25,29 @@ pub struct LookPage {
     look: Entity<LookSettings>,
     pub preview: Entity<Preview>,
     shown: Settings,
-    /// 三欄選項的焦點。
-    focus: [[FocusHandle; 3]; 3],
+    /// 每一欄選項的焦點，順序和 fields 相同。
+    focus: [Vec<FocusHandle>; 4],
+    /// 上次重畫時焦點在哪一欄的哪一項，移動了才捲。
+    focused: Option<(usize, usize)>,
+    scroll: ScrollHandle,
     visible: bool,
     saving: bool,
 }
 
 impl EventEmitter<Notice> for LookPage {}
 
-/// 只有這一頁會用到的設定；換語言或改了點開著的 App 時要做什麼都不會變，預覽才不會重畫或重播。
+/// 只有這一頁會用到的設定；換語言、改了點開著的 App 時要做什麼或展開後的顯示選項都不會變，預覽才不會重畫或重播。
 fn only_look(settings: Settings) -> Settings {
-    Settings { language: LanguageChoice::System, when_running: WhenRunning::Switch, auto_update: Default::default(), ..settings }
+    Settings {
+        language: LanguageChoice::System,
+        when_running: WhenRunning::Switch,
+        auto_update: Default::default(),
+        collapse_on_leave: Default::default(),
+        show_names: Default::default(),
+        show_dots: Default::default(),
+        show_hint: Default::default(),
+        ..settings
+    }
 }
 
 impl LookPage {
@@ -56,8 +68,9 @@ impl LookPage {
         })
         .detach();
         let shown = only_look(look.read(cx).current());
-        let focus = std::array::from_fn(|_| std::array::from_fn(|_| cx.focus_handle()));
-        Self { session, look, preview: cx.new(|_| Preview::new(shell)), shown, focus, visible: false, saving: false }
+        let counts = [LayoutKind::ALL.len(), Style::ALL.len(), Feel::ALL.len(), Theme::ALL.len()];
+        let focus = counts.map(|count| (0..count).map(|_| cx.focus_handle()).collect());
+        Self { session, look, preview: cx.new(|_| Preview::new(shell)), shown, focus, focused: None, scroll: ScrollHandle::new(), visible: false, saving: false }
     }
 
     /// 切換到這一頁時呼叫，預覽會播一次。
@@ -107,21 +120,47 @@ impl LookPage {
     fn choose(&mut self, field: usize, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.focus[field][at].focus(window, cx);
         if self.chosen(field) != at {
-            self.save([Change::Style(Style::ALL[at]), Change::Feel(Feel::ALL[at]), Change::Theme(Theme::ALL[at])][field], cx);
+            let change = match field {
+                0 => Change::Layout(LayoutKind::ALL[at]),
+                1 => Change::Style(Style::ALL[at]),
+                2 => Change::Feel(Feel::ALL[at]),
+                _ => Change::Theme(Theme::ALL[at]),
+            };
+            self.save(change, cx);
+        }
+    }
+
+    /// 用鍵盤把焦點移到別的選項時，把那一欄捲進畫面；一般的元件拿到焦點時不會自己捲。
+    /// 用滑鼠點的不捲，不然放開時指著的已經不是按下的那一項。
+    fn reveal_focused(&mut self, window: &Window) {
+        let mut fields = self.focus.iter().enumerate();
+        let focused = fields.find_map(|(field, options)| Some((field, options.iter().position(|focus| focus.is_focused(window))?)));
+        if focused == self.focused {
+            return;
+        }
+        self.focused = focused;
+        if let Some((field, _)) = focused.filter(|_| window.last_input_was_keyboard()) {
+            self.scroll.scroll_to_item(field);
         }
     }
 
     fn chosen(&self, field: usize) -> usize {
         let at = match field {
-            0 => Style::ALL.iter().position(|v| *v == self.shown.style),
-            1 => Feel::ALL.iter().position(|v| *v == self.shown.feel),
+            0 => LayoutKind::ALL.iter().position(|v| *v == self.shown.layout),
+            1 => Style::ALL.iter().position(|v| *v == self.shown.style),
+            2 => Feel::ALL.iter().position(|v| *v == self.shown.feel),
             _ => Theme::ALL.iter().position(|v| *v == self.shown.theme),
         };
         at.unwrap_or(0)
     }
 
-    fn fields(texts: Texts) -> [Field; 3] {
+    fn fields(texts: Texts) -> [Field; 4] {
         [
+            (
+                "layout",
+                texts.layout(),
+                vec![(texts.layout_arc(), texts.layout_arc_hint()), (texts.layout_grid(), texts.layout_grid_hint())],
+            ),
             (
                 "style",
                 texts.style(),
@@ -153,7 +192,7 @@ impl LookPage {
     }
 
     fn option(&self, field: usize, id: &'static str, at: usize, (title, hint): (String, String), cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (colors, checked) = (Colors::of(cx), self.chosen(field) == at);
+        let (colors, checked, count) = (Colors::of(cx), self.chosen(field) == at, self.focus[field].len());
         let dot = div()
             .flex_none()
             .size(px(16.))
@@ -170,7 +209,7 @@ impl LookPage {
             .aria_description(hint.clone())
             .aria_toggled(if checked { Toggled::True } else { Toggled::False })
             .aria_position_in_set(at + 1)
-            .aria_size_of_set(3)
+            .aria_size_of_set(count)
             .track_focus(&self.focus[field][at].clone().tab_stop(checked))
             .flex()
             .gap(px(10.))
@@ -186,20 +225,27 @@ impl LookPage {
             .on_key_down(cx.listener(move |page, event: &KeyDownEvent, window, cx| {
                 // 單選的習慣是方向鍵到底後繞回另一端。
                 let to = match event.keystroke.key.as_str() {
-                    "up" | "left" => (at + 2) % 3,
-                    "down" | "right" => (at + 1) % 3,
+                    "up" | "left" => (at + count - 1) % count,
+                    "down" | "right" => (at + 1) % count,
                     _ => return,
                 };
                 cx.stop_propagation();
                 page.choose(field, to, window, cx);
             }))
             .child(dot)
-            .child(div().flex_1().min_w_0().child(title).child(small(hint, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().id("title").test_support().child(title))
+                    .child(div().id("hint").test_support().child(small(hint, cx))),
+            )
     }
 }
 
 impl Render for LookPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reveal_focused(window);
         let texts = Texts::current();
         let fields = Self::fields(texts).into_iter().enumerate().map(|(field, (id, title, options))| {
             let options: Vec<_> = options.into_iter().enumerate().map(|(at, option)| self.option(field, id, at, option, cx)).collect();
@@ -207,8 +253,10 @@ impl Render for LookPage {
             div().mb(px(14.)).child(heading).child(div().id(id).role(Role::RadioGroup).aria_label(title).children(options))
         });
         let fields: Vec<_> = fields.collect();
-        let options = div().flex_1().min_w(px(210.)).h_full();
-        let options = options.child(div().id("options").size_full().pr(px(12.)).children(fields).overflow_y_scrollbar());
+        // 每一欄都要直接放在捲動的元件裡，scroll_to_item 才找得到。
+        let list = div().id("options").size_full().pr(px(12.)).overflow_y_scroll().track_scroll(&self.scroll).children(fields);
+        let options = div().relative().flex_1().min_w(px(210.)).h_full().child(list).vertical_scrollbar(&self.scroll);
+        let options = options.id("options-area").test_support();
         let again = Button::new("play-again")
             .outline()
             .mt(px(10.))
@@ -219,7 +267,7 @@ impl Render for LookPage {
             .w(px(preview::WIDTH * preview::zoom(window)))
             .flex_none()
             .child(div().font_weight(FontWeight::SEMIBOLD).mb(px(6.)).child(texts.preview()))
-            .child(self.preview.clone())
+            .child(div().id("preview").test_support().child(self.preview.clone()))
             .child(div().flex().child(again));
         div()
             .size_full()

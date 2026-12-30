@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 use taskbarpop_core::layout::{Arc, INNER_RADIUS, ITEM_DIAMETER, OUTER_RADIUS};
 use taskbarpop_core::settings::Style;
 
-use crate::frame::Frame;
+use crate::frame::{Frame, PLATE_EDGE, expanded};
 use crate::raster::{Bitmap, Canvas};
 use crate::theme::{Color, PLATE_WIDTH, Palette, icon_size};
 
@@ -15,6 +15,8 @@ pub const RADIUS: f64 = ITEM_DIAMETER / 2.0;
 
 const BARE_ICON_SIDE: f64 = 74.0;
 const FLAT_RADIUS: f64 = PLATE_WIDTH / 2.0 - 4.0;
+// 格狀的共用底板的圓角，不含邊。
+const PLATE_CORNER: f64 = 24.0;
 // 兩圈的底板相隔 18，多蓋住兩邊各 2。
 const BETWEEN_WIDTH: f64 = OUTER_RADIUS - INNER_RADIUS - PLATE_WIDTH + 4.0;
 
@@ -32,7 +34,7 @@ pub fn disc(fill: Color, edge: Color, edge_width: f64, scale: f64) -> Bitmap {
     image.with_shadow(4.0 * scale, 18.0 * scale, 0.4)
 }
 
-/// 沒有邊和陰影的圓，放在扇形底板上用，比底板窄才不會凸出去。
+/// 沒有邊和陰影的圓，放在共用底板上用，比底板窄才不會凸出去。
 pub fn flat_disc(fill: Color, scale: f64) -> Bitmap {
     let side = even_pixels(DISC_SIDE, scale);
     let mut image = Bitmap::new(side, side);
@@ -53,21 +55,29 @@ pub fn icon(icon: &Bitmap, style: Style, scale: f64) -> Bitmap {
     image.with_shadow(2.0 * scale, 8.0 * scale, 0.45)
 }
 
+/// 整組共用的底板：弧形是一圈或兩圈的弧，格狀是圓角矩形。
 pub fn plate(frame: &Frame, palette: &Palette) -> Bitmap {
     let mut image = Bitmap::new(frame.pixels.width as usize, frame.pixels.height as usize);
     let (scale, mut canvas) = (frame.scale, image.canvas());
+    if let Some(plate) = frame.plate {
+        for (color, more) in [(palette.edge, PLATE_EDGE), (palette.plate, 0.0)] {
+            let area = expanded(plate, more);
+            let area = (area.left * scale, area.top * scale, area.right * scale, area.bottom * scale);
+            canvas.rounded(area, (PLATE_CORNER + more) * scale, color);
+        }
+    }
     let between = match frame.arcs[..] {
         [inner, outer] => Some(between(inner, outer)),
         _ => None,
     };
     // 先畫完所有的邊再畫底，兩圈才會連成一片。
-    for (color, more) in [(palette.edge, 1.0), (palette.plate, 0.0)] {
+    for (color, more) in [(palette.edge, PLATE_EDGE), (palette.plate, 0.0)] {
         for arc in &frame.arcs {
             draw_arc(&mut canvas, arc, color, PLATE_WIDTH + 2.0 * more, scale, true);
         }
         if let Some(arc) = between {
-            // 平頭沒有往外多出來的部分，兩端各縮 1 才看得到邊。
-            let cut = (1.0 - more) / arc.radius;
+            // 平頭沒有往外多出來的部分，兩端各縮一個邊寬才看得到邊。
+            let cut = (PLATE_EDGE - more) / arc.radius;
             let arc = Arc { start: arc.start + cut, end: arc.end - cut, ..arc };
             draw_arc(&mut canvas, &arc, color, BETWEEN_WIDTH + 2.0 * more, scale, false);
         }

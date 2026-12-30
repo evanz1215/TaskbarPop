@@ -92,9 +92,14 @@ pub fn text(facts: &Facts) -> String {
     for (at, group) in facts.groups.iter().enumerate() {
         lines.push(format!("  {}: {}", at + 1, counted(group.items.len(), "item", "items")));
     }
+    lines.push(format!("Layout: {}", settings.layout.value()));
     lines.push(format!("Style: {}", settings.style.value()));
     lines.push(format!("Feel: {}", settings.feel.value()));
     lines.push(format!("Theme: {}", settings.theme.value()));
+    lines.push(format!("Close on leave: {}", settings.collapse_on_leave.value()));
+    lines.push(format!("Names: {}", settings.show_names.value()));
+    lines.push(format!("Dots: {}", settings.show_dots.value()));
+    lines.push(format!("Hint: {}", settings.show_hint.value()));
     lines.push(format!("Auto start: {}", switch(facts.auto_start)));
     let auto_update = if facts.can_update { settings.auto_update.value() } else { "not available" };
     lines.push(format!("Auto update: {auto_update}"));
@@ -176,7 +181,7 @@ impl System {
 mod tests {
     use taskbarpop_core::config::Item;
     use taskbarpop_core::language::LanguageChoice;
-    use taskbarpop_core::settings::{AutoUpdate, Feel, Style, Theme, WhenRunning};
+    use taskbarpop_core::settings::{AutoUpdate, CollapseOnLeave, Feel, LayoutKind, Show, Style, Theme, WhenRunning};
 
     use super::*;
 
@@ -205,12 +210,14 @@ mod tests {
 
     fn settings() -> Settings {
         Settings {
+            layout: LayoutKind::Grid,
             style: Style::Fan,
             feel: Feel::Bouncy,
             theme: Theme::Dark,
             language: LanguageChoice::System,
             when_running: WhenRunning::Switch,
             auto_update: AutoUpdate::Off,
+            ..Default::default()
         }
     }
 
@@ -238,9 +245,14 @@ mod tests {
             \x20 1: 3 items\n\
             \x20 2: 1 item\n\
             \x20 3: 0 items\n\
+            Layout: grid\n\
             Style: fan\n\
             Feel: bouncy\n\
             Theme: dark\n\
+            Close on leave: off\n\
+            Names: on\n\
+            Dots: on\n\
+            Hint: on\n\
             Auto start: on\n\
             Auto update: off\n\
             error.log: 2 entries, last 2026-01-02 03:04:05\n";
@@ -267,15 +279,47 @@ mod tests {
             Screens: 0\n\
             Pinning: manual, from the shortcuts folder\n\
             Groups: 0\n\
+            Layout: arc\n\
             Style: circle\n\
             Feel: soft\n\
             Theme: system\n\
+            Close on leave: off\n\
+            Names: on\n\
+            Dots: on\n\
+            Hint: on\n\
             Auto start: off\n\
             Auto update: not available\n\
             error.log: 0 entries\n";
         assert_eq!(text(&facts), expected);
         let direct = text(&Facts { pinning: Pinning::Direct, ..facts });
         assert_eq!(direct.lines().nth(4), Some("Pinning: direct"));
+    }
+
+    #[test]
+    fn each_display_option_has_its_own_line() {
+        let system = System::default();
+        let lines = |settings: Settings| {
+            let facts = Facts {
+                version: "2.0.0",
+                language: Language::En,
+                settings,
+                pinning: Pinning::Direct,
+                groups: &[],
+                auto_start: false,
+                can_update: true,
+                system: &system,
+            };
+            text(&facts).lines().skip_while(|line| !line.starts_with("Theme: ")).skip(1).take(4).map(str::to_string).collect::<Vec<_>>()
+        };
+        let usual = Settings::default();
+        for (settings, expected) in [
+            (Settings { collapse_on_leave: CollapseOnLeave::On, ..usual }, ["Close on leave: on", "Names: on", "Dots: on", "Hint: on"]),
+            (Settings { show_names: Show::Off, ..usual }, ["Close on leave: off", "Names: off", "Dots: on", "Hint: on"]),
+            (Settings { show_dots: Show::Off, ..usual }, ["Close on leave: off", "Names: on", "Dots: off", "Hint: on"]),
+            (Settings { show_hint: Show::Off, ..usual }, ["Close on leave: off", "Names: on", "Dots: on", "Hint: off"]),
+        ] {
+            assert_eq!(lines(settings), expected);
+        }
     }
 
     #[test]

@@ -1,7 +1,8 @@
-//! 一般頁：語言、開機時自動啟動、切換到已開的視窗、打開捷徑資料夾與設定檔、問題回報，以及更新。
+//! 一般頁：語言、開機時自動啟動、切換到已開的視窗、展開後的收合與顯示、打開捷徑資料夾與設定檔、問題回報，以及更新。
 
 use std::io;
 
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::scroll::ScrollableElement;
@@ -11,7 +12,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, IndexPath};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use taskbarpop_core::language::{Language, LanguageChoice};
-use taskbarpop_core::settings::{AutoUpdate, Change, WhenRunning};
+use taskbarpop_core::settings::{AutoUpdate, Change, CollapseOnLeave, Settings, Show, WhenRunning};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{paths, safe_file, version};
 use taskbarpop_shell::auto_start::{self, AutoStart};
@@ -60,6 +61,28 @@ fn language_names() -> Vec<SharedString> {
 
 fn language_at(at: usize) -> LanguageChoice {
     at.checked_sub(1).map_or(LanguageChoice::System, |at| LanguageChoice::Set(Language::ALL[at]))
+}
+
+/// 展開後的一個選項：識別碼、名稱、說明、現在開著嗎，以及切換後要存的那一欄。
+type PopOption = (&'static str, String, String, bool, fn(bool) -> Change);
+
+fn show(on: bool) -> Show {
+    if on { Show::On } else { Show::Off }
+}
+
+fn pop_options(texts: Texts, settings: Settings) -> [PopOption; 4] {
+    [
+        (
+            "collapse-on-leave",
+            texts.collapse_on_leave(),
+            texts.collapse_on_leave_hint(),
+            settings.collapse_on_leave == CollapseOnLeave::On,
+            |on| Change::CollapseOnLeave(if on { CollapseOnLeave::On } else { CollapseOnLeave::Off }),
+        ),
+        ("show-names", texts.show_names(), texts.show_names_hint(), settings.show_names == Show::On, |on| Change::ShowNames(show(on))),
+        ("show-dots", texts.show_dots(), texts.show_dots_hint(), settings.show_dots == Show::On, |on| Change::ShowDots(show(on))),
+        ("show-hint", texts.show_hint(), texts.show_hint_hint(), settings.show_hint == Show::On, |on| Change::ShowHint(show(on))),
+    ]
 }
 
 impl GeneralPage {
@@ -265,11 +288,12 @@ impl GeneralPage {
         }
     }
 
-    fn row(&self, title: String, hint: Option<String>, control: impl IntoElement, cx: &App) -> Div {
+    fn row(&self, title: String, hint: Option<String>, control: impl IntoElement, cx: &App) -> style::Observed {
+        let id = SharedString::from(format!("row-{title}"));
         // 標題是右邊控制項的名稱，已經讀得到。
         let hint = hint.map(|hint| style::small_readable(SharedString::from(format!("hint-{title}")), hint, cx));
-        let text = div().flex_1().min_w_0().child(title).children(hint);
-        style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.)).child(text).child(div().flex_none().child(control))
+        let text = div().flex_1().min_w_0().child(div().id("title").test_support().child(title)).children(hint);
+        style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.)).child(text).child(div().flex_none().child(control)).id(id).test_support()
     }
 
     /// 按鈕有三顆，放不下一行時會換行，所以放在說明的下面。這一列是一般頁的最後一列，不留下邊距。
@@ -340,6 +364,11 @@ impl Render for GeneralPage {
         let windows_switch = windows_switch.on_change(cx.listener(|page, on, _, cx| {
             page.save(Change::WhenRunning(if *on { WhenRunning::Switch } else { WhenRunning::Launch }), cx);
         }));
+        let options = pop_options(texts, settings).map(|(id, name, hint, on, change)| {
+            let (option_switch, option_box) = switch(id, name.clone(), on, cx);
+            let option_switch = option_switch.on_change(cx.listener(move |page, on, _, cx| page.save(change(*on), cx)));
+            self.row(name, Some(hint), option_box.child(option_switch), cx)
+        });
         let shortcuts = Button::new("open-shortcuts")
             .outline()
             .label(texts.open_folder())
@@ -368,6 +397,7 @@ impl Render for GeneralPage {
                 windows_box.child(windows_switch),
                 cx,
             ))
+            .children(options)
             .child(self.row(texts.group_shortcuts(), Some(texts.group_shortcuts_hint()), shortcuts, cx))
             .child(self.row(texts.settings_file(), Some(texts.settings_file_hint()), groups, cx))
             .children(update)
@@ -377,6 +407,13 @@ impl Render for GeneralPage {
             .flex()
             .flex_col()
             .child(style::page_title(texts.general_page()))
-            .child(div().flex_1().min_h_0().child(div().id("general").size_full().child(rows).overflow_y_scrollbar()))
+            .child(
+                div()
+                    .id("general-area")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().id("general").size_full().child(rows).overflow_y_scrollbar()),
+            )
     }
 }

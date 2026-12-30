@@ -2,19 +2,19 @@
 
 [English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · **Français** · [Deutsch](README.de.md)
 
-Regroupez les applications de la barre des tâches. Cliquez sur l’icône d’un groupe : ses applications apparaissent au-dessus, en arc de cercle.
+Regroupez les applications de la barre des tâches. Cliquez sur l’icône d’un groupe : ses applications apparaissent au-dessus, en arc de cercle ou en grille.
 
 <img src="../images/demo.gif" width="720" alt="Trois groupes de la barre des tâches qui s’ouvrent l’un après l’autre">
 
 - **Moins d’encombrement.** Une seule icône réunit jusqu’à 12 applications, fichiers, dossiers ou sites web.
 - **Rapide à configurer.** Au premier lancement, TaskbarPop repère les applications courantes de votre PC et propose des groupes.
 - **Retour à vos fenêtres.** Les applications déjà ouvertes ont un petit point en dessous. Cliquez sur l’une d’elles pour revenir à sa fenêtre.
-- **À votre goût.** Trois styles, trois animations et un thème clair ou sombre.
+- **À votre goût.** Deux dispositions, trois styles, trois animations et un thème clair ou sombre.
 - **9 langues.** TaskbarPop suit la langue d’affichage de Windows, ou celle que vous choisissez.
 
-<img src="../images/styles.png" width="732" alt="Les trois styles : Cercles, Arc et Icônes seules">
+<img src="../images/styles.png" width="732" alt="Les trois styles : Cercles, Fond partagé et Icônes seules">
 
-*Styles, de gauche à droite : Cercles, Arc, Icônes seules.*
+*Styles, de gauche à droite : Cercles, Fond partagé, Icônes seules.*
 
 ## Installation
 
@@ -57,11 +57,12 @@ Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez «
 |---|---|
 | Ouvrir ou fermer un groupe | Cliquez sur son icône. Échap ou un clic ailleurs le ferme aussi. |
 | Ouvrir un groupe au clavier | Appuyez sur le raccourci clavier du groupe, par exemple Ctrl+Alt+1. La première application est déjà sélectionnée : vous pouvez utiliser tout de suite les flèches gauche et droite et Entrée. Appuyez de nouveau sur le raccourci pour fermer le groupe. Le raccourci se définit dans la page « Groupes » des paramètres. |
-| Ouvrir une application | Cliquez dessus, ou sélectionnez-la avec les flèches gauche et droite, puis appuyez sur Entrée. Si elle est déjà ouverte, sa fenêtre s’affiche. |
+| Ouvrir une application | Cliquez dessus, ou sélectionnez-la avec les flèches gauche et droite, puis appuyez sur Entrée. Dans la grille, les flèches haut et bas changent de ligne. Si elle est déjà ouverte, sa fenêtre s’affiche. |
 | Relancer une application ouverte | Faites un clic droit dessus et choisissez « Ouvrir une nouvelle fenêtre ». Vous pouvez aussi cliquer dessus en maintenant la touche Maj enfoncée, ou avec le bouton central de la souris. |
 | Choisir une fenêtre d’une application | Faites un clic droit dessus et choisissez la fenêtre en haut du menu. Les fenêtres y figurent quand l’application en a deux ou plus, jusqu’à 9, en commençant par la dernière utilisée. |
 | Exécuter une application en tant qu’administrateur | Faites un clic droit dessus et choisissez « Exécuter en tant qu’administrateur ». Pour le faire à chaque fois, choisissez « Toujours exécuter en tant qu’administrateur » ou cliquez sur le bouclier à côté de l’application dans les paramètres. Windows peut encore vous demander de confirmer. Seules les applications compatibles proposent ces options. |
-| Changer de style | Faites un clic droit sur une application d’un groupe ouvert et choisissez « Cercles », « Arc » ou « Icônes seules ». |
+| Changer la disposition | Ouvrez les paramètres, choisissez « Apparence », puis « Arc » ou « Grille » sous « Disposition ». Ce choix s’applique à tous les groupes. |
+| Changer de style | Faites un clic droit sur une application d’un groupe ouvert et choisissez « Cercles », « Fond partagé » ou « Icônes seules ». |
 | Ouvrir les paramètres | Cliquez sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches, ou ouvrez TaskbarPop depuis le menu Démarrer. |
 | Quitter | Faites un clic droit sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches et choisissez « Quitter ». Un clic sur un groupe le relance. |
 
@@ -76,8 +77,8 @@ Les raccourcis clavier ne fonctionnent que lorsque TaskbarPop est en cours d’e
 Les modifications sont enregistrées automatiquement et s’appliquent à la prochaine ouverture d’un groupe.
 
 - **Groupes :** ajoutez, renommez et supprimez des groupes. Ajoutez, retirez et réorganisez les applications. Vous pouvez aussi faire glisser des fichiers et des raccourcis dans un groupe. Cliquez sur l’icône d’un groupe ou d’une application pour utiliser votre propre image : PNG, JPG, BMP, ICO, ou l’icône d’un programme ou d’un raccourci. Choisissez « Ajouter un site web… » pour ajouter un site web : le nom et l’icône sont facultatifs et, sans icône, TaskbarPop essaie d’utiliser celle du site. Les éléments introuvables sont signalés, et « Localiser… » permet d’indiquer leur nouvel emplacement. Pour attribuer un raccourci clavier à un groupe, cliquez sur le petit bouton « Raccourci clavier » sous le nom du groupe. Dans la fenêtre qui s’ouvre, cliquez sur le champ et appuyez sur les touches voulues, par exemple Ctrl+Alt+1. Le raccourci est enregistré aussitôt ; appuyez sur Échap pour annuler. Le bouton affiche ensuite le raccourci. Pour le désactiver sans le perdre, cliquez sur le bouton et décochez « Activer le raccourci clavier ». Les lettres et les chiffres demandent deux des touches Ctrl, Alt et Shift, et les touches F1 à F12 demandent Ctrl ou Alt. Alt+F4 et la touche Windows ne peuvent pas être utilisés.
-- **Apparence :** choisissez le style, l’animation et le thème, avec un aperçu.
-- **Général :** choisissez la langue, si TaskbarPop démarre avec Windows, si un clic sur une application ouverte bascule vers sa fenêtre et si TaskbarPop se met à jour automatiquement. Sous « Signalement de problèmes », vous pouvez ouvrir le fichier journal, copier les informations de diagnostic et signaler un problème.
+- **Apparence :** choisissez la disposition, le style, l’animation et le thème, avec un aperçu.
+- **Général :** choisissez la langue, si TaskbarPop démarre avec Windows, si un clic sur une application ouverte bascule vers sa fenêtre et si TaskbarPop se met à jour automatiquement. Quatre options changent le comportement d’un groupe ouvert : « Fermer quand le pointeur s’éloigne » (désactivée au départ), « Afficher le nom des applications », « Afficher des points sous les applications ouvertes » et « Afficher l’astuce de nouvelle fenêtre ». Sous « Signalement de problèmes », vous pouvez ouvrir le fichier journal, copier les informations de diagnostic et signaler un problème.
 
 Si vous renommez un groupe déjà épinglé, désépinglez-le puis épinglez-le de nouveau pour mettre à jour son nom dans la barre des tâches.
 
@@ -125,15 +126,20 @@ Un raccourci clavier ajouté ou modifié ici fonctionne après l’ouverture d�
 
 TaskbarPop sauvegarde `groups.json` dans `%USERPROFILE%\.taskbarpop\backups` avant de le modifier depuis la fenêtre des paramètres. Les commentaires et la mise en forme du fichier sont alors perdus.
 
-Le style, l’animation, le thème, la langue, l’effet d’un clic sur une application ouverte et les mises à jour automatiques se trouvent dans `settings.json`, dans le même dossier :
+La disposition, le style, l’animation, le thème, la langue, l’effet d’un clic sur une application ouverte, les quatre options des groupes ouverts et les mises à jour automatiques se trouvent dans `settings.json`, dans le même dossier :
 
 | Paramètre | Valeurs |
 |---|---|
+| `layout` | `arc`, `grid` |
 | `style` | `circle`, `fan`, `bare` |
 | `feel` | `smooth`, `soft`, `bouncy` |
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `collapseOnLeave` | `on`, `off` |
+| `showNames` | `on`, `off` |
+| `showDots` | `on`, `off` |
+| `showHint` | `on`, `off` |
 | `autoUpdate` | `on`, `off` |
 
 ## Taille et ressources

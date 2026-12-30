@@ -28,6 +28,10 @@ macro_rules! choice {
     };
 }
 
+choice!(
+    /// 展開後的項目怎麼排；所有群組共用。
+    LayoutKind { Arc = "arc", Grid = "grid" } default Arc
+);
 choice!(Style { Circle = "circle", Fan = "fan", Bare = "bare" } default Circle);
 choice!(Feel { Smooth = "smooth", Soft = "soft", Bouncy = "bouncy" } default Soft);
 choice!(
@@ -42,37 +46,60 @@ choice!(
     /// On 時自己檢查、下載並安裝新版；Off 時不會自己連線。
     AutoUpdate { On = "on", Off = "off" } default On
 );
+choice!(
+    /// On 時滑鼠離開展開的群組一下子就收合。
+    CollapseOnLeave { On = "on", Off = "off" } default Off
+);
+choice!(
+    /// 展開後的一種輔助顯示要不要畫出來；名稱、小點與提示各有一欄。
+    Show { On = "on", Off = "off" } default On
+);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
+    pub layout: LayoutKind,
     pub style: Style,
     pub feel: Feel,
     pub theme: Theme,
     pub language: LanguageChoice,
     pub when_running: WhenRunning,
     pub auto_update: AutoUpdate,
+    pub collapse_on_leave: CollapseOnLeave,
+    pub show_names: Show,
+    pub show_dots: Show,
+    pub show_hint: Show,
 }
 
 /// 要改的一欄。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
+    Layout(LayoutKind),
     Style(Style),
     Feel(Feel),
     Theme(Theme),
     Language(LanguageChoice),
     WhenRunning(WhenRunning),
     AutoUpdate(AutoUpdate),
+    CollapseOnLeave(CollapseOnLeave),
+    ShowNames(Show),
+    ShowDots(Show),
+    ShowHint(Show),
 }
 
 impl Change {
     fn field(self) -> (&'static str, &'static str) {
         match self {
+            Change::Layout(value) => ("layout", value.value()),
             Change::Style(value) => ("style", value.value()),
             Change::Feel(value) => ("feel", value.value()),
             Change::Theme(value) => ("theme", value.value()),
             Change::Language(value) => ("language", value.value()),
             Change::WhenRunning(value) => ("whenRunning", value.value()),
             Change::AutoUpdate(value) => ("autoUpdate", value.value()),
+            Change::CollapseOnLeave(value) => ("collapseOnLeave", value.value()),
+            Change::ShowNames(value) => ("showNames", value.value()),
+            Change::ShowDots(value) => ("showDots", value.value()),
+            Change::ShowHint(value) => ("showHint", value.value()),
         }
     }
 }
@@ -97,6 +124,7 @@ pub fn try_load(path: &Path) -> Option<Settings> {
     }
     let language = text("language");
     Some(Settings {
+        layout: pick(LayoutKind::ALL, LayoutKind::value, text("layout")),
         style: pick(Style::ALL, Style::value, text("style")),
         feel: pick(Feel::ALL, Feel::value, text("feel")),
         theme: pick(Theme::ALL, Theme::value, text("theme")),
@@ -106,6 +134,10 @@ pub fn try_load(path: &Path) -> Option<Settings> {
             .map_or(LanguageChoice::System, LanguageChoice::Set),
         when_running: pick(WhenRunning::ALL, WhenRunning::value, text("whenRunning")),
         auto_update: pick(AutoUpdate::ALL, AutoUpdate::value, text("autoUpdate")),
+        collapse_on_leave: pick(CollapseOnLeave::ALL, CollapseOnLeave::value, text("collapseOnLeave")),
+        show_names: pick(Show::ALL, Show::value, text("showNames")),
+        show_dots: pick(Show::ALL, Show::value, text("showDots")),
+        show_hint: pick(Show::ALL, Show::value, text("showHint")),
     })
 }
 
@@ -177,14 +209,83 @@ mod tests {
         assert_eq!(
             loaded(r#"{"style":"fan","feel":"?","theme":"dark","language":"pt-BR","whenRunning":"launch","autoUpdate":"off"}"#),
             Settings {
+                layout: LayoutKind::Arc,
                 style: Style::Fan,
                 feel: Feel::Soft,
                 theme: Theme::Dark,
                 language: LanguageChoice::Set(Language::PtBr),
                 when_running: WhenRunning::Launch,
                 auto_update: AutoUpdate::Off,
+                collapse_on_leave: CollapseOnLeave::Off,
+                show_names: Show::On,
+                show_dots: Show::On,
+                show_hint: Show::On,
             }
         );
+    }
+
+    #[test]
+    fn display_options_are_on_or_off_and_anything_else_is_the_default() {
+        let of = |s: Settings| (s.collapse_on_leave, s.show_names, s.show_dots, s.show_hint);
+        let defaults = (CollapseOnLeave::Off, Show::On, Show::On, Show::On);
+        assert_eq!(of(loaded("{}")), defaults);
+        for bad in ["true", "false", r#""ON""#, r#""Off""#, "5", "null"] {
+            let content = format!(r#"{{"collapseOnLeave":{bad},"showNames":{bad},"showDots":{bad},"showHint":{bad},"theme":"dark"}}"#);
+            assert_eq!(loaded(&content), Settings { theme: Theme::Dark, ..Default::default() }, "{content}");
+        }
+        let all = |value: &str| {
+            loaded(&format!(r#"{{"collapseOnLeave":"{value}","showNames":"{value}","showDots":"{value}","showHint":"{value}"}}"#))
+        };
+        assert_eq!(of(all("on")), (CollapseOnLeave::On, Show::On, Show::On, Show::On));
+        assert_eq!(of(all("off")), (CollapseOnLeave::Off, Show::Off, Show::Off, Show::Off));
+        // 每一欄各自讀，不會讀到別欄的。
+        assert_eq!(of(loaded(r#"{"collapseOnLeave":"on"}"#)), (CollapseOnLeave::On, Show::On, Show::On, Show::On));
+        assert_eq!(of(loaded(r#"{"showNames":"off"}"#)), (CollapseOnLeave::Off, Show::Off, Show::On, Show::On));
+        assert_eq!(of(loaded(r#"{"showDots":"off"}"#)), (CollapseOnLeave::Off, Show::On, Show::Off, Show::On));
+        assert_eq!(of(loaded(r#"{"showHint":"off"}"#)), (CollapseOnLeave::Off, Show::On, Show::On, Show::Off));
+    }
+
+    #[test]
+    fn saving_a_display_option_keeps_everything_else_as_written() {
+        const BEFORE: &str = r#"{"theme":"dark","other":{ "x":  1.0 },"showDots":5}"#;
+        for (change, after) in [
+            (Change::CollapseOnLeave(CollapseOnLeave::On), r#""showDots": 5, "collapseOnLeave": "on""#),
+            (Change::ShowNames(Show::Off), r#""showDots": 5, "showNames": "off""#),
+            (Change::ShowDots(Show::Off), r#""showDots": "off""#),
+            (Change::ShowHint(Show::Off), r#""showDots": 5, "showHint": "off""#),
+        ] {
+            let temp = TempFolder::new();
+            let path = temp.file("settings.json");
+            std::fs::write(&path, BEFORE).unwrap();
+            save(&path, change).unwrap();
+            let written = format!("{{ \"theme\": \"dark\", \"other\": {{ \"x\":  1.0 }}, {after} }}\n");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+        }
+    }
+
+    #[test]
+    fn layout_is_an_arc_unless_it_says_grid() {
+        for content in ["{}", r#"{"layout":"Grid"}"#, r#"{"layout":5}"#, r#"{"layout":null}"#, r#"{"layout":"arc"}"#] {
+            assert_eq!(loaded(content).layout, LayoutKind::Arc, "{content}");
+        }
+        assert_eq!(
+            loaded(r#"{"style":"bare","layout":"grid"}"#),
+            Settings { layout: LayoutKind::Grid, style: Style::Bare, ..Default::default() }
+        );
+        // 寫錯的 layout 不影響別的欄位。
+        assert_eq!(loaded(r#"{"layout":5,"theme":"dark"}"#), Settings { theme: Theme::Dark, ..Default::default() });
+    }
+
+    #[test]
+    fn saving_the_layout_keeps_everything_else_as_written() {
+        let temp = TempFolder::new();
+        let path = temp.file("settings.json");
+        std::fs::write(&path, r#"{"theme":"dark","other":{ "x":  1.0 },"style":"fan"}"#).unwrap();
+        save(&path, Change::Layout(LayoutKind::Grid)).unwrap();
+        let written = "{ \"theme\": \"dark\", \"other\": { \"x\":  1.0 }, \"style\": \"fan\", \"layout\": \"grid\" }\n";
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+        save(&path, Change::Layout(LayoutKind::Arc)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written.replace("grid", "arc"));
     }
 
     #[test]

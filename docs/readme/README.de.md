@@ -2,19 +2,19 @@
 
 [English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Français](README.fr.md) · **Deutsch**
 
-Fassen Sie die Apps in der Taskleiste zu Gruppen zusammen. Klicken Sie auf ein Gruppensymbol, und die Apps erscheinen darüber in einem Bogen.
+Fassen Sie die Apps in der Taskleiste zu Gruppen zusammen. Klicken Sie auf ein Gruppensymbol, und die Apps erscheinen darüber in einem Bogen oder einem Raster.
 
 <img src="../images/demo.gif" width="720" alt="Drei Gruppen in der Taskleiste öffnen sich nacheinander">
 
 - **Mehr Ordnung.** Ein Symbol fasst bis zu 12 Apps, Dateien, Ordner oder Websites zusammen.
 - **Schnell eingerichtet.** Beim ersten Start findet TaskbarPop gängige Apps auf Ihrem PC und schlägt Gruppen vor.
 - **Zurück zum Fenster.** Geöffnete Apps haben unten einen kleinen Punkt. Ein Klick auf die App holt ihr Fenster in den Vordergrund.
-- **Ganz nach Geschmack.** Drei Stile, drei Animationen und helles oder dunkles Design.
+- **Ganz nach Geschmack.** Zwei Anordnungen, drei Stile, drei Animationen und helles oder dunkles Design.
 - **9 Sprachen.** TaskbarPop folgt der Anzeigesprache von Windows, oder Sie wählen selbst.
 
-<img src="../images/styles.png" width="732" alt="Die drei Stile: Kreise, Bogen und Nur Symbole">
+<img src="../images/styles.png" width="732" alt="Die drei Stile: Kreise, Gemeinsamer Hintergrund und Nur Symbole">
 
-*Stile von links nach rechts: Kreise, Bogen, Nur Symbole.*
+*Stile von links nach rechts: Kreise, Gemeinsamer Hintergrund, Nur Symbole.*
 
 ## Installation
 
@@ -57,11 +57,12 @@ TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach ein
 |---|---|
 | Gruppe öffnen oder schließen | Klicken Sie auf das Symbol. Esc oder ein Klick an eine andere Stelle schließt sie ebenfalls. |
 | Gruppe mit der Tastatur öffnen | Drücken Sie die Tastenkombination der Gruppe, zum Beispiel Ctrl+Alt+1 (Ctrl ist die Strg-Taste). Die erste App ist bereits ausgewählt, Sie können also sofort die Pfeiltasten links und rechts und die Eingabetaste verwenden. Drücken Sie die Tastenkombination erneut, um die Gruppe zu schließen. Die Tastenkombination legen Sie in den Einstellungen auf der Seite „Gruppen“ fest. |
-| App öffnen | Klicken Sie darauf, oder wählen Sie sie mit den Pfeiltasten links und rechts aus und drücken Sie die Eingabetaste. Ist die App bereits geöffnet, wechseln Sie so zu ihrem Fenster. |
+| App öffnen | Klicken Sie darauf, oder wählen Sie sie mit den Pfeiltasten links und rechts aus und drücken Sie die Eingabetaste. Im Raster wechseln Sie mit den Pfeiltasten nach oben und unten die Zeile. Ist die App bereits geöffnet, wechseln Sie so zu ihrem Fenster. |
 | Geöffnete App erneut starten | Klicken Sie mit der rechten Maustaste darauf und wählen Sie „Neues Fenster öffnen“. Sie können auch mit gedrückter Umschalttaste oder mit der mittleren Maustaste darauf klicken. |
 | Ein Fenster einer App auswählen | Klicken Sie mit der rechten Maustaste darauf und wählen Sie das Fenster oben im Menü aus. Die Fenster werden aufgeführt, wenn die App zwei oder mehr hat, höchstens 9, das zuletzt verwendete zuerst. |
 | App als Administrator ausführen | Klicken Sie mit der rechten Maustaste darauf und wählen Sie „Als Administrator ausführen“. Wenn Sie das immer möchten, wählen Sie „Immer als Administrator ausführen“ oder klicken Sie in den Einstellungen auf den Schild neben der App. Windows fragt möglicherweise trotzdem nach. Die Optionen erscheinen nur bei Apps, die das unterstützen. |
-| Stil ändern | Klicken Sie in einer geöffneten Gruppe mit der rechten Maustaste auf eine App und wählen Sie „Kreise“, „Bogen“ oder „Nur Symbole“. |
+| Anordnung ändern | Öffnen Sie die Einstellungen, wählen Sie „Darstellung“ und dann unter „Anordnung“ die Option „Bogen“ oder „Raster“. Das gilt für alle Gruppen. |
+| Stil ändern | Klicken Sie in einer geöffneten Gruppe mit der rechten Maustaste auf eine App und wählen Sie „Kreise“, „Gemeinsamer Hintergrund“ oder „Nur Symbole“. |
 | Einstellungen öffnen | Klicken Sie am rechten Ende der Taskleiste auf das TaskbarPop-Symbol, oder öffnen Sie TaskbarPop über das Startmenü. |
 | Beenden | Klicken Sie am rechten Ende der Taskleiste mit der rechten Maustaste auf das TaskbarPop-Symbol und wählen Sie „Beenden“. Ein Klick auf eine Gruppe startet es wieder. |
 
@@ -76,8 +77,8 @@ Tastenkombinationen funktionieren nur, solange TaskbarPop ausgeführt wird. Akti
 Änderungen werden automatisch gespeichert und gelten, sobald Sie das nächste Mal eine Gruppe öffnen.
 
 - **Gruppen:** Gruppen hinzufügen, umbenennen und löschen. Apps hinzufügen, entfernen und sortieren. Sie können auch Dateien und Verknüpfungen in eine Gruppe ziehen. Klicken Sie auf das Symbol einer Gruppe oder App, um ein eigenes Bild zu verwenden: PNG, JPG, BMP, ICO oder das Symbol eines Programms oder einer Verknüpfung. Mit „Website hinzufügen…“ fügen Sie eine Website hinzu: Name und Symbol sind optional, und ohne Symbol versucht TaskbarPop, das Symbol der Website zu verwenden. Nicht gefundene Elemente werden markiert, und mit „Suchen…“ können Sie den neuen Speicherort angeben. Um einer Gruppe eine Tastenkombination zuzuweisen, klicken Sie unter dem Gruppennamen auf die kleine Schaltfläche „Tastenkombination“. Klicken Sie im geöffneten Fenster auf das Feld und drücken Sie die gewünschten Tasten, zum Beispiel Ctrl+Alt+1. Die Tastenkombination wird sofort gespeichert; mit Esc brechen Sie ab. Danach steht sie auf der Schaltfläche. Um sie auszuschalten, ohne sie zu verlieren, klicken Sie auf die Schaltfläche und deaktivieren Sie „Tastenkombination aktivieren“. Buchstaben und Ziffern benötigen zwei der Tasten Ctrl, Alt und Shift, F1 bis F12 benötigen Ctrl oder Alt. Alt+F4 und die Windows-Taste können nicht verwendet werden.
-- **Darstellung:** Stil, Animation und Design mit Vorschau auswählen.
-- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet, ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt und ob sich TaskbarPop automatisch aktualisiert. Unter „Problemberichte“ können Sie die Protokolldatei öffnen, Diagnoseinformationen kopieren und ein Problem melden.
+- **Darstellung:** Anordnung, Stil, Animation und Design mit Vorschau auswählen.
+- **Allgemein:** Sprache wählen und festlegen, ob TaskbarPop mit Windows startet, ob ein Klick auf eine geöffnete App zu ihrem Fenster wechselt und ob sich TaskbarPop automatisch aktualisiert. Vier Schalter legen fest, wie sich eine geöffnete Gruppe verhält: „Schließen, wenn der Zeiger sich entfernt“ (anfangs ausgeschaltet), „App-Namen anzeigen“, „Punkte für ausgeführte Apps anzeigen“ und „Tipp zum neuen Fenster anzeigen“. Unter „Problemberichte“ können Sie die Protokolldatei öffnen, Diagnoseinformationen kopieren und ein Problem melden.
 
 Wenn Sie eine bereits angeheftete Gruppe umbenennen, lösen Sie sie und heften Sie sie erneut an, damit der Name in der Taskleiste aktualisiert wird.
 
@@ -125,15 +126,20 @@ Eine Tastenkombination, die Sie hier hinzufügen oder ändern, funktioniert, nac
 
 Bevor das Einstellungsfenster `groups.json` ändert, legt TaskbarPop eine Sicherung in `%USERPROFILE%\.taskbarpop\backups` an. Kommentare und Formatierung der Datei gehen bei der Änderung verloren.
 
-Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine geöffnete App und automatische Updates stehen im selben Ordner in `settings.json`:
+Anordnung, Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine geöffnete App, die vier Schalter für geöffnete Gruppen und automatische Updates stehen im selben Ordner in `settings.json`:
 
 | Einstellung | Werte |
 |---|---|
+| `layout` | `arc`, `grid` |
 | `style` | `circle`, `fan`, `bare` |
 | `feel` | `smooth`, `soft`, `bouncy` |
 | `theme` | `system`, `light`, `dark` |
 | `language` | `system`, `en`, `zh-Hant`, `zh-Hans`, `ja`, `ko`, `es`, `pt-BR`, `fr`, `de` |
 | `whenRunning` | `switch`, `launch` |
+| `collapseOnLeave` | `on`, `off` |
+| `showNames` | `on`, `off` |
+| `showDots` | `on`, `off` |
+| `showHint` | `on`, `off` |
 | `autoUpdate` | `on`, `off` |
 
 ## Größe und Ressourcen

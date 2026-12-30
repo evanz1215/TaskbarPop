@@ -1,6 +1,7 @@
 //! 視窗放在哪裡，以及內容在視窗裡的位置。
 
 use taskbarpop_core::layout::{self, Arc, ITEM_DIAMETER, Layout, Point, Rect};
+use taskbarpop_core::settings::LayoutKind;
 use taskbarpop_core::spring;
 
 use crate::theme::PLATE_WIDTH;
@@ -8,8 +9,12 @@ use crate::theme::PLATE_WIDTH;
 // 名稱比項目寬，左右要多留；上方要放得下名稱。
 const SIDE_PADDING: f64 = 60.0;
 const TOP_PADDING: f64 = 24.0;
-// 最上面的項目上方還要放得下停留提示：名稱 24 與間隔 4、提示 19、間隔 2。
-const HINT_PADDING: f64 = 49.0;
+// 名稱的下緣再往上還要放得下停留提示：名稱 24、提示 19、間隔 2。
+const HINT_PADDING: f64 = 45.0;
+/// 名稱和項目之間的距離；格狀是和共用底板的邊之間。
+const TAG_GAP: f64 = 4.0;
+/// 共用底板的邊多寬，畫在底板的範圍外面。
+pub const PLATE_EDGE: f64 = 1.0;
 const DEFAULT_TASKBAR_HEIGHT: f64 = 48.0;
 
 /// 螢幕資訊，座標都是實體像素。
@@ -87,12 +92,16 @@ pub struct Frame {
     pub icon: Point,
     pub centers: Vec<Point>,
     pub arcs: Vec<Arc>,
+    /// 格狀的共用底板，不含邊；弧形是 None。
+    pub plate: Option<Rect>,
+    /// 名稱的下緣在項目的上緣往上多遠；格狀是從最上面一列的項目算，每個項目都一樣高。
+    pub name_gap: f64,
 }
 
 impl Frame {
-    pub fn compute(count: usize, anchor: &Anchor) -> Self {
+    pub fn compute(kind: LayoutKind, count: usize, anchor: &Anchor) -> Self {
         let (icon, screen, scale) = (anchor.icon, anchor.screen, anchor.screen.scale);
-        let layout = layout::compute(count, icon.x / scale, screen.work.left / scale, screen.work.right / scale);
+        let layout = layout::compute(kind, count, icon.x / scale, screen.work.left / scale, screen.work.right / scale);
 
         // 靠邊平移後，圖示可能在整組的範圍外，視窗仍要包含彈出的起點。
         let reach = ITEM_DIAMETER / 2.0;
@@ -105,7 +114,8 @@ impl Frame {
         let pixel_bottom = anchor.taskbar_top.round_ties_even() as i32;
         let body_top = (pixel_bottom as f64 - (-top * scale).ceil()).max(screen.bounds.top) as i32;
         let highest = layout.items.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
-        let hint_top = pixel_bottom as f64 - ((HINT_PADDING + reach - highest) * scale).ceil();
+        let name_gap = TAG_GAP + layout.plate.map_or(0.0, |plate| highest - reach - (plate.top - PLATE_EDGE));
+        let hint_top = pixel_bottom as f64 - ((HINT_PADDING + name_gap + reach - highest) * scale).ceil();
         let pixel_top = hint_top.min(body_top as f64).max(screen.bounds.top) as i32;
 
         let icon_x = (icon.x - pixel_left as f64) / scale;
@@ -128,7 +138,24 @@ impl Frame {
                 .iter()
                 .map(|a| Arc { center: Point::new(icon_x + a.center.x, taskbar_y + a.center.y), ..*a })
                 .collect(),
+            // 和項目用同一種方式對齊像素，四邊到項目的距離才會一樣。
+            plate: layout.plate.map(|plate| {
+                let (first, last) = (Point::new(plate.left, plate.top), Point::new(plate.right, plate.bottom));
+                let (first, last) = (center(&first), center(&last));
+                Rect { left: first.x, top: first.y, right: last.x, bottom: last.y }
+            }),
+            name_gap,
         }
+    }
+
+    /// 整組正中間的 x。
+    pub fn middle_x(&self) -> f64 {
+        self.plate.map_or_else(|| self.arcs[0].center.x, |plate| middle(plate).x)
+    }
+
+    /// 最上面的項目中心的 y。
+    pub fn highest(&self) -> f64 {
+        self.centers.iter().map(|c| c.y).fold(f64::INFINITY, f64::min)
     }
 
     pub fn width(&self) -> f64 {
@@ -140,17 +167,28 @@ impl Frame {
     }
 }
 
-/// 扇形底板與項目（都含邊）彈得最遠時的範圍，座標同 Layout。
+/// 共用底板與項目（都含邊）彈得最遠時的範圍，座標同 Layout。
 /// 不管目前的手感與風格都用同一個範圍，展開時換風格才不用改視窗大小。
 fn farthest(layout: &Layout, icon_y: f64) -> Rect {
-    // 圓形底滑過時有 2 的邊，比扇形底板還寬。
-    let half = (PLATE_WIDTH / 2.0 + 1.0).max(ITEM_DIAMETER / 2.0 + 2.0);
-    let across = layout::bounds_of(&layout.items, half);
-    // 個數是偶數時，弧的最高點在兩個項目中間，比項目還高。
-    let top = layout.arcs.iter().map(|a| a.center.y - a.radius).fold(f64::INFINITY, f64::min) - half;
+    let area = match layout.plate {
+        // 格狀的底板含邊比每一種項目都寬。
+        Some(plate) => expanded(plate, PLATE_EDGE),
+        None => {
+            // 圓形底滑過時有 2 的邊，比共用底板還寬。
+            let half = (PLATE_WIDTH / 2.0 + PLATE_EDGE).max(ITEM_DIAMETER / 2.0 + 2.0);
+            // 個數是偶數時，弧的最高點在兩個項目中間，比項目還高。
+            let top = layout.arcs.iter().map(|a| a.center.y - a.radius).fold(f64::INFINITY, f64::min) - half;
+            Rect { top, ..layout::bounds_of(&layout.items, half) }
+        }
+    };
     let k = spring::farthest();
     let y = |value: f64| icon_y + (value - icon_y) * k;
-    Rect { left: across.left * k, top: y(top), right: across.right * k, bottom: y(0.0) }
+    Rect { left: area.left * k, top: y(area.top), right: area.right * k, bottom: y(0.0) }
+}
+
+/// 四邊各往外 by。
+pub fn expanded(area: Rect, by: f64) -> Rect {
+    Rect { left: area.left - by, top: area.top - by, right: area.right + by, bottom: area.bottom + by }
 }
 
 /// 對齊整數像素，靜止時的圖示才不會糊。
@@ -213,7 +251,7 @@ mod tests {
             assert_eq!((found.button, found.screen), (rect(936.0, 1032.0, 48.0, 48.0), screen));
             // 和滑鼠點工作列而找不到按鈕時一致，只是不看滑鼠在哪裡。
             assert_eq!(found, Anchor::from_cursor(Point::new(960.0, 500.0), screen));
-            assert_eq!(Frame::compute(1, &found).pixels, PixelRect { x: 860, y: 804, width: 200, height: 228 });
+            assert_eq!(Frame::compute(LayoutKind::Arc, 1, &found).pixels, PixelRect { x: 860, y: 804, width: 200, height: 228 });
         }
         // 螢幕不是從 0 開始時，中央照它自己的範圍算。
         let left = Screen { bounds: rect(-2560.0, 0.0, 2560.0, 1440.0), work: rect(-2560.0, 0.0, 2560.0, 1392.0), ..shown };
@@ -236,7 +274,7 @@ mod tests {
 
     #[test]
     fn window_ends_at_the_taskbar_and_the_icon_lies_below_it() {
-        let frame = Frame::compute(1, &anchor(1000.0, 1.0, 48.0));
+        let frame = Frame::compute(LayoutKind::Arc, 1, &anchor(1000.0, 1.0, 48.0));
         assert_eq!(frame.pixels, PixelRect { x: 900, y: 1164, width: 200, height: 228 });
         assert_eq!((frame.icon, &frame.centers[..]), (Point::new(100.0, 252.0), &[Point::new(100.0, 78.0)][..]));
         assert_eq!(frame.arcs[0].center, Point::new(100.0, 210.0));
@@ -264,7 +302,7 @@ mod tests {
             (5, 48.0, 1.25, 280, 285, 188.0),
         ] {
             let anchor = anchor(1280.0, scale, taskbar);
-            let frame = Frame::compute(count, &anchor);
+            let frame = Frame::compute(LayoutKind::Arc, count, &anchor);
             assert_eq!(frame.pixels.height, height, "{count} {taskbar} {scale}");
             assert!((0.0..=6.0).contains(&((height - before) as f64 / scale)));
             let y = frame.pixels.y as f64;
@@ -279,7 +317,7 @@ mod tests {
     #[test]
     fn scaled_screens_use_whole_pixel_centres() {
         for scale in [1.25, 1.5, 2.0] {
-            let frame = Frame::compute(4, &anchor(1001.0, scale, 48.0));
+            let frame = Frame::compute(LayoutKind::Arc, 4, &anchor(1001.0, scale, 48.0));
             near(1001.0, frame.pixels.x as f64 + frame.icon.x * scale);
             for center in &frame.centers {
                 near((center.x * scale).round(), center.x * scale);
@@ -292,7 +330,7 @@ mod tests {
     #[test]
     fn near_an_edge_the_window_stays_on_the_screen_and_contains_the_icon() {
         for icon_x in [24.0, 2536.0] {
-            let frame = Frame::compute(6, &anchor(icon_x, 1.0, 48.0));
+            let frame = Frame::compute(LayoutKind::Arc, 6, &anchor(icon_x, 1.0, 48.0));
             assert!(frame.pixels.x >= 0 && frame.pixels.x + frame.pixels.width <= 2560);
             near(icon_x, frame.pixels.x as f64 + frame.icon.x);
             assert!((0.0..=frame.width()).contains(&frame.icon.x));
@@ -306,7 +344,11 @@ mod tests {
         (frame.centers.iter().enumerate().map(item).collect(), spring::open_plate(elapsed, feel))
     }
 
+    /// 共用底板含邊的範圍。
     fn plate_area(frame: &Frame) -> Rect {
+        if let Some(plate) = frame.plate {
+            return Rect { left: plate.left - 1.0, top: plate.top - 1.0, right: plate.right + 1.0, bottom: plate.bottom + 1.0 };
+        }
         let ends: Vec<f64> = frame.arcs.iter().flat_map(|a| [a.at(a.start).x, a.at(a.end).x]).collect();
         let top = frame.arcs.iter().map(|a| a.center.y - a.radius).fold(f64::INFINITY, f64::min);
         Rect {
@@ -341,17 +383,45 @@ mod tests {
         }
     }
 
+    /// 兩種布局的 1 到 12 個。
+    fn layouts() -> impl Iterator<Item = (LayoutKind, usize)> {
+        LayoutKind::ALL.iter().flat_map(|&kind| (1..=12).map(move |count| (kind, count)))
+    }
+
+    #[test]
+    fn grid_plate_surrounds_the_items_and_names_go_above_it() {
+        // 圖示靠邊時整組平移，底板跟著項目。
+        for (icon_x, scale) in [(1280.0, 1.0), (24.0, 1.0), (2536.0, 1.0), (1001.0, 1.25), (1281.0, 1.5), (1281.0, 2.0)] {
+            for count in 1..=12 {
+                let frame = Frame::compute(LayoutKind::Grid, count, &anchor(icon_x, scale, 48.0));
+                assert_eq!((frame.arcs.len(), frame.name_gap), (0, 8.0));
+                let (plate, around) = (frame.plate.unwrap(), layout::bounds_of(&frame.centers, 32.0));
+                for (a, b) in [(plate.left, around.left), (plate.top, around.top), (plate.right, around.right), (plate.bottom, around.bottom)] {
+                    assert!((a - b).abs() <= 1.001 / scale, "{count} {scale}: {a} != {b}");
+                    near((a * scale).round(), a * scale);
+                }
+            }
+        }
+        // 上 3 下 2：最高的中心在工作列上緣往上 116，再往上 29 + 8 + 45 是視窗上緣。
+        let frame = Frame::compute(LayoutKind::Grid, 5, &anchor(1000.0, 1.0, 48.0));
+        assert_eq!(frame.pixels, PixelRect { x: 832, y: 1194, width: 336, height: 198 });
+        assert_eq!(frame.plate, Some(Rect { left: 68.0, top: 50.0, right: 268.0, bottom: 182.0 }));
+        assert_eq!((frame.middle_x(), frame.highest()), (168.0, 82.0));
+        let frame = Frame::compute(LayoutKind::Arc, 5, &anchor(1000.0, 1.0, 48.0));
+        assert_eq!((frame.plate, frame.name_gap, frame.middle_x()), (None, 4.0, frame.icon.x));
+    }
+
     #[test]
     fn nothing_leaves_the_window_while_opening_and_settling_is_smooth() {
         for &style in Style::ALL {
             for &feel in Feel::ALL {
                 for scale in [1.0, 1.5] {
                     for icon_x in [24.0 * scale, 1280.0, 2560.0 - 24.0 * scale] {
-                        for count in 1..=12 {
-                            let frame = Frame::compute(count, &anchor(icon_x, scale, 48.0));
+                        for (kind, count) in layouts() {
+                            let frame = Frame::compute(kind, count, &anchor(icon_x, scale, 48.0));
                             for ms in (0..=1000).step_by(4) {
                                 let (items, plate) = open_poses(&frame, style, feel, ms as f64 / 1000.0);
-                                let when = format!("{style:?} {feel:?} {scale} {icon_x} {count} {ms}ms");
+                                let when = format!("{kind:?} {style:?} {feel:?} {scale} {icon_x} {count} {ms}ms");
                                 assert_inside(&frame, style, &items, plate, icon_x == 1280.0, &when);
                             }
                             let seconds = spring::open_seconds(feel);
@@ -367,19 +437,34 @@ mod tests {
         }
     }
 
+    /// 展開到一半開始收合，走完整個收合；every 是相隔幾毫秒看一次。
+    fn assert_closing_stays_inside(kind: LayoutKind, count: usize, style: Style, feel: Feel, scale: f64, icon_x: f64, every: usize) {
+        let frame = Frame::compute(kind, count, &anchor(icon_x, scale, 48.0));
+        let end = spring::close_end_scale(style);
+        for from in (100..=400).step_by(every) {
+            let (items, plate) = open_poses(&frame, style, feel, from as f64 / 1000.0);
+            for ms in (0..=212).step_by(every) {
+                let at = ms as f64 / 1000.0;
+                let close = |(p, &c): (&Pose, &Point)| spring::close(*p, frame.icon - c, end, at);
+                let closing: Vec<Pose> = items.iter().zip(&frame.centers).map(close).collect();
+                let plate = spring::close(plate, Point::default(), end, at);
+                let when = format!("{kind:?} {style:?} {feel:?} {scale} {icon_x} {count} {from} {ms}");
+                assert_inside(&frame, style, &closing, plate, icon_x == 1280.0, &when);
+            }
+        }
+    }
+
     #[test]
     fn nothing_leaves_the_window_when_closed_at_any_moment() {
         for &style in Style::ALL {
-            for count in 1..=12 {
-                let frame = Frame::compute(count, &anchor(1280.0, 1.0, 48.0));
-                for from in (100..=400).step_by(4) {
-                    let (items, plate) = open_poses(&frame, style, Feel::Bouncy, from as f64 / 1000.0);
-                    for ms in (0..=212).step_by(4) {
-                        let (end, at) = (spring::close_end_scale(style), ms as f64 / 1000.0);
-                        let close = |(p, &c): (&Pose, &Point)| spring::close(*p, frame.icon - c, end, at);
-                        let closing: Vec<Pose> = items.iter().zip(&frame.centers).map(close).collect();
-                        let plate = spring::close(plate, Point::default(), end, at);
-                        assert_inside(&frame, style, &closing, plate, true, &format!("{style:?} {count} {from} {ms}"));
+            for (kind, count) in layouts() {
+                // 彈得最遠的手感看得最細，其餘的組合看得粗一點，測試才不會太久。
+                assert_closing_stays_inside(kind, count, style, Feel::Bouncy, 1.0, 1280.0, 4);
+                for &feel in Feel::ALL {
+                    for scale in [1.0, 1.5] {
+                        for icon_x in [24.0 * scale, 1280.0, 2560.0 - 24.0 * scale] {
+                            assert_closing_stays_inside(kind, count, style, feel, scale, icon_x, 20);
+                        }
                     }
                 }
             }

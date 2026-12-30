@@ -11,14 +11,14 @@ use gpui_kit::component::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestInput, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, MouseButton,
-    Pixels, PlatformInput, Task, TestAppContext, VisualTestContext, Window, point, px, size,
+    Pixels, PlatformInput, ScrollDelta, Task, TestAppContext, VisualTestContext, Window, point, px, size,
 };
 use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::document::GroupDocument;
 use taskbarpop_core::hotkey::{self, Hotkey, Unavailable};
 use taskbarpop_core::language::{Language, LanguageChoice};
 use taskbarpop_core::request::Request;
-use taskbarpop_core::settings::{self, Settings, Style, Theme, WhenRunning};
+use taskbarpop_core::settings::{self, CollapseOnLeave, LayoutKind, Settings, Show, Style, Theme, WhenRunning};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::auto_start::{AutoStart, VALUE_NAME};
 use taskbarpop_shell::com::in_sta;
@@ -2067,6 +2067,7 @@ fn look_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx, Some(GROUPS));
     ui.go_to(Page::Look);
     let held = hold(&ui.bench.files.settings);
+    ui.wheel_to(("feel", 2));
     ui.click(("feel", 2usize));
     assert!(ui.notice().is_some());
     assert_eq!(ui.find(("feel", 2usize)).checked(), Some(false));
@@ -2085,6 +2086,183 @@ fn preview_of_an_empty_group_uses_the_first_group_with_apps(cx: &mut TestAppCont
     };
     ui.go_to(Page::Look);
     assert_eq!(ui.preview().unwrap().0, None);
+}
+
+/// 外觀頁由上到下的每一個選項。
+const LOOK_OPTIONS: [(&str, usize); 11] = [
+    ("layout", 0),
+    ("layout", 1),
+    ("style", 0),
+    ("style", 1),
+    ("style", 2),
+    ("feel", 0),
+    ("feel", 1),
+    ("feel", 2),
+    ("theme", 0),
+    ("theme", 1),
+    ("theme", 2),
+];
+
+fn holds(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
+    // 位置會對齊像素，容許半個像素的誤差。
+    let slack = px(0.5);
+    inner.left() >= outer.left() - slack && inner.right() <= outer.right() + slack && inner.top() >= outer.top() - slack && inner.bottom() <= outer.bottom() + slack
+}
+
+impl Ui {
+    /// 用滾輪把外觀頁的選項捲進畫面，已經整個看得到就不動。
+    fn wheel_to(&mut self, option: (&'static str, usize)) {
+        self.wheel_in("options-area", option);
+    }
+
+    /// 用滾輪把 area 裡的元件捲進畫面，已經整個看得到就不動。
+    fn wheel_in(&mut self, area_id: &'static str, target: impl Into<ElementId>) {
+        let (area, target) = (self.bounds(area_id), self.bounds(target));
+        let up = (area.top() - target.top()).max(px(0.));
+        let down = (target.bottom() - area.bottom()).max(px(0.));
+        self.act(|window, cx| window.scroll(area_id, ScrollDelta::Pixels(point(px(0.), up - down)), cx));
+        self.settle();
+    }
+
+    fn is_in_view(&mut self, option: (&'static str, usize)) -> bool {
+        let (area, target) = (self.bounds("options-area"), self.bounds(option));
+        holds(area, target)
+    }
+
+    fn focused_option(&mut self) -> Option<(&'static str, usize)> {
+        LOOK_OPTIONS.into_iter().find(|option| self.find(*option).focused() == Some(true))
+    }
+}
+
+#[gpui_kit::test]
+fn choosing_the_grid_saves_only_the_layout_and_updates_the_preview(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.go_to(Page::Look);
+    let checked = |ui: &mut Ui| [0usize, 1].map(|at| ui.find(("layout", at)).checked());
+    assert_eq!((checked(&mut ui), ui.preview().unwrap().1.layout), ([Some(true), Some(false)], LayoutKind::Arc));
+    assert_eq!([0usize, 1].map(|at| ui.find(("layout", at)).label().map(str::to_string)), [Some("弧形".to_string()), Some("格狀".to_string())]);
+    ui.click(("layout", 1usize));
+    assert_eq!(std::fs::read_to_string(&ui.bench.files.settings).unwrap(), "{ \"layout\": \"grid\" }\n");
+    assert_eq!((checked(&mut ui), ui.preview().unwrap().1.layout), ([Some(false), Some(true)], LayoutKind::Grid));
+    // 只有兩項，往哪個方向都是到另一項。
+    for (key, layout) in [("down", LayoutKind::Arc), ("down", LayoutKind::Grid), ("up", LayoutKind::Arc), ("up", LayoutKind::Grid), ("right", LayoutKind::Arc), ("left", LayoutKind::Grid)] {
+        ui.press(key);
+        assert_eq!((ui.settings(), ui.preview().unwrap().1.layout), (Settings { layout, ..Default::default() }, layout), "{key}");
+    }
+    assert_eq!(ui.focused_option(), Some(("layout", 1)));
+}
+
+#[gpui_kit::test]
+fn arrow_keys_go_around_the_three_options_of_the_other_fields(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.go_to(Page::Look);
+    for field in ["style", "feel", "theme"] {
+        ui.wheel_to((field, 0));
+        ui.click((field, 0usize));
+        let mut went = Vec::new();
+        for key in ["down", "down", "down", "up"] {
+            ui.press(key);
+            went.push(ui.focused_option().unwrap());
+        }
+        assert_eq!(went, [(field, 1), (field, 2), (field, 0), (field, 2)]);
+        assert_eq!(ui.find((field, 2usize)).checked(), Some(true));
+    }
+}
+
+#[gpui_kit::test]
+fn layout_changed_elsewhere_is_shown(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.go_to(Page::Look);
+    std::fs::write(&ui.bench.files.settings, r#"{ "layout": "grid" }"#).unwrap();
+    let view = ui.view.clone();
+    ui.bench.until_in_time("預覽換成格狀", |cx| {
+        view.read(cx).look_page.read(cx).preview.read(cx).shown().is_some_and(|(_, look, _)| look.layout == LayoutKind::Grid)
+    });
+    ui.settle();
+    assert_eq!([0usize, 1].map(|at| ui.find(("layout", at)).checked()), [Some(false), Some(true)]);
+}
+
+#[gpui_kit::test]
+fn layout_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.go_to(Page::Look);
+    let held = hold(&ui.bench.files.settings);
+    ui.click(("layout", 1usize));
+    let notice = ui.notice().unwrap_or_default();
+    assert!(notice.starts_with(&Texts::current().not_saved("")), "{notice}");
+    assert_eq!([0usize, 1].map(|at| ui.find(("layout", at)).checked()), [Some(true), Some(false)]);
+    assert_eq!(ui.preview().unwrap().1.layout, LayoutKind::Arc);
+    drop(held);
+}
+
+#[gpui_kit::test]
+fn long_german_look_options_can_all_be_scrolled_to(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.use_language(Language::De);
+    ui.go_to(Page::Look);
+    let whole = Bounds::new(point(px(0.), px(0.)), ui.act(|window, _| window.viewport_size()));
+    assert_eq!((f32::from(whole.size.width), f32::from(whole.size.height)), (900., 640.));
+    let area = ui.bounds("options-area");
+    for id in ["options-area", "preview", "play-again"] {
+        let bounds = ui.bounds(id);
+        assert!(f32::from(bounds.size.height) > 0. && holds(whole, bounds), "{id} {bounds:?} 超出視窗");
+    }
+    assert!(area.right() <= ui.bounds("preview").left(), "選項和預覽疊在一起");
+    for pair in LOOK_OPTIONS.windows(2) {
+        let (above, below) = (ui.bounds(pair[0]), ui.bounds(pair[1]));
+        assert!(above.bottom() <= below.top(), "{:?} {above:?} 沒有在 {:?} {below:?} 的上面", pair[0], pair[1]);
+    }
+    for option in LOOK_OPTIONS {
+        ui.wheel_to(option);
+        let bounds = ui.bounds(option);
+        assert!(holds(area, bounds), "{option:?} {bounds:?} 捲不進 {area:?}");
+        for text in ["title", "hint"] {
+            let inside = ui.act(|window, _| window.within(option).find(text).bounds());
+            assert!(f32::from(inside.size.height) > 0. && holds(bounds, inside), "{option:?} 的 {text} {inside:?} 超出選項 {bounds:?}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn focused_look_option_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.use_language(Language::De);
+    ui.go_to(Page::Look);
+    assert!(!ui.is_in_view(("theme", 0)), "主題一開始就看得到，測不出會不會捲動");
+    ui.act(|window, cx| window.blur(cx));
+    ui.press("tab");
+    // 第一個是左邊的分頁，之後每一欄停一次。
+    for expected in [("layout", 0), ("style", 0), ("feel", 1), ("theme", 0)] {
+        ui.press("tab");
+        assert_eq!(ui.focused_option(), Some(expected));
+        assert!(ui.is_in_view(expected), "Tab 到 {expected:?}，但是沒有捲進畫面");
+    }
+    // 捲走之後用方向鍵移到同一欄的另一項。
+    for (key, expected) in [("up", ("theme", 2)), ("down", ("theme", 0))] {
+        ui.wheel_to(("layout", 0));
+        assert!(!ui.is_in_view(expected), "{expected:?} 沒有捲走");
+        ui.press(key);
+        assert_eq!(ui.focused_option(), Some(expected));
+        assert!(ui.is_in_view(expected), "方向鍵移到 {expected:?}，但是沒有捲進畫面");
+    }
+    // 往回走也一樣。
+    for expected in [("feel", 1), ("style", 0), ("layout", 0)] {
+        ui.press("shift-tab");
+        assert_eq!(ui.focused_option(), Some(expected));
+        assert!(ui.is_in_view(expected), "Shift+Tab 到 {expected:?}，但是沒有捲進畫面");
+    }
+    // 用滑鼠點只露出一部分的選項時不捲動，不然放開時指著的就不是它了。
+    ui.wheel_to(("layout", 0));
+    let area = ui.bounds("options-area");
+    let cut = LOOK_OPTIONS.into_iter().find(|option| {
+        let bounds = ui.bounds(*option);
+        bounds.top() < area.bottom() && bounds.bottom() > area.bottom()
+    });
+    let cut = cut.expect("沒有只露出一部分的選項");
+    let before = ui.bounds(cut);
+    ui.click_at(point(before.center().x, (before.top() + area.bottom()) / 2.));
+    assert_eq!((ui.focused_option(), ui.find(cut).checked()), (Some(cut), Some(true)));
+    assert_eq!(ui.bounds(cut), before);
 }
 
 /* ---------- 一般頁與語言 ---------- */
@@ -2114,6 +2292,197 @@ fn setting_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
     drop(held);
 }
 
+/// 一般頁「切換到已開的視窗」下面依序的四個開關。
+const POP_SWITCHES: [&str; 4] = ["collapse-on-leave", "show-names", "show-dots", "show-hint"];
+
+impl Ui {
+    /// 把一般頁的元件捲進畫面再點。
+    fn click_general(&mut self, id: &'static str) {
+        self.wheel_in("general-area", id);
+        self.click(id);
+    }
+
+    fn pop_switches(&mut self) -> [Option<bool>; 4] {
+        POP_SWITCHES.map(|id| self.find(id).checked())
+    }
+
+    /// 等提示自己消失。
+    fn let_notice_go(&mut self) {
+        self.bench.advance(7100);
+        self.settle();
+        assert_eq!(self.notice(), None);
+    }
+}
+
+#[gpui_kit::test]
+fn four_display_switches_come_after_switching_windows_and_show_the_settings(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| {
+        std::fs::write(&bench.files.settings, r#"{ "collapseOnLeave": "on", "showDots": "off" }"#).unwrap();
+    });
+    ui.go_to(Page::General);
+    assert_eq!(ui.pop_switches(), [Some(true), Some(true), Some(false), Some(true)]);
+    let names = POP_SWITCHES.map(|id| ui.find(id).label().unwrap_or_default().to_string());
+    assert_eq!(names, ["滑鼠離開後自動收合", "顯示 App 名稱", "顯示執行中的小點", "顯示開新視窗的提示"]);
+    let [a, b, c, d] = POP_SWITCHES;
+    ui.goes_down_in_order(&["switch-windows", a, b, c, d, "open-shortcuts"]);
+    // 別處改了也會跟著變。
+    std::fs::write(&ui.bench.files.settings, r#"{ "showNames": "off", "showHint": "off" }"#).unwrap();
+    let look = ui.see(|view, _| view.look.clone());
+    ui.bench.until_in_time("讀到新的設定", |cx| look.read(cx).current().show_hint == Show::Off);
+    ui.settle();
+    assert_eq!(ui.pop_switches(), [Some(false), Some(false), Some(true), Some(false)]);
+}
+
+#[gpui_kit::test]
+fn each_display_switch_saves_only_its_own_field(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| {
+        std::fs::write(&bench.files.settings, r#"{ "theme": "dark", "other": 1 }"#).unwrap();
+    });
+    ui.go_to(Page::General);
+    let usual = [Some(false), Some(true), Some(true), Some(true)];
+    assert_eq!(ui.pop_switches(), usual);
+    let mut expected = String::from(r#"{ "theme": "dark", "other": 1"#);
+    let mut shown = usual;
+    for (at, field) in [r#""collapseOnLeave": "on""#, r#""showNames": "off""#, r#""showDots": "off""#, r#""showHint": "off""#].into_iter().enumerate() {
+        ui.click_general(POP_SWITCHES[at]);
+        expected = format!("{expected}, {field}");
+        shown[at] = shown[at].map(|on| !on);
+        assert_eq!(std::fs::read_to_string(&ui.bench.files.settings).unwrap(), format!("{expected} }}\n"));
+        assert_eq!(ui.pop_switches(), shown);
+    }
+    for id in POP_SWITCHES {
+        ui.click_general(id);
+    }
+    assert_eq!(ui.settings(), Settings { theme: Theme::Dark, ..Default::default() });
+    assert_eq!((ui.pop_switches(), ui.notice()), (usual, None));
+}
+
+#[gpui_kit::test]
+fn display_switch_that_cannot_be_saved_goes_back(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.go_to(Page::General);
+    for id in POP_SWITCHES {
+        let held = hold(&ui.bench.files.settings);
+        ui.click_general(id);
+        let notice = ui.notice().unwrap_or_default();
+        assert!(notice.starts_with(&Texts::current().not_saved("")), "{id}：{notice}");
+        assert_eq!(ui.pop_switches(), [Some(false), Some(true), Some(true), Some(true)], "{id}");
+        drop(held);
+        ui.let_notice_go();
+    }
+}
+
+#[gpui_kit::test]
+fn display_options_do_not_play_the_preview_again(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    let preview = ui.see(|view, cx| view.look_page.read(cx).preview.clone());
+    // 重播時預覽一定會通知要重畫。
+    let redone = Rc::new(Cell::new(0));
+    let count = redone.clone();
+    ui.bench.cx.update(|cx| cx.observe(&preview, move |_, _| count.set(count.get() + 1)).detach());
+    ui.go_to(Page::Look);
+    ui.bench.until_in_time("預覽載入圖示", |_| redone.get() > 0);
+    // 進到這一頁時播的那一次先播完。
+    let started = std::time::Instant::now();
+    loop {
+        let before = redone.get();
+        ui.bench.advance(50);
+        ui.settle();
+        if redone.get() == before {
+            break;
+        }
+        assert!(started.elapsed().as_secs() < 20, "預覽一直沒有播完");
+    }
+    let look = ui.see(|view, _| view.look.clone());
+    let save = |ui: &mut Ui, change: settings::Change| {
+        ui.act(|_, cx| look.update(cx, |look, cx| look.save(change, cx)).unwrap());
+        ui.settle();
+    };
+    let before = redone.get();
+    for change in [
+        settings::Change::CollapseOnLeave(CollapseOnLeave::On),
+        settings::Change::ShowNames(Show::Off),
+        settings::Change::ShowDots(Show::Off),
+        settings::Change::ShowHint(Show::Off),
+    ] {
+        save(&mut ui, change);
+        assert_eq!(redone.get(), before, "{change:?}");
+    }
+    let changed = Settings { collapse_on_leave: CollapseOnLeave::On, show_names: Show::Off, show_dots: Show::Off, show_hint: Show::Off, ..Default::default() };
+    assert_eq!((ui.settings(), ui.preview().unwrap().1), (changed, Settings::default()));
+    // 換風格就會重播，表示上面真的量得到。
+    save(&mut ui, settings::Change::Style(Style::Fan));
+    assert!(redone.get() > before);
+}
+
+/// 一般頁在四個新開關之後的控制項裡，更新與問題回報的那些。
+const GENERAL_END: [&str; 5] = ["auto-update", "update", "open-log", "copy-diagnostics", "report-problem"];
+
+/// 德文的一般頁，每一列都有，每顆按鈕都能按。
+fn german_general(cx: &mut TestAppContext) -> Ui {
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
+    std::fs::write(ui.bench.home.0.file("error.log"), "2026-01-02 03:04:05 壞了\n\n").unwrap();
+    ui.use_language(Language::De);
+    ui.go_to(Page::General);
+    ui
+}
+
+#[gpui_kit::test]
+fn long_german_general_rows_can_all_be_scrolled_to(cx: &mut TestAppContext) {
+    let mut ui = german_general(cx);
+    let whole = Bounds::new(point(px(0.), px(0.)), ui.act(|window, _| window.viewport_size()));
+    assert_eq!((f32::from(whole.size.width), f32::from(whole.size.height)), (900., 640.));
+    let area = ui.bounds("general-area");
+    assert!(f32::from(area.size.height) > 0. && holds(whole, area), "{area:?} 超出視窗");
+    let texts = Texts(Language::De);
+    let names = [texts.collapse_on_leave(), texts.show_names(), texts.show_dots(), texts.show_hint()];
+    for (id, name) in POP_SWITCHES.into_iter().zip(names) {
+        assert_eq!(ui.find(id).label(), Some(name.as_str()));
+        let row_id = gpui_kit::SharedString::from(format!("row-{name}"));
+        ui.wheel_in("general-area", row_id.clone());
+        let (row, control) = (ui.bounds(row_id.clone()), ui.bounds(id));
+        assert!(holds(area, row), "{id} 的列 {row:?} 捲不進 {area:?}");
+        assert!(f32::from(control.size.width) > 0. && holds(row, control) && holds(whole, control), "{id} {control:?} 超出 {row:?}");
+        for text in ["title".into(), gpui_kit::SharedString::from(format!("hint-{name}"))] {
+            let inside = ui.act(|window, _| window.within(row_id.clone()).find(text.clone()).bounds());
+            assert!(f32::from(inside.size.height) > 0. && holds(row, inside), "{id} 的 {text} {inside:?} 超出 {row:?}");
+            assert!(inside.right() <= control.left(), "{id} 的 {text} {inside:?} 和開關 {control:?} 疊在一起");
+        }
+    }
+    for id in GENERAL_END {
+        ui.wheel_in("general-area", id);
+        let bounds = ui.bounds(id);
+        assert!(f32::from(bounds.size.height) > 0. && holds(area, bounds), "{id} {bounds:?} 捲不進 {area:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn focused_general_control_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let mut ui = german_general(cx);
+    let area = ui.bounds("general-area");
+    for id in ["show-hint", "report-problem"] {
+        let bounds = ui.bounds(id);
+        assert!(!holds(area, bounds), "{id} 一開始就看得到，測不出會不會捲動");
+    }
+    ui.act(|window, cx| window.blur(cx));
+    // 左邊的分頁與語言；開機自動啟動在測試裡不能改，會跳過。
+    ui.press("tab");
+    ui.press("tab");
+    let order: Vec<_> = ["switch-windows"].into_iter().chain(POP_SWITCHES).chain(["open-shortcuts", "open-groups"]).chain(GENERAL_END).collect();
+    let mut check = |key: &str, id: &'static str| {
+        ui.press(key);
+        assert_eq!(ui.find(id).focused(), Some(true), "{key} 沒有到 {id}");
+        let bounds = ui.bounds(id);
+        assert!(holds(area, bounds), "{key} 到 {id}，但是 {bounds:?} 沒有捲進 {area:?}");
+    };
+    for id in &order {
+        check("tab", id);
+    }
+    for id in order.iter().rev().skip(1) {
+        check("shift-tab", id);
+    }
+}
+
 #[gpui_kit::test]
 fn update_button_waits_and_reports_no_answer(cx: &mut TestAppContext) {
     let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, calls| {
@@ -2121,14 +2490,14 @@ fn update_button_waits_and_reports_no_answer(cx: &mut TestAppContext) {
         calls.answers.borrow_mut().push_back(Task::ready(false));
     });
     ui.go_to(Page::General);
-    ui.click("update");
+    ui.click_general("update");
     assert_eq!(*ui.calls.sent.borrow(), [Request::CheckUpdate]);
     assert_eq!(ui.notice(), Some(Texts::current().background_not_responding()));
     let (sender, receiver) = futures::channel::oneshot::channel::<bool>();
     let waiting = ui.bench.cx.update(|cx| cx.background_spawn(async move { receiver.await.unwrap_or(false) }));
     ui.calls.answers.borrow_mut().push_back(waiting);
     ui.act(|window, cx| window.press("tab", cx));
-    ui.click("update");
+    ui.click_general("update");
     assert_eq!(ui.find("update").disabled(), Some(true));
     sender.send(true).unwrap();
     ui.settle();
@@ -2143,9 +2512,9 @@ fn automatic_updates_are_on_by_default_and_switching_changes_nothing_else(cx: &m
     });
     ui.go_to(Page::General);
     assert_eq!(ui.find("auto-update").checked(), Some(true));
-    ui.click("auto-update");
+    ui.click_general("auto-update");
     assert_eq!(std::fs::read_to_string(&ui.bench.files.settings).unwrap(), "{ \"theme\": \"dark\", \"other\": 1, \"autoUpdate\": \"off\" }\n");
-    ui.click("auto-update");
+    ui.click_general("auto-update");
     assert_eq!(ui.settings(), Settings { theme: Theme::Dark, ..Default::default() });
 }
 
@@ -2208,18 +2577,18 @@ fn problem_reports_open_the_log_copy_diagnostics_and_open_the_issue_page(cx: &mu
 
     // 沒有記錄檔時不能按，按了也不會打開任何東西。
     assert_eq!(ui.find("open-log").disabled(), Some(true));
-    ui.click("open-log");
+    ui.click_general("open-log");
     assert_eq!(*ui.calls.opened.borrow(), []);
     std::fs::write(&log, "2026-01-02 03:04:05 讀不到 C:\\Users\\someone\n\n").unwrap();
     ui.go_to(Page::Look);
     ui.go_to(Page::General);
     assert_ne!(ui.find("open-log").disabled(), Some(true));
-    ui.click("open-log");
+    ui.click_general("open-log");
     assert_eq!(*ui.calls.opened.borrow(), [Open::ErrorLog]);
 
     assert_eq!(ui.bench.cx.read_from_clipboard().and_then(|item| item.text()), None);
     assert_eq!(ui.notice(), None);
-    ui.click("copy-diagnostics");
+    ui.click_general("copy-diagnostics");
     assert_eq!(ui.calls.described.get(), 1);
     assert_eq!(ui.notice(), Some("已複製".to_string()));
     // 朗讀用的那一份（測試工具量不到它本身）不占版面：占了的話提示框會被它往右擠，不在正中間。
@@ -2238,9 +2607,14 @@ fn problem_reports_open_the_log_copy_diagnostics_and_open_the_issue_page(cx: &mu
          \x20 1: 3 items\n\
          \x20 2: 1 item\n\
          \x20 3: 0 items\n\
+         Layout: arc\n\
          Style: circle\n\
          Feel: soft\n\
          Theme: system\n\
+         Close on leave: off\n\
+         Names: on\n\
+         Dots: on\n\
+         Hint: on\n\
          Auto start: off\n\
          Auto update: not available\n\
          error.log: 2 entries, last 2026-01-02 03:04:05\n",
@@ -2253,7 +2627,9 @@ fn problem_reports_open_the_log_copy_diagnostics_and_open_the_issue_page(cx: &mu
         assert!(!copied.as_deref().unwrap().contains(private), "{private}");
     }
 
-    ui.click("report-problem");
+    // 提示框在下面中間，會蓋住捲到底的按鈕。
+    ui.let_notice_go();
+    ui.click_general("report-problem");
     assert_eq!(diagnostics::REPORT_PAGE, "https://github.com/evanz1215/TaskbarPop/issues/new");
     let page = Open::Page("回報問題".into(), "https://github.com/evanz1215/TaskbarPop/issues/new".into());
     assert_eq!(*ui.calls.opened.borrow(), [Open::ErrorLog, page]);
@@ -2273,11 +2649,17 @@ fn every_language_translates_every_page(cx: &mut TestAppContext) {
         let has = |ui: &mut Ui, text: String| assert!(ui.labels().contains(&text), "{language:?} 沒有「{text}」");
         has(&mut ui, texts.appearance_page());
         has(&mut ui, texts.switch_to_open_windows());
+        has(&mut ui, texts.collapse_on_leave());
+        has(&mut ui, texts.show_names());
+        has(&mut ui, texts.show_dots());
+        has(&mut ui, texts.show_hint());
         has(&mut ui, texts.check_for_updates());
         has(&mut ui, texts.open_log_file());
         has(&mut ui, texts.copy_diagnostics());
         has(&mut ui, texts.report_problem());
         ui.go_to(Page::Look);
+        has(&mut ui, texts.layout_arc());
+        has(&mut ui, texts.layout_grid());
         has(&mut ui, texts.style_circle());
         has(&mut ui, texts.play_again());
         ui.go_to(Page::Groups);
@@ -2333,7 +2715,7 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
     assert_eq!(order[5..10], ["刪除群組", "顯示在工作列", "快捷鍵", "調整「甲」的順序", "更換「甲」的圖示"]);
     assert_eq!(order[22..], ["加入 App", "瀏覽檔案…", "加入網站…"]);
     ui.go_to(Page::Look);
-    assert_eq!(tab_order(&mut ui), ["外觀", "圓形底", "絲滑微彈", "跟隨系統", "再播一次"]);
+    assert_eq!(tab_order(&mut ui), ["外觀", "弧形", "圓形底", "絲滑微彈", "跟隨系統", "再播一次"]);
     // 有記錄檔時「打開記錄檔」才能按。
     std::fs::write(ui.bench.home.0.file("error.log"), "2026-01-02 03:04:05 壞了\n\n").unwrap();
     ui.go_to(Page::General);
@@ -2341,6 +2723,10 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
         "一般",
         "語言（Language）",
         "切換到已開的視窗",
+        "滑鼠離開後自動收合",
+        "顯示 App 名稱",
+        "顯示執行中的小點",
+        "顯示開新視窗的提示",
         "打開資料夾",
         "打開 groups.json",
         "自動更新",

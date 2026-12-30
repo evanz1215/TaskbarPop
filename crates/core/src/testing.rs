@@ -7,13 +7,19 @@ pub struct TempFolder(PathBuf);
 impl TempFolder {
     pub fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "taskbarpop-rs-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self::numbered(&std::env::temp_dir(), &NEXT)
+    }
+
+    fn numbered(parent: &Path, next: &AtomicU32) -> Self {
+        loop {
+            let path = parent.join(format!("taskbarpop-rs-{}-{}", std::process::id(), next.fetch_add(1, Ordering::Relaxed)));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                // 程序編號會重複使用，以前沒刪掉的資料夾不能沿用。
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("{}：{error}", path.display()),
+            }
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -49,4 +55,22 @@ pub fn busy(path: &Path, change: Option<&'static str>) -> std::thread::JoinHandl
 #[track_caller]
 pub fn near(expected: f64, actual: f64, tolerance: f64) {
     assert!((expected - actual).abs() <= tolerance, "expected {expected}, got {actual}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_left_behind_by_someone_else_is_not_reused() {
+        let parent = TempFolder::new();
+        let old = parent.file(&format!("taskbarpop-rs-{}-0", std::process::id()));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "舊的").unwrap();
+        let folder = TempFolder::numbered(parent.path(), &AtomicU32::new(0));
+        assert_eq!(folder.path(), parent.file(&format!("taskbarpop-rs-{}-1", std::process::id())));
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+        drop(folder);
+        assert_eq!(std::fs::read_to_string(old.join("settings.json")).unwrap(), "舊的");
+    }
 }

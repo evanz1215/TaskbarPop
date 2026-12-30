@@ -362,7 +362,9 @@ fn window_label(title: &str, item_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view::tests::{frame, icon};
+    use crate::view::Move;
+    use crate::view::tests::{frame, frame_of, icon};
+    use taskbarpop_core::settings::{LayoutKind, Show};
 
     fn item(name: &str) -> Item {
         Item::app(name, name)
@@ -399,7 +401,7 @@ mod tests {
         fan.menu(index).into_iter().map(show).collect()
     }
 
-    const PLAIN: [&str; 5] = ["✓圓形底", "扇形底板", "只有圖示", "—", "設定…"];
+    const PLAIN: [&str; 5] = ["✓圓形底", "共用底板", "只有圖示", "—", "設定…"];
     const NEW_WINDOW: &str = "開新視窗（Shift + 點選）";
     const ONCE: &str = "以系統管理員身分執行";
     const ALWAYS: &str = "永遠以系統管理員身分執行";
@@ -463,7 +465,7 @@ mod tests {
     #[test]
     fn app_with_several_windows_lists_them_above_everything_else() {
         let fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
-        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", NEW_WINDOW, "—", "✓圓形底", "扇形底板", "只有圖示", "—", "設定…"]);
+        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", NEW_WINDOW, "—", "✓圓形底", "共用底板", "只有圖示", "—", "設定…"]);
         let commands: Vec<Option<Command>> = fan
             .menu(0)
             .into_iter()
@@ -485,7 +487,7 @@ mod tests {
 
         // 每次點都啟動時，清單是唯一能切換的方式。
         let fan = with_windows(WhenRunning::Launch, &["甲.txt", "乙.txt"]);
-        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", "✓圓形底", "扇形底板", "只有圖示", "—", "設定…"]);
+        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", "✓圓形底", "共用底板", "只有圖示", "—", "設定…"]);
     }
 
     /// 選單每一項前面的圖示是什麼顏色；沒有圖示的與分隔線是 None。
@@ -580,6 +582,34 @@ mod tests {
     }
 
     #[test]
+    fn hidden_dots_change_nothing_but_the_picture() {
+        let draw = |fan: &mut Fan| {
+            let mut image = Bitmap::new(fan.frame.pixels.width as usize, fan.frame.pixels.height as usize);
+            fan.view.render(&mut image.canvas());
+            image
+        };
+        let hidden = || {
+            let group = Group { id: "dev".into(), name: "開發".into(), items: vec![item("甲"), item("乙")], icon: None };
+            let settings = Settings { show_dots: Show::Off, ..Default::default() };
+            let theme = Theme { light: false, accent: 0xFF0067C0 };
+            Fan::new(group, vec![icon(FIRST_ICON), icon(SECOND_ICON)], settings, theme, frame(2, 1000.0, 48.0, 1.0), false)
+        };
+        let mut fan = hidden();
+        fan.set_windows(HashMap::from([(item("甲"), vec![listed(11, "甲.txt"), listed(12, "乙.txt")])]));
+        fan.set_running(only_first(), 0.0);
+        assert_eq!((fan.view.windows(0), fan.view.windows(1)), (2, 0));
+        assert!(draw(&mut fan) == draw(&mut hidden()));
+        assert_eq!(menu(&fan, 0)[..4], ["甲.txt", "乙.txt", "—", NEW_WINDOW]);
+        // 換風格之後仍然不畫。
+        fan.command(0, Command::Style(Style::Fan), 0.0);
+        let mut closed = hidden();
+        closed.command(0, Command::Style(Style::Fan), 0.0);
+        assert_eq!(fan.view.windows(0), 2);
+        assert!(draw(&mut fan) == draw(&mut closed));
+        assert_eq!(fan.choose(0, false, 0.0), chosen(item("甲"), Some(11)));
+    }
+
+    #[test]
     fn running_once_as_administrator_launches_even_when_the_app_is_open() {
         let mut fan = plain();
         fan.set_running(only_first(), 0.0);
@@ -615,7 +645,7 @@ mod tests {
             if result_first {
                 fan.set_running(only_first(), 0.0);
             }
-            fan.view.move_focus(1);
+            fan.view.move_focus(Move::Item(1));
             assert_eq!(fan.command(0, Command::Style(Style::Fan), 0.0), [Action::SaveStyle(Style::Fan)]);
             assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(0), true));
             if !result_first {
@@ -628,6 +658,40 @@ mod tests {
     }
 
     #[test]
+    fn grid_only_moves_the_items_and_everything_else_works_as_before() {
+        const ACCENT: u32 = 0xFF0067C0;
+        let items: Vec<Item> = ["甲", "乙", "丙", "丁", "戊"].map(item).to_vec();
+        let group = Group { id: "dev".into(), name: "開發".into(), items, icon: None };
+        let settings = Settings { layout: LayoutKind::Grid, ..Default::default() };
+        let theme = Theme { light: false, accent: ACCENT };
+        let frame = frame_of(LayoutKind::Grid, 5, 1000.0, 48.0, 1.0);
+        let mut fan = Fan::new(group, vec![icon(FIRST_ICON); 5], settings, theme, frame.clone(), false);
+        fan.set_running(HashMap::from([(item("戊"), 15)]), 0.0);
+        assert_eq!(menu(&fan, 0), with(&[]));
+        assert_eq!(menu(&fan, 4), with(&[NEW_WINDOW]));
+
+        // 上列的第 3 個往下是第 5 個；換風格之後焦點、小點與位置都留著。
+        fan.view.focus(Some(2));
+        fan.view.move_focus(Move::Row(1));
+        for (style, dot) in [(Style::Circle, 21.0), (Style::Fan, 21.0), (Style::Bare, 26.0)] {
+            let expected = if style == Style::Circle { vec![] } else { vec![Action::SaveStyle(style)] };
+            assert_eq!(fan.command(4, Command::Style(style), 0.0), expected);
+            assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(4), true));
+            assert_eq!(fan.frame, frame);
+            for (i, c) in frame.centers.iter().enumerate() {
+                assert_eq!(fan.view.item_at(c.x, c.y), Some(i));
+                assert_eq!(fan.view.item_at(c.x - 28.0, c.y), Some(i));
+                assert_eq!(fan.view.item_at(c.x - 22.0, c.y - 22.0), None, "the corners between items are outside");
+            }
+            let mut image = Bitmap::new(frame.pixels.width as usize, frame.pixels.height as usize);
+            fan.view.render(&mut image.canvas());
+            let dots: Vec<bool> = frame.centers.iter().map(|c| image.at(c.x as usize, (c.y + dot) as usize) == ACCENT).collect();
+            assert_eq!(dots, [false, false, false, false, true], "{style:?}");
+        }
+        assert_eq!(fan.choose(4, false, 0.0), chosen(item("戊"), Some(15)));
+    }
+
+    #[test]
     fn opened_by_hotkey_the_first_item_has_the_focus_ring_and_by_mouse_nothing_has() {
         for animate in [false, true] {
             // 用滑鼠點工作列展開的：沒有焦點，也沒有焦點框。
@@ -637,7 +701,7 @@ mod tests {
             fan.focus_first();
             assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(0), true));
             // 從第一個往右走是第二個，Enter 選到的是有焦點的那一個。
-            fan.view.move_focus(1);
+            fan.view.move_focus(Move::Item(1));
             assert_eq!((fan.view.focused(), fan.view.keyboard()), (Some(1), true));
             // 改用滑鼠之後焦點框就收起來。
             fan.press(None);

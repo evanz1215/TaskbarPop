@@ -25,6 +25,11 @@ impl PressWatch {
         }
         pressed
     }
+
+    /// 上一次 poll 時有沒有滑鼠鍵按著。要從這裡問，另外讀一次會清掉 poll 要用的最低位元。
+    pub fn is_down(&self) -> bool {
+        self.down.contains(&true)
+    }
 }
 
 #[cfg(test)]
@@ -44,10 +49,12 @@ mod tests {
         for button in BUTTONS {
             STATE.set((button, i16::MIN));
             let mut watch = PressWatch::new(read);
+            assert!(watch.is_down());
             assert!(!watch.poll());
             for (state, pressed) in [(0, false), (i16::MIN, true), (i16::MIN, false), (0, false), (1, true), (0, false)] {
                 STATE.set((button, state));
                 assert_eq!(watch.poll(), pressed);
+                assert_eq!(watch.is_down(), state < 0);
             }
         }
     }
