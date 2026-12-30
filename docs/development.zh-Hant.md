@@ -21,6 +21,8 @@ pwsh scripts\pack.ps1
 
 它也會在安裝檔旁邊產生 `TaskbarPop-update.json`。已經安裝的程式靠這份簽過名的小檔知道有新版。簽章要用 PowerShell 7 執行，也要有私鑰（見[更新用的金鑰](#更新用的金鑰)）。少了任何一樣，照樣會做出安裝檔並顯示警告，但是不要發布它，因為已經安裝的程式沒辦法更新成那一版。
 
+GitHub 也能打包：到 Actions 頁選「Package」，按「Run workflow」（`.github/workflows/package.yml`）。那裡沒有私鑰，所以做出來的安裝檔只用來確認能不能打包。安裝檔目前沒有程式碼簽章，要怎麼取得見[程式碼簽章](code-signing.md)。
+
 ## 更新用的金鑰
 
 已經安裝的程式只接受用私鑰簽過的更新。和私鑰成對的公鑰是 `crates/update/update-key.pub`，包在程式裡。
@@ -43,6 +45,15 @@ pwsh scripts\pack.ps1
 
 6. 在 GitHub 看過說明後發布草稿。不要勾選測試版（pre-release）：已經安裝的程式只看最新版，草稿和測試版都不算。README 的下載連結也會自動指向最新版，不用改。
 7. 在裝了上一版的電腦打開一般頁，按「檢查更新」，確定找得到新版。其他電腦會在一天內找到。
+
+## WinGet 上架檔
+
+`pwsh scripts\winget.ps1` 在 `artifacts\winget\<版本>` 產生 WinGet 要的三個檔案，再用 `winget validate` 檢查。它讀 `artifacts\TaskbarPop-Setup-<版本>.exe`，找不到或版本不符時就停止。
+
+- `-Version <x.y.z>` 指定版本，預設是 `Cargo.toml` 的 `version`。
+- `-Installer <檔案>` 改用別的資料夾裡的安裝檔，檔名仍然要是 `TaskbarPop-Setup-<版本>.exe`。
+
+它不會送審。上架檔裡有安裝檔的雜湊與下載網址，所以要等那一版發布之後，用發布的那個安裝檔產生，才能送審。
 
 ## 檢查腳本
 
