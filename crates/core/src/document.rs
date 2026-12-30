@@ -106,11 +106,8 @@ impl GroupDocument {
                 let text = text.trim_start_matches('\u{FEFF}');
                 match json::parse_lenient(text) {
                     Err(_) => (empty_root(), config::parse(text).errors),
-                    // "\ud800" 這種不成對的跳脫字元讀得進來，但是寫不回去。
-                    Ok(root) if root.has_broken_text() => (empty_root(), vec![Texts::current().incomplete_escape()]),
                     Ok(root) => {
-                        let mut errors = config::read_groups(&root).errors;
-                        errors.extend(duplicate_names(&root).iter().map(|name| Texts::current().duplicate_property(name)));
+                        let errors = check(&root);
                         (if errors.is_empty() { root } else { empty_root() }, errors)
                     }
                 }
@@ -139,6 +136,20 @@ impl GroupDocument {
     /// 檔案內容是不是和載入時或上次存檔寫入的相同；載入時讀不到檔案就回 false。
     pub fn is_up_to_date(&self, file_content: Option<&[u8]>) -> bool {
         self.read_error.is_none() && file_content == self.file_content.as_deref()
+    }
+
+    /// 整份內容，包含不認得的屬性與還沒存檔的改動；設定檔有錯時回 None，才不會把它當成沒有群組。
+    pub fn to_export(&self) -> Option<Value> {
+        self.errors.is_empty().then(|| self.root.clone())
+    }
+
+    /// 換掉整份內容並回傳原本的，下次存檔會重新備份現在的檔案。設定檔有錯，或 root 沒有通過 check 時回 None，不改任何東西。
+    pub fn replace_all(&mut self, root: Value) -> Option<Value> {
+        if !self.errors.is_empty() || !check(&root).is_empty() {
+            return None;
+        }
+        self.backed_up = false;
+        Some(std::mem::replace(&mut self.root, root))
     }
 
     /// 新增空的群組，回傳 id；名稱不能用或設定檔有錯時回 None。
@@ -404,7 +415,7 @@ impl GroupDocument {
                 return Ok(false);
             }
             backing_up = true;
-            // 每次載入後只備份一次。
+            // 每次載入或整份換掉後只備份一次。
             if let Some(content) = self.file_content.as_ref().filter(|_| !self.backed_up) {
                 backups::save_original(&self.path, content)?;
                 backups::save_dated(&self.path, content, stamp, Some(BACKUPS_TO_KEEP))?;
@@ -494,6 +505,17 @@ fn empty_root() -> Value {
     Value::Object(vec![(Some("groups".into()), Value::Array(Vec::new()))])
 }
 
+/// 能不能當成 groups.json 的內容來編輯與存檔；沒有錯誤時是空的。
+pub(crate) fn check(root: &Value) -> Vec<String> {
+    // "\ud800" 這種不成對的跳脫字元讀得進來，但是寫不回去。
+    if root.has_broken_text() {
+        return vec![Texts::current().incomplete_escape()];
+    }
+    let mut errors = config::read_groups(root).errors;
+    errors.extend(duplicate_names(root).iter().map(|name| Texts::current().duplicate_property(name)));
+    errors
+}
+
 fn duplicate_names(value: &Value) -> Vec<String> {
     fn collect(value: &Value, found: &mut Vec<String>) {
         match value {
@@ -569,6 +591,64 @@ mod tests {
         assert!(matches!(document.save(), SaveResult::Saved));
         assert!(!text(&temp).contains("admin") && !text(&temp).contains("icon"));
         assert_eq!(std::fs::read_dir(temp.file("backups")).unwrap().count(), 2);
+    }
+
+    fn backups(temp: &TempFolder) -> Vec<String> {
+        let files = std::fs::read_dir(temp.file("backups")).unwrap().map(|file| file.unwrap());
+        let dated = files.filter(|file| file.file_name() != "groups-original.json");
+        let mut contents: Vec<_> = dated.map(|file| std::fs::read_to_string(file.path()).unwrap()).collect();
+        contents.sort();
+        contents
+    }
+
+    #[test]
+    fn replacing_everything_backs_up_the_current_file_again() {
+        let (temp, mut document) = open(TWO);
+        assert!(document.rename_group("dev", "一"));
+        assert!(matches!(document.save(), SaveResult::Saved));
+        let first = text(&temp);
+        let before = document.to_export().unwrap();
+        assert_eq!(backups(&temp), [TWO]);
+
+        let other = json::parse(r#"{"groups":[{"id":"new","items":[]}],"x":1.0}"#).unwrap();
+        assert_eq!(document.replace_all(other.clone()), Some(before.clone()));
+        assert!(matches!(document.save(), SaveResult::Saved));
+        let second = text(&temp);
+        assert_eq!(second, other.to_pretty() + "\n");
+        let mut expected = [TWO.to_string(), first.clone()];
+        expected.sort();
+        assert_eq!(backups(&temp), expected);
+
+        // 換回去也會先備份。
+        assert_eq!(document.replace_all(before), Some(other));
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(text(&temp), first);
+        let mut expected = [TWO.to_string(), first, second];
+        expected.sort();
+        assert_eq!(backups(&temp), expected);
+    }
+
+    #[test]
+    fn replacing_with_the_same_content_writes_nothing() {
+        let (temp, mut document) = open(TWO);
+        let same = document.to_export().unwrap();
+        assert_eq!(document.replace_all(same.clone()), Some(same));
+        assert!(matches!(document.save(), SaveResult::Unchanged));
+        assert_eq!(text(&temp), TWO);
+        assert!(!temp.file("backups").exists());
+    }
+
+    #[test]
+    fn broken_content_is_neither_exported_nor_replaced() {
+        let good = json::parse(r#"{"groups":[]}"#).unwrap();
+        let (temp, mut document) = open("oops");
+        assert_eq!((document.to_export(), document.replace_all(good)), (None, None));
+        assert!(matches!(document.save(), SaveResult::Locked));
+        assert_eq!(text(&temp), "oops");
+
+        let (_temp, mut document) = open(TWO);
+        assert_eq!(document.replace_all(json::parse("{}").unwrap()), None);
+        assert_eq!(names(&document, "dev"), ["A", "b", "%SystemRoot%\\c.exe"]);
     }
 
     fn key(text: &str) -> Hotkey {

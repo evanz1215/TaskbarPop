@@ -183,6 +183,11 @@ pub fn parse_lenient(text: &str) -> Result<Value, SyntaxError> {
     Parser::new(text, true).document()
 }
 
+/// 和 parse_lenient 相同，但是多允許一層：把別的 JSON 檔整個放在裡面的檔案用，裡面那一份才能和自己單獨一個檔時一樣深。
+pub fn parse_wrapped(text: &str) -> Result<Value, SyntaxError> {
+    Parser { max_depth: MAX_DEPTH + 1, ..Parser::new(text, true) }.document()
+}
+
 /// 物件的屬性名稱與值原本的寫法，重複的名稱留在第一次的位置、用最後一次的值；不是物件或名稱有問題時回 None。
 pub fn raw_members(text: &str) -> Option<Vec<(String, String)>> {
     let mut parser = Parser::new(text, false);
@@ -216,6 +221,7 @@ struct Parser<'a> {
     bytes: &'a [u8],
     at: usize,
     lenient: bool,
+    max_depth: usize,
 }
 
 /// 出錯的位置，是位元組的索引。
@@ -225,7 +231,7 @@ type Parsed<T> = Result<T, Fault>;
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str, lenient: bool) -> Self {
-        Self { text, bytes: text.as_bytes(), at: 0, lenient }
+        Self { text, bytes: text.as_bytes(), at: 0, lenient, max_depth: MAX_DEPTH }
     }
 
     fn document(mut self) -> Result<Value, SyntaxError> {
@@ -320,7 +326,7 @@ impl<'a> Parser<'a> {
     }
 
     fn list(&mut self, close: u8, depth: usize, mut each: impl FnMut(&mut Self, usize) -> Parsed<()>) -> Parsed<()> {
-        if depth > MAX_DEPTH {
+        if depth > self.max_depth {
             return Err(Fault(self.at));
         }
         self.at += 1;
@@ -490,6 +496,8 @@ mod tests {
         assert!(parse(&"[".repeat(100_000)).is_err());
         assert!(parse(&format!("{}{}", "[".repeat(64), "]".repeat(64))).is_ok());
         assert!(parse(&format!("{}{}", "[".repeat(65), "]".repeat(65))).is_err());
+        assert!(parse_wrapped(&format!("{}{}", "[".repeat(65), "]".repeat(65))).is_ok());
+        assert!(parse_wrapped(&format!("{}{}", "[".repeat(66), "]".repeat(66))).is_err());
     }
 
     #[test]

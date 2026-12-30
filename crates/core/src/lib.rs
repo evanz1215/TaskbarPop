@@ -1,5 +1,6 @@
 //! 不碰畫面的部分：設定檔、排列、動畫、文字與各種判斷規則。
 
+pub mod backup_file;
 pub mod backups;
 pub mod command_line;
 pub mod config;

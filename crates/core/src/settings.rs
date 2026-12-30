@@ -86,8 +86,63 @@ pub enum Change {
     ShowHint(Show),
 }
 
+impl Settings {
+    /// 匯出檔裡的每一欄。autoUpdate 不在內：要不要自己連線由每台電腦各自決定。
+    pub fn exported(&self) -> Vec<Change> {
+        // 不用 ..，之後加新的欄位時才會記得決定要不要匯出。
+        let &Settings {
+            layout,
+            style,
+            feel,
+            theme,
+            language,
+            when_running,
+            auto_update: _,
+            collapse_on_leave,
+            show_names,
+            show_dots,
+            show_hint,
+        } = self;
+        vec![
+            Change::Layout(layout),
+            Change::Style(style),
+            Change::Feel(feel),
+            Change::Theme(theme),
+            Change::Language(language),
+            Change::WhenRunning(when_running),
+            Change::CollapseOnLeave(collapse_on_leave),
+            Change::ShowNames(show_names),
+            Change::ShowDots(show_dots),
+            Change::ShowHint(show_hint),
+        ]
+    }
+}
+
 impl Change {
-    fn field(self) -> (&'static str, &'static str) {
+    /// 匯出檔裡的一欄；沒有這一欄、不能匯入或值不認得時回 None。
+    pub(crate) fn imported(field: &str, value: &str) -> Option<Self> {
+        fn pick<T: Copy>(all: &[T], text: fn(T) -> &'static str, value: &str) -> Option<T> {
+            all.iter().copied().find(|&choice| text(choice) == value)
+        }
+        let show = || pick(Show::ALL, Show::value, value);
+        match field {
+            "layout" => pick(LayoutKind::ALL, LayoutKind::value, value).map(Change::Layout),
+            "style" => pick(Style::ALL, Style::value, value).map(Change::Style),
+            "feel" => pick(Feel::ALL, Feel::value, value).map(Change::Feel),
+            "theme" => pick(Theme::ALL, Theme::value, value).map(Change::Theme),
+            "language" if value == LanguageChoice::System.value() => Some(Change::Language(LanguageChoice::System)),
+            "language" => pick(&Language::ALL, Language::value, value).map(|l| Change::Language(LanguageChoice::Set(l))),
+            "whenRunning" => pick(WhenRunning::ALL, WhenRunning::value, value).map(Change::WhenRunning),
+            "collapseOnLeave" => pick(CollapseOnLeave::ALL, CollapseOnLeave::value, value).map(Change::CollapseOnLeave),
+            "showNames" => show().map(Change::ShowNames),
+            "showDots" => show().map(Change::ShowDots),
+            "showHint" => show().map(Change::ShowHint),
+            _ => None,
+        }
+    }
+
+    /// 欄位名稱與值。
+    pub(crate) fn field(self) -> (&'static str, &'static str) {
         match self {
             Change::Layout(value) => ("layout", value.value()),
             Change::Style(value) => ("style", value.value()),
@@ -143,26 +198,40 @@ pub fn try_load(path: &Path) -> Option<Settings> {
 
 /// 只改一欄，其他內容不動。檔案正被別的程式使用時會等一下再試；寫不進去時原本的檔案不變。
 pub fn save(path: &Path, change: Change) -> io::Result<()> {
-    let (field, value) = change.field();
+    write(path, &[change], false)
+}
+
+/// 一次改好幾欄，其他內容不動；寫之前先把現在的檔案備份到 backups，備份不成就不寫。
+/// changes 是空的時只備份。其他和 save 相同。
+pub fn save_all(path: &Path, changes: &[Change]) -> io::Result<()> {
+    write(path, changes, true)
+}
+
+/// always_back_up 是 false 時，只有檔案不是 JSON 物件、內容會整個被換掉時才備份。
+fn write(path: &Path, changes: &[Change], always_back_up: bool) -> io::Result<()> {
     let mut backed_up: Option<Vec<u8>> = None;
     safe_file::retry_while_busy(|| {
         // 展開端與設定視窗是兩個程序，每次寫之前一定要重讀。
         let mut fields = Vec::new();
         if let Some(content) = safe_file::read_or_none(path)? {
-            match members(&content) {
-                Some(known) => fields = known,
-                // 再試時內容沒變就不用再備份一份。
-                None if backed_up.as_ref() != Some(&content) => {
-                    backups::save_dated(path, &content, &win::local_stamp(), None)?;
-                    backed_up = Some(content);
-                }
-                None => {}
+            let known = members(&content);
+            // 再試時內容沒變就不用再備份一份。
+            if (always_back_up || known.is_none()) && backed_up.as_ref() != Some(&content) {
+                backups::save_dated(path, &content, &win::local_stamp(), None)?;
+                backed_up = Some(content);
             }
+            fields = known.unwrap_or_default();
         }
-        let raw = format!("\"{value}\"");
-        match fields.iter_mut().find(|(key, _)| key == field) {
-            Some(existing) => existing.1 = raw,
-            None => fields.push((field.to_string(), raw)),
+        if changes.is_empty() {
+            return Ok(());
+        }
+        for change in changes {
+            let (field, value) = change.field();
+            let raw = format!("\"{value}\"");
+            match fields.iter_mut().find(|(key, _)| key == field) {
+                Some(existing) => existing.1 = raw,
+                None => fields.push((field.to_string(), raw)),
+            }
         }
         let mut body = String::from("{ ");
         for (i, (key, raw)) in fields.iter().enumerate() {
@@ -300,6 +369,47 @@ mod tests {
             "{ \"style\": \"bare\", \"other\": { \"x\":  1.0 }, \"feel\": \"soft\", \"language\": \"ja\" }\n"
         );
         assert!(!temp.file("backups").exists());
+    }
+
+    fn backups_of(temp: &TempFolder) -> Vec<String> {
+        let files = std::fs::read_dir(temp.file("backups")).unwrap();
+        files.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap()).collect()
+    }
+
+    #[test]
+    fn saving_several_fields_backs_up_first_and_keeps_the_rest_as_written() {
+        const BEFORE: &str = r#"{"theme":"dark","other":{ "x":  1.0 },"autoUpdate":"off"}"#;
+        let temp = TempFolder::new();
+        let path = temp.file("settings.json");
+        std::fs::write(&path, BEFORE).unwrap();
+        save_all(&path, &[Change::Style(Style::Fan), Change::Theme(Theme::Light)]).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{ \"theme\": \"light\", \"other\": { \"x\":  1.0 }, \"autoUpdate\": \"off\", \"style\": \"fan\" }\n"
+        );
+        assert_eq!(backups_of(&temp), [BEFORE]);
+    }
+
+    #[test]
+    fn saving_no_fields_only_backs_up() {
+        let temp = TempFolder::new();
+        let path = temp.file("settings.json");
+        save_all(&path, &[]).unwrap();
+        assert!(!path.exists() && !temp.file("backups").exists());
+        std::fs::write(&path, "oops").unwrap();
+        save_all(&path, &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "oops");
+        assert_eq!(backups_of(&temp), ["oops"]);
+    }
+
+    #[test]
+    fn several_fields_are_not_saved_without_a_backup() {
+        let temp = TempFolder::new();
+        let path = temp.file("settings.json");
+        std::fs::write(&path, r#"{"theme":"dark"}"#).unwrap();
+        std::fs::write(temp.file("backups"), "占用名稱").unwrap();
+        assert!(save_all(&path, &[Change::Theme(Theme::Light)]).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"theme":"dark"}"#);
     }
 
     #[test]

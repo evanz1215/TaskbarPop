@@ -209,7 +209,7 @@ fn is_id(id: &str) -> bool {
 }
 
 // 只能是檔名，才不會讀到資料夾外面的檔案。
-fn icon_of(element: &Value) -> Option<String> {
+pub(crate) fn icon_of(element: &Value) -> Option<String> {
     let name = trimmed_text(element, ICON_PROPERTY)?;
     let split = name.len().checked_sub(4).filter(|&at| name.is_char_boundary(at))?;
     let (stem, extension) = name.split_at(split);
