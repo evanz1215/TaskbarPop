@@ -2,11 +2,18 @@
 
 [English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Français](README.fr.md) · **Deutsch**
 
-Fassen Sie die Apps in der Taskleiste zu Gruppen zusammen. Klicken Sie auf ein Gruppensymbol, und die Apps erscheinen darüber in einem Bogen oder einem Raster.
+Behalten Sie ein Dutzend Apps griffbereit, ohne die Taskleiste zu füllen. TaskbarPop fasst sie in wenigen Gruppensymbolen zusammen: Ein Klick, und die Apps erscheinen darüber. Sie können sie öffnen, zu ihrem Fenster wechseln oder Dateien darauf ziehen.
 
-<img src="../images/demo.gif" width="720" alt="Drei Gruppen in der Taskleiste öffnen sich nacheinander">
+<img src="../images/demo.gif" width="720" alt="Eine Gruppe öffnen, eine Datei vom Desktop hinzufügen, Symbole sortieren, eine Datei mit einer App öffnen, zu einem geöffneten Fenster wechseln und die Rasteranordnung">
+
+*Der Reihe nach: eine Gruppe öffnen, eine Datei vom Desktop hineinziehen, durch Ziehen sortieren, eine Datei zum Öffnen auf einer App ablegen, zu einem bereits geöffneten Fenster wechseln und die Rasteranordnung. Der Desktop ist eine Illustration, die Gruppen zeichnet TaskbarPop selbst.*
+
+<img src="../images/before-after.png" width="732" alt="Vorher und nachher: zwölf App-Symbole in der Taskleiste und dieselben Apps in drei Gruppen">
+
+*Oben: 12 Apps, 12 Symbole. Unten: dieselben 12 Apps in drei Gruppen, eine davon geöffnet.*
 
 - **Mehr Ordnung.** Ein Symbol fasst bis zu 12 Apps, Dateien, Ordner oder Websites zusammen.
+- **Ziehen und ablegen.** Ziehen Sie Dateien vom Desktop hinein, sortieren Sie Symbole durch Ziehen oder legen Sie eine Datei zum Öffnen auf einer App ab.
 - **Schnell eingerichtet.** Beim ersten Start findet TaskbarPop gängige Apps auf Ihrem PC und schlägt Gruppen vor.
 - **Zurück zum Fenster.** Geöffnete Apps haben unten einen kleinen Punkt. Ein Klick auf die App holt ihr Fenster in den Vordergrund.
 - **Ganz nach Geschmack.** Zwei Anordnungen, drei Stile, drei Animationen und helles oder dunkles Design.
@@ -61,10 +68,16 @@ TaskbarPop stellt einmal am Tag eine Verbindung zu GitHub her und sucht nach ein
 | Geöffnete App erneut starten | Klicken Sie mit der rechten Maustaste darauf und wählen Sie „Neues Fenster öffnen“. Sie können auch mit gedrückter Umschalttaste oder mit der mittleren Maustaste darauf klicken. |
 | Ein Fenster einer App auswählen | Klicken Sie mit der rechten Maustaste darauf und wählen Sie das Fenster oben im Menü aus. Die Fenster werden aufgeführt, wenn die App zwei oder mehr hat, höchstens 9, das zuletzt verwendete zuerst. |
 | App als Administrator ausführen | Klicken Sie mit der rechten Maustaste darauf und wählen Sie „Als Administrator ausführen“. Wenn Sie das immer möchten, wählen Sie „Immer als Administrator ausführen“ oder klicken Sie in den Einstellungen auf den Schild neben der App. Windows fragt möglicherweise trotzdem nach. Die Optionen erscheinen nur bei Apps, die das unterstützen. |
+| Etwas zu einer Gruppe hinzufügen | Öffnen Sie die Gruppe und ziehen Sie Dateien, Ordner oder Verknüpfungen vom Desktop oder aus dem Explorer auf eine freie Stelle der Gruppe. Ihre Dateien bleiben, wo sie sind. |
+| Datei mit einer App öffnen | Öffnen Sie die Gruppe und ziehen Sie die Datei vom Desktop oder aus dem Explorer auf die App. Verknüpfungen, Programme und Ordner werden stattdessen zur Gruppe hinzugefügt. |
+| Apps sortieren | Ziehen Sie ein Symbol in der geöffneten Gruppe an die neue Stelle. |
+| App in eine andere Gruppe verschieben | Ziehen Sie das Symbol auf das Symbol der anderen Gruppe in der Taskleiste. Diese Gruppe muss dort angeheftet und sichtbar sein. |
 | Anordnung ändern | Öffnen Sie die Einstellungen, wählen Sie „Darstellung“ und dann unter „Anordnung“ die Option „Bogen“ oder „Raster“. Das gilt für alle Gruppen. |
 | Stil ändern | Klicken Sie in einer geöffneten Gruppe mit der rechten Maustaste auf eine App und wählen Sie „Kreise“, „Gemeinsamer Hintergrund“ oder „Nur Symbole“. |
 | Einstellungen öffnen | Klicken Sie am rechten Ende der Taskleiste auf das TaskbarPop-Symbol, oder öffnen Sie TaskbarPop über das Startmenü. |
 | Beenden | Klicken Sie am rechten Ende der Taskleiste mit der rechten Maustaste auf das TaskbarPop-Symbol und wählen Sie „Beenden“. Ein Klick auf eine Gruppe startet es wieder. |
+
+Beim Ziehen steht neben dem Zeiger, was beim Loslassen passiert. Vorher ändert sich nichts. Zum Abbrechen drücken Sie Esc oder lassen Sie an einer anderen Stelle los.
 
 Ein kleiner Punkt unter einer App bedeutet, dass sie ein geöffnetes Fenster hat. Sind es mehrere, wechseln Sie zum zuletzt verwendeten, und jeder weitere Klick wechselt der Reihe nach zu den anderen. Bei zwei Fenstern sind es zwei Punkte, bei drei oder mehr drei. Eine App, die nur ein Symbol am rechten Ende der Taskleiste und kein Fenster hat, hat keinen Punkt. Ein Klick startet sie wie gewohnt.
 
@@ -124,7 +137,7 @@ Get-StartApps code
 
 Eine Tastenkombination, die Sie hier hinzufügen oder ändern, funktioniert, nachdem Sie eine beliebige Gruppe geöffnet oder TaskbarPop neu gestartet haben.
 
-Bevor das Einstellungsfenster `groups.json` ändert, legt TaskbarPop eine Sicherung in `%USERPROFILE%\.taskbarpop\backups` an. Kommentare und Formatierung der Datei gehen bei der Änderung verloren.
+Sowohl das Einstellungsfenster als auch das Ziehen in einer geöffneten Gruppe ändern `groups.json`. TaskbarPop sichert die Datei in `%USERPROFILE%\.taskbarpop\backups`: das Einstellungsfenster vor seiner ersten Änderung, beim Ziehen vor der ersten Änderung des Tages und erneut, wenn die Datei zwischendurch an anderer Stelle geändert wurde. Die 10 neuesten Sicherungen und die ursprüngliche Datei bleiben erhalten. Kommentare und Formatierung gehen verloren, wenn TaskbarPop die Datei ändert.
 
 Anordnung, Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine geöffnete App, die vier Schalter für geöffnete Gruppen und automatische Updates stehen im selben Ordner in `settings.json`:
 
@@ -144,7 +157,7 @@ Anordnung, Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine g
 
 ## Größe und Ressourcen
 
-| Wert | Messung |
+| Wert | Messung (Version 2.0.0) |
 |---|---|
 | Arbeitsspeicher im Hintergrund | 2,2 MB in der Spalte „Arbeitsspeicher“ des Task-Managers (14,8 MB private Bytes) |
 | CPU im Leerlauf | 0 % (0 ms Prozessorzeit in 60 Sekunden) |
@@ -152,6 +165,26 @@ Anordnung, Stil, Animation, Design, Sprache, das Verhalten beim Klick auf eine g
 | Installiert | 26,9 MB einschließlich Deinstallationsprogramm |
 
 Gemessen mit Version 2.0.0 nach 13 Stunden im Hintergrund, unter Windows 11 26H2 (Build 26300.10251) mit einem Intel Core i9-10900KF und 64 GB Arbeitsspeicher. Auf Ihrem PC können die Werte abweichen. Das Einstellungsfenster ist ein eigenes Programm, das nur läuft, solange es geöffnet ist, und wird deshalb nicht mitgezählt. Um auf Ihrem PC zu messen, führen Sie `pwsh scripts\measure.ps1` aus dem Quellcode aus.
+
+## Vergleich mit anderen Tools
+
+Laut der offiziellen Seite des jeweiligen Tools, abgerufen am 30. Dezember 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) und [Start11](https://www.stardock.com/products/start11/). „Nicht erwähnt“ heißt, dass die Seite dazu nichts sagt, nicht, dass die Funktion fehlt.
+
+| Merkmal | TaskbarPop | Taskbar Groups | Stacky | Start11 |
+|---|---|---|---|---|
+| Preis und Lizenz | Kostenlos, MIT | Kostenlos, MIT | Kostenlos, Apache-2.0 | Kostenpflichtig, kommerziell |
+| Stand der Versionen | [Neueste Version](../../../../releases/latest) | Neueste ist v0.2.0.0, eine Vorabversion | Wird nicht mehr gepflegt | Nicht erwähnt |
+| Windows-Versionen | 11 und 10 (22H2), 64 Bit | Nicht erwähnt | Nicht erwähnt | 11 und 10 |
+| Funktionsweise | Gruppensymbole in der Windows-Taskleiste öffnen sich als Bogen oder Raster | Nicht erwähnt | Ein Ordner mit Verknüpfungen wird zu einem Menü in der Taskleiste | Ersetzt die Taskleiste; Alt + Ziehen gruppiert ausgeführte Apps |
+| Inhalt einer Gruppe | Bis zu 12 Apps, Dateien, Ordner, Verknüpfungen und Websites | Apps, Ordner, .lnk-Verknüpfungen und Steam-Spiele | Verknüpfungen | Ausgeführte Apps |
+| Tastenkombination zum Öffnen einer Gruppe | Ja | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
+| Tasten in einer geöffneten Gruppe | Pfeiltasten und Eingabetaste; keine Zifferntasten, kein gleichzeitiges Öffnen aller Apps | 1–0 öffnen Elemente, Strg+Eingabe öffnet alle | Nicht erwähnt | Nicht erwähnt |
+| Zu einem bereits geöffneten Fenster wechseln | Ja | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
+| Eigene Symbole | PNG, JPG, BMP, ICO oder das Symbol eines Programms oder einer Verknüpfung | PNG, JPG, ICO, EXE, LNK | Nicht erwähnt | Nicht erwähnt |
+| Automatische Updates | Ja, abschaltbar | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
+| Sprachen der Oberfläche | 9 | Nicht erwähnt | Nicht erwähnt | 9 |
+| Position der Taskleiste | Nur am unteren Bildschirmrand | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
+| Digital signiertes Installationsprogramm | Noch nicht | Nicht erwähnt | Nicht erwähnt | Nicht erwähnt |
 
 ## Datenschutz und Verbindungen
 

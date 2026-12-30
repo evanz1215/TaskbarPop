@@ -2,11 +2,18 @@
 
 **English** · [繁體中文](docs/readme/README.zh-Hant.md) · [简体中文](docs/readme/README.zh-Hans.md) · [日本語](docs/readme/README.ja.md) · [한국어](docs/readme/README.ko.md) · [Español](docs/readme/README.es.md) · [Português (Brasil)](docs/readme/README.pt-BR.md) · [Français](docs/readme/README.fr.md) · [Deutsch](docs/readme/README.de.md)
 
-Group your taskbar apps. Click a group icon and its apps pop up above it in an arc or a grid.
+Keep a dozen apps within reach without filling up your taskbar. TaskbarPop puts them into a few group icons: click one and its apps pop up above it, ready to open, switch to or drag files onto.
 
-<img src="docs/images/demo.gif" width="720" alt="Three taskbar groups opening one after another">
+<img src="docs/images/demo.gif" width="720" alt="Opening a group, adding a file from the desktop, reordering icons, opening a file with an app, switching to an open window, and the grid layout">
+
+*In order: open a group, drag a file in from the desktop, reorder by dragging, drop a file on an app to open it, switch to a window that's already open, and the grid layout. The desktop is an illustration; the groups are drawn by TaskbarPop itself.*
+
+<img src="docs/images/before-after.png" width="732" alt="Before and after: twelve app icons on the taskbar, and the same apps in three groups">
+
+*Top: 12 apps, 12 icons. Bottom: the same 12 apps in three groups, with one group open.*
 
 - **Less clutter.** One taskbar icon holds up to 12 apps, files, folders or websites.
+- **Drag and drop.** Drag files in from the desktop, drag icons to reorder them, or drop a file on an app to open it.
 - **Quick to set up.** The first run finds common apps on your PC and suggests groups.
 - **Back to your windows.** Apps that are already open have a small dot below them. Click one to go back to its window.
 - **Your look.** Two layouts, three styles, three animations, and light or dark theme.
@@ -61,10 +68,16 @@ Open TaskbarPop from the Start menu, select a group and turn on “Show on taskb
 | Launch an open app again | Right-click it and choose “Open new window”, hold Shift and click it, or middle-click it. |
 | Choose one of an app's windows | Right-click the app and choose the window at the top of the menu. The windows are listed when the app has two or more, up to 9, with the one you used last first. |
 | Run an app as administrator | Right-click it and choose “Run as administrator”. To do this every time, choose “Always run as administrator”, or select the shield next to the app in settings. Windows may still ask you to confirm. Only apps that support it have these options. |
+| Add something to a group | Open the group, then drag files, folders or shortcuts from the desktop or File Explorer into an empty spot in it. Your files stay where they are. |
+| Open a file with an app | Open the group, then drag the file from the desktop or File Explorer onto the app. Shortcuts, programs and folders are added to the group instead. |
+| Reorder apps | Drag an icon to its new place in the open group. |
+| Move an app to another group | Drag its icon onto the other group's icon on the taskbar. That group must be pinned and visible there. |
 | Change the layout | Open the settings window, choose “Appearance”, then choose “Arc” or “Grid” under “Layout”. It applies to all groups. |
 | Change the style | Right-click an app in an open group and choose “Circles”, “Shared plate” or “Icons only”. |
 | Open settings | Click the TaskbarPop icon at the right end of the taskbar, or open TaskbarPop from the Start menu. |
 | Exit | Right-click the TaskbarPop icon at the right end of the taskbar and choose “Exit”. Clicking any group starts it again. |
+
+While you drag, a label next to the pointer says what happens when you let go. Nothing changes until then. To cancel, press Esc or let go anywhere else.
 
 A small dot below an app means it has a window open. If it has more than one, you go back to the one you used last, and clicking again goes through the others in turn. Two windows show two dots, and three or more show three. An app that only has an icon at the right end of the taskbar, with no window, has no dot. Clicking it launches it as usual.
 
@@ -124,7 +137,7 @@ Changes to apps show the next time you open the group. After you add, delete or 
 
 A hotkey you add or change here works after you open any group or restart TaskbarPop.
 
-TaskbarPop backs up `groups.json` to `%USERPROFILE%\.taskbarpop\backups` before the settings window changes it. Comments and formatting in the file are lost when the settings window changes it.
+TaskbarPop backs up `groups.json` to `%USERPROFILE%\.taskbarpop\backups`. Both the settings window and dragging in an open group change this file. The settings window backs it up before its first change. Dragging backs it up before the first change of the day, and again if the file was changed elsewhere in between. The 10 most recent backups are kept, along with the original file. Comments and formatting in the file are lost when TaskbarPop changes it.
 
 Layout, style, animation, theme, language, what clicking an open app does, the four switches for open groups and automatic updates are in `settings.json` in the same folder:
 
@@ -144,7 +157,7 @@ Layout, style, animation, theme, language, what clicking an open app does, the f
 
 ## Size and resources
 
-| Item | Measured |
+| Item | Measured (version 2.0.0) |
 |---|---|
 | Memory in the background | 2.2 MB in the “Memory” column of Task Manager (14.8 MB of private bytes) |
 | CPU when idle | 0% (0 ms of processor time in 60 seconds) |
@@ -152,6 +165,26 @@ Layout, style, animation, theme, language, what clicking an open app does, the f
 | Installed | 26.9 MB, including the uninstaller |
 
 Measured with version 2.0.0 after 13 hours in the background, on Windows 11 26H2 (build 26300.10251) with an Intel Core i9-10900KF and 64 GB of memory. Your numbers may differ. The settings window is a separate program that only runs while it's open, so it isn't counted. To measure on your own PC, run `pwsh scripts\measure.ps1` from the source code.
+
+## Compared with other tools
+
+From each tool's official page, checked on December 30, 2026: [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) and [Start11](https://www.stardock.com/products/start11/). “Not mentioned” means that page doesn't say, not that the feature is missing.
+
+| Feature | TaskbarPop | Taskbar Groups | Stacky | Start11 |
+|---|---|---|---|---|
+| Price and license | Free, MIT | Free, MIT | Free, Apache-2.0 | Paid, commercial |
+| Release status | [Latest release](../../releases/latest) | Latest is v0.2.0.0, a pre-release | No longer maintained | Not mentioned |
+| Windows versions | 11 and 10 (22H2), 64-bit | Not mentioned | Not mentioned | 11 and 10 |
+| How it works | Group icons on the Windows taskbar open in an arc or a grid | Not mentioned | A folder of shortcuts becomes a menu on the taskbar | Replaces the taskbar; Alt + drag groups running apps |
+| What a group can hold | Up to 12 apps, files, folders, shortcuts and websites | Apps, folders, .lnk shortcuts and Steam games | Shortcuts | Running apps |
+| Hotkey to open a group | Yes | Not mentioned | Not mentioned | Not mentioned |
+| Keys in an open group | Arrow keys and Enter; no number keys, no way to open all at once | 1–0 open items, Ctrl+Enter opens all | Not mentioned | Not mentioned |
+| Switch to a window that's already open | Yes | Not mentioned | Not mentioned | Not mentioned |
+| Custom icons | PNG, JPG, BMP, ICO, or the icon of a program or shortcut | PNG, JPG, ICO, EXE, LNK | Not mentioned | Not mentioned |
+| Automatic updates | Yes, can be turned off | Not mentioned | Not mentioned | Not mentioned |
+| Interface languages | 9 | Not mentioned | Not mentioned | 9 |
+| Taskbar position | Bottom of the screen only | Not mentioned | Not mentioned | Not mentioned |
+| Digitally signed installer | No, not yet | Not mentioned | Not mentioned | Not mentioned |
 
 ## Privacy and connections
 

@@ -2,11 +2,18 @@
 
 [English](../../README.md) · [繁體中文](README.zh-Hant.md) · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · **Français** · [Deutsch](README.de.md)
 
-Regroupez les applications de la barre des tâches. Cliquez sur l’icône d’un groupe : ses applications apparaissent au-dessus, en arc de cercle ou en grille.
+Gardez une douzaine d’applications à portée de main sans encombrer la barre des tâches. TaskbarPop les réunit dans quelques icônes de groupe : cliquez sur l’une d’elles et ses applications apparaissent au-dessus, prêtes à être ouvertes, affichées ou à recevoir un fichier.
 
-<img src="../images/demo.gif" width="720" alt="Trois groupes de la barre des tâches qui s’ouvrent l’un après l’autre">
+<img src="../images/demo.gif" width="720" alt="Ouvrir un groupe, ajouter un fichier depuis le Bureau, réorganiser les icônes, ouvrir un fichier avec une application, basculer vers une fenêtre ouverte et la grille">
+
+*Dans l’ordre : ouvrir un groupe, faire glisser un fichier depuis le Bureau, réorganiser par glissement, déposer un fichier sur une application pour l’ouvrir, basculer vers une fenêtre déjà ouverte, et la grille. Le Bureau est une illustration ; les groupes sont dessinés par TaskbarPop lui-même.*
+
+<img src="../images/before-after.png" width="732" alt="Avant et après : douze icônes d’applications dans la barre des tâches, puis les mêmes applications en trois groupes">
+
+*En haut : 12 applications, 12 icônes. En bas : les mêmes 12 applications en trois groupes, dont un ouvert.*
 
 - **Moins d’encombrement.** Une seule icône réunit jusqu’à 12 applications, fichiers, dossiers ou sites web.
+- **Glisser-déposer.** Faites glisser des fichiers depuis le Bureau, déplacez les icônes pour les réorganiser ou déposez un fichier sur une application pour l’ouvrir.
 - **Rapide à configurer.** Au premier lancement, TaskbarPop repère les applications courantes de votre PC et propose des groupes.
 - **Retour à vos fenêtres.** Les applications déjà ouvertes ont un petit point en dessous. Cliquez sur l’une d’elles pour revenir à sa fenêtre.
 - **À votre goût.** Deux dispositions, trois styles, trois animations et un thème clair ou sombre.
@@ -61,10 +68,16 @@ Ouvrez TaskbarPop depuis le menu Démarrer, sélectionnez un groupe et cochez «
 | Relancer une application ouverte | Faites un clic droit dessus et choisissez « Ouvrir une nouvelle fenêtre ». Vous pouvez aussi cliquer dessus en maintenant la touche Maj enfoncée, ou avec le bouton central de la souris. |
 | Choisir une fenêtre d’une application | Faites un clic droit dessus et choisissez la fenêtre en haut du menu. Les fenêtres y figurent quand l’application en a deux ou plus, jusqu’à 9, en commençant par la dernière utilisée. |
 | Exécuter une application en tant qu’administrateur | Faites un clic droit dessus et choisissez « Exécuter en tant qu’administrateur ». Pour le faire à chaque fois, choisissez « Toujours exécuter en tant qu’administrateur » ou cliquez sur le bouclier à côté de l’application dans les paramètres. Windows peut encore vous demander de confirmer. Seules les applications compatibles proposent ces options. |
+| Ajouter un élément à un groupe | Ouvrez le groupe, puis faites glisser des fichiers, dossiers ou raccourcis du Bureau ou de l’Explorateur de fichiers vers un espace vide du groupe. Vos fichiers restent à leur place. |
+| Ouvrir un fichier avec une application | Ouvrez le groupe, puis faites glisser le fichier du Bureau ou de l’Explorateur de fichiers sur l’application. Les raccourcis, programmes et dossiers sont ajoutés au groupe. |
+| Réorganiser les applications | Faites glisser une icône vers sa nouvelle place dans le groupe ouvert. |
+| Déplacer une application vers un autre groupe | Faites glisser son icône sur celle de l’autre groupe dans la barre des tâches. Ce groupe doit y être épinglé et visible. |
 | Changer la disposition | Ouvrez les paramètres, choisissez « Apparence », puis « Arc » ou « Grille » sous « Disposition ». Ce choix s’applique à tous les groupes. |
 | Changer de style | Faites un clic droit sur une application d’un groupe ouvert et choisissez « Cercles », « Fond partagé » ou « Icônes seules ». |
 | Ouvrir les paramètres | Cliquez sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches, ou ouvrez TaskbarPop depuis le menu Démarrer. |
 | Quitter | Faites un clic droit sur l’icône TaskbarPop à l’extrémité droite de la barre des tâches et choisissez « Quitter ». Un clic sur un groupe le relance. |
+
+Pendant le glissement, un texte à côté du pointeur indique ce qui se passera au relâchement. Rien ne change avant. Pour annuler, appuyez sur Échap ou relâchez ailleurs.
 
 Un petit point sous une application indique qu’elle a une fenêtre ouverte. Si elle en a plusieurs, vous revenez à la dernière utilisée, et cliquer de nouveau fait défiler les autres à tour de rôle. Avec deux fenêtres, il y a deux points, et avec trois ou plus, trois. Une application qui n’a qu’une icône à l’extrémité droite de la barre des tâches, sans fenêtre, n’a pas de point. Cliquer dessus la lance comme d’habitude.
 
@@ -124,7 +137,7 @@ Les changements d’applications apparaissent à la prochaine ouverture du group
 
 Un raccourci clavier ajouté ou modifié ici fonctionne après l’ouverture d’un groupe ou le redémarrage de TaskbarPop.
 
-TaskbarPop sauvegarde `groups.json` dans `%USERPROFILE%\.taskbarpop\backups` avant de le modifier depuis la fenêtre des paramètres. Les commentaires et la mise en forme du fichier sont alors perdus.
+La fenêtre des paramètres et le glisser-déposer dans un groupe ouvert modifient tous deux `groups.json`, que TaskbarPop sauvegarde dans `%USERPROFILE%\.taskbarpop\backups`. La fenêtre des paramètres le sauvegarde avant sa première modification. Le glisser-déposer le sauvegarde avant la première modification de la journée, puis de nouveau si le fichier a été modifié ailleurs entre-temps. Les 10 sauvegardes les plus récentes sont conservées, ainsi que le fichier d’origine. Quand TaskbarPop modifie le fichier, les commentaires et la mise en forme sont perdus.
 
 La disposition, le style, l’animation, le thème, la langue, l’effet d’un clic sur une application ouverte, les quatre options des groupes ouverts et les mises à jour automatiques se trouvent dans `settings.json`, dans le même dossier :
 
@@ -144,7 +157,7 @@ La disposition, le style, l’animation, le thème, la langue, l’effet d’un 
 
 ## Taille et ressources
 
-| Élément | Mesure |
+| Élément | Mesure (version 2.0.0) |
 |---|---|
 | Mémoire en arrière-plan | 2,2 Mo dans la colonne « Mémoire » du Gestionnaire des tâches (14,8 Mo d’octets privés) |
 | Processeur au repos | 0 % (0 ms de temps processeur en 60 secondes) |
@@ -152,6 +165,26 @@ La disposition, le style, l’animation, le thème, la langue, l’effet d’un 
 | Une fois installé | 26,9 Mo, programme de désinstallation compris |
 
 Mesuré avec la version 2.0.0 après 13 heures en arrière-plan, sous Windows 11 26H2 (build 26300.10251), avec un Intel Core i9-10900KF et 64 Go de mémoire. Les valeurs peuvent être différentes sur votre PC. La fenêtre des paramètres est un programme distinct qui ne s’exécute que lorsqu’elle est ouverte ; elle n’est donc pas comptée. Pour mesurer sur votre PC, exécutez `pwsh scripts\measure.ps1` depuis le code source.
+
+## Comparaison avec d’autres outils
+
+D’après la page officielle de chaque outil, consultée le 30 décembre 2026 : [Taskbar Groups](https://github.com/tjackenpacken/taskbar-groups), [Stacky](https://github.com/pawelt/stacky) et [Start11](https://www.stardock.com/products/start11/). « Non mentionné » signifie que la page n’en parle pas, pas que la fonction n’existe pas.
+
+| Caractéristique | TaskbarPop | Taskbar Groups | Stacky | Start11 |
+|---|---|---|---|---|
+| Prix et licence | Gratuit, MIT | Gratuit, MIT | Gratuit, Apache-2.0 | Payant, commercial |
+| État des versions | [Dernière version](../../../../releases/latest) | La dernière est la v0.2.0.0, une préversion | N’est plus maintenu | Non mentionné |
+| Versions de Windows | 11 et 10 (22H2), 64 bits | Non mentionné | Non mentionné | 11 et 10 |
+| Fonctionnement | Des icônes de groupe dans la barre des tâches de Windows s’ouvrent en arc ou en grille | Non mentionné | Un dossier de raccourcis devient un menu dans la barre des tâches | Remplace la barre des tâches ; Alt + glisser regroupe des applications en cours d’exécution |
+| Contenu d’un groupe | Jusqu’à 12 applications, fichiers, dossiers, raccourcis et sites web | Applications, dossiers, raccourcis .lnk et jeux Steam | Raccourcis | Applications en cours d’exécution |
+| Raccourci clavier pour ouvrir un groupe | Oui | Non mentionné | Non mentionné | Non mentionné |
+| Touches dans un groupe ouvert | Flèches et Entrée ; pas de touches numériques, pas d’ouverture de tout à la fois | 1–0 ouvrent les éléments, Ctrl+Entrée ouvre tout | Non mentionné | Non mentionné |
+| Basculer vers une fenêtre déjà ouverte | Oui | Non mentionné | Non mentionné | Non mentionné |
+| Icônes personnalisées | PNG, JPG, BMP, ICO, ou l’icône d’un programme ou d’un raccourci | PNG, JPG, ICO, EXE, LNK | Non mentionné | Non mentionné |
+| Mises à jour automatiques | Oui, désactivables | Non mentionné | Non mentionné | Non mentionné |
+| Langues de l’interface | 9 | Non mentionné | Non mentionné | 9 |
+| Position de la barre des tâches | En bas de l’écran uniquement | Non mentionné | Non mentionné | Non mentionné |
+| Programme d’installation signé numériquement | Pas encore | Non mentionné | Non mentionné | Non mentionné |
 
 ## Confidentialité et connexions
 
