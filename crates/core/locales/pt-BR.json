@@ -224,6 +224,7 @@
   "openNewWindow": "Abrir nova janela",
   "openNewWindowKeys": "Shift + clique",
   "openNewWindowHint": "Shift + clique: nova janela",
+  "openAll": "Abrir tudo ({count})",
   "dropIntoGroup": "Adicionar a “{group}”",
   "onlyFiles": "Somente arquivos, atalhos e pastas",
   "openWith": "Abrir com “{app}”",

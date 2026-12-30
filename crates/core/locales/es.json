@@ -224,6 +224,7 @@
   "openNewWindow": "Abrir ventana nueva",
   "openNewWindowKeys": "Mayús + clic",
   "openNewWindowHint": "Mayús + clic: ventana nueva",
+  "openAll": "Abrir todo ({count})",
   "dropIntoGroup": "Agregar a “{group}”",
   "onlyFiles": "Solo archivos, accesos directos y carpetas",
   "openWith": "Abrir con “{app}”",

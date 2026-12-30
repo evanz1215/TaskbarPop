@@ -224,6 +224,7 @@
   "openNewWindow": "Ouvrir une nouvelle fenêtre",
   "openNewWindowKeys": "Maj + clic",
   "openNewWindowHint": "Maj + clic\u00A0: nouvelle fenêtre",
+  "openAll": "Tout ouvrir ({count})",
   "dropIntoGroup": "Ajouter à «\u00A0{group}\u00A0»",
   "onlyFiles": "Fichiers, raccourcis et dossiers uniquement",
   "openWith": "Ouvrir avec «\u00A0{app}\u00A0»",

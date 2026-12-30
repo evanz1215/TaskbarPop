@@ -224,6 +224,7 @@
   "openNewWindow": "새 창 열기",
   "openNewWindowKeys": "Shift + 클릭",
   "openNewWindowHint": "Shift + 클릭: 새 창 열기",
+  "openAll": "모두 열기({count}개)",
   "dropIntoGroup": "“{group}” 그룹에 추가",
   "onlyFiles": "파일, 바로 가기, 폴더만 가능",
   "openWith": "“{app}” 앱으로 열기",

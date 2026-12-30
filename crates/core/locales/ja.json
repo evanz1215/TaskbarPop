@@ -224,6 +224,7 @@
   "openNewWindow": "新しいウィンドウを開く",
   "openNewWindowKeys": "Shift + クリック",
   "openNewWindowHint": "Shift + クリックで新しいウィンドウ",
+  "openAll": "すべて開く（{count} 個）",
   "dropIntoGroup": "「{group}」に追加",
   "onlyFiles": "ファイル、ショートカット、フォルダーのみ",
   "openWith": "「{app}」で開く",

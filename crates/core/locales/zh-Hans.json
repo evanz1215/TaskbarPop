@@ -224,6 +224,7 @@
   "openNewWindow": "打开新窗口",
   "openNewWindowKeys": "Shift + 点击",
   "openNewWindowHint": "按住 Shift 键点击可打开新窗口",
+  "openAll": "全部打开（{count} 个）",
   "dropIntoGroup": "添加到“{group}”",
   "onlyFiles": "只能放文件、快捷方式或文件夹",
   "openWith": "用“{app}”打开",

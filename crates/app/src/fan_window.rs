@@ -137,6 +137,8 @@ pub struct FanWindow {
     /// 顯示視窗與取得焦點；測試換成假的。
     show: fn(HWND, SHOW_WINDOW_CMD),
     take_focus: fn(HWND),
+    /// 收到按鍵訊息的當下，另一個鍵是不是按著；測試換成假的。
+    key_down: fn(VIRTUAL_KEY) -> bool,
     had_foreground: bool,
     dirty: bool,
     /// 上一格畫面的時間：展開途中改成收合時接著算，才不會停頓。
@@ -178,6 +180,13 @@ fn take_focus(window: HWND) {
 
 /// 滑鼠訊息的 wparam 裡代表左鍵按著的位元。
 const LEFT_HELD: usize = 0x0001;
+/// 按鍵訊息的 lparam 裡代表按住不放、重複送出的位元。
+const REPEATED: isize = 1 << 30;
+
+#[link(name = "imm32")]
+unsafe extern "system" {
+    fn ImmAssociateContext(window: HWND, context: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+}
 
 impl FanWindow {
     /// 建立視窗並畫好第一格，還不顯示。
@@ -193,6 +202,8 @@ impl FanWindow {
             )
         }
         .map_err(to_io)?;
+        // 這裡不用打字。留著輸入法的話，注音之類的會先把數字鍵收走。
+        unsafe { ImmAssociateContext(window, std::ptr::null_mut()) };
         let surface = match Surface::new(pixels.width as usize, pixels.height as usize) {
             Ok(surface) => surface,
             Err(error) => {
@@ -228,6 +239,7 @@ impl FanWindow {
             escape_used: false,
             show,
             take_focus,
+            key_down,
             had_foreground: false,
             dirty: true,
             last_frame: now,
@@ -431,10 +443,14 @@ impl FanWindow {
     }
 
     pub fn choose(&mut self, index: usize) -> Vec<Outcome> {
+        self.choose_with(index, is_shift_down())
+    }
+
+    fn choose_with(&mut self, index: usize, shift: bool) -> Vec<Outcome> {
         if index >= self.fan.view.len() {
             return Vec::new();
         }
-        self.act(|fan, at| fan.choose(index, is_shift_down(), at))
+        self.act(|fan, at| fan.choose(index, shift, at))
     }
 
     pub fn focus(&mut self, index: usize) {
@@ -516,7 +532,7 @@ impl FanWindow {
                     return vec![Outcome::Menu { index, x: pixels.x + x, y: pixels.y + y }];
                 }
             }
-            WM_KEYDOWN | WM_SYSKEYDOWN => return self.key(VIRTUAL_KEY(wparam.0 as u16)),
+            WM_KEYDOWN | WM_SYSKEYDOWN => return self.key(VIRTUAL_KEY(wparam.0 as u16), lparam.0 & REPEATED != 0),
             WM_KEYUP if VIRTUAL_KEY(wparam.0 as u16) == VK_SPACE => {
                 if let Some(index) = self.fan.view.focused() {
                     return self.choose(index);
@@ -615,15 +631,25 @@ impl FanWindow {
         self.dirty = true;
     }
 
-    fn key(&mut self, key: VIRTUAL_KEY) -> Vec<Outcome> {
+    fn key(&mut self, key: VIRTUAL_KEY, repeated: bool) -> Vec<Outcome> {
         if self.fan.is_closing() {
             return Vec::new();
         }
         if key == VK_ESCAPE && self.escape_used {
             return Vec::new();
         }
+        let held = self.key_down;
+        let (shift, ctrl) = (held(VK_SHIFT), held(VK_CONTROL));
+        let alt_or_windows = [VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held);
+        if let Some(index) = digit(key) {
+            // 用快捷鍵展開時手指可能還按著數字，所以重複送出的不算。
+            return if ctrl || alt_or_windows || repeated { Vec::new() } else { self.choose_with(index, shift) };
+        }
+        if key == VK_RETURN && ctrl && !shift && !alt_or_windows {
+            return if repeated { Vec::new() } else { self.act(Fan::open_all) };
+        }
         let view = &mut self.fan.view;
-        if let Some(to) = focus_key(key, key_down(VK_SHIFT), &mut self.leave) {
+        if let Some(to) = focus_key(key, shift, &mut self.leave) {
             view.move_focus(to);
             self.dirty = true;
             return Vec::new();
@@ -635,7 +661,7 @@ impl FanWindow {
                     return self.choose(index);
                 }
             }
-            VK_APPS | VK_F10 if key == VK_APPS || key_down(VK_SHIFT) => {
+            VK_APPS | VK_F10 if key == VK_APPS || shift => {
                 if let Some(index) = view.focused() {
                     let (x, y, side) = view.area(index);
                     let (pixels, half) = (self.fan.frame.pixels, side / 2.0);
@@ -861,6 +887,16 @@ fn focus_key(key: VIRTUAL_KEY, shift: bool, leave: &mut LeaveWatch) -> Option<Mo
         leave.wait_for_move();
     }
     to
+}
+
+/// 數字鍵選第幾個項目，從 0 起算：1 到 9 是前九個，0 是第十個；包括數字鍵盤。
+fn digit(key: VIRTUAL_KEY) -> Option<usize> {
+    let number = match key.0 {
+        code @ 0x30..=0x39 => code - VK_0.0,
+        code @ 0x60..=0x69 => code - VK_NUMPAD0.0,
+        _ => return None,
+    };
+    Some((number as usize + 9) % 10)
 }
 
 /// 這個鍵怎麼移動焦點；不是移動焦點的鍵是 None。
@@ -1474,6 +1510,8 @@ mod tests {
 
     thread_local! {
         static ESCAPE: Cell<i16> = const { Cell::new(0) };
+        /// 按著的鍵。
+        static HELD: Cell<&'static [VIRTUAL_KEY]> = const { Cell::new(&[]) };
         /// 顯示與取得焦點的紀錄；None 是取得焦點。
         static SHOWN: std::cell::RefCell<Vec<Option<SHOW_WINDOW_CMD>>> = const { std::cell::RefCell::new(Vec::new()) };
     }
@@ -1488,6 +1526,8 @@ mod tests {
         with_fake_mouse(&mut window);
         ESCAPE.set(0);
         window.escape = || ESCAPE.get();
+        HELD.set(&[]);
+        window.key_down = |key| HELD.get().contains(&key);
         window.show = |_, how| SHOWN.with_borrow_mut(|shown| shown.push(Some(how)));
         window.take_focus = |_| SHOWN.with_borrow_mut(|shown| shown.push(None));
         window.drag.set_threshold((5, 3));
@@ -1688,6 +1728,100 @@ mod tests {
         }
         assert_eq!((window.fan.view.focused(), window.fan.is_closing()), (Some(3), false));
         assert_eq!(window.drag.carrying().map(|carrying| carrying.to), Some(2));
+    }
+
+    /// 按著 held 時按下 key；lparam 的低位元和真的訊息一樣是次數與掃描碼。
+    fn press_key(window: &mut FanWindow, key: VIRTUAL_KEY, held: &'static [VIRTUAL_KEY], repeated: bool) -> Vec<Outcome> {
+        HELD.set(held);
+        let message = if held.contains(&VK_MENU) { WM_SYSKEYDOWN } else { WM_KEYDOWN };
+        window.message(message, WPARAM(key.0 as usize), LPARAM(0x0002_0001 | if repeated { 1 << 30 } else { 0 }), false)
+    }
+
+    /// 最多項目的群組，第 2 個開著。
+    fn numbered(count: usize) -> FanWindow {
+        let items: Vec<Item> = (1..=count).map(|i| Item::app(&format!("第 {i} 個"), &i.to_string())).collect();
+        let running = items.get(1).map(|item| (item.clone(), 22)).into_iter().collect();
+        let mut window = with_fakes(window_of(Group { id: "dev".into(), name: "開發".into(), items, icon: None }, Settings::default()));
+        window.fan.set_running(running, 0.0);
+        window
+    }
+
+    const DIGITS: [VIRTUAL_KEY; 10] = [VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9, VK_0];
+    const NUMPAD: [VIRTUAL_KEY; 10] =
+        [VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4, VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD7, VK_NUMPAD8, VK_NUMPAD9, VK_NUMPAD0];
+
+    #[test]
+    fn digits_choose_the_first_ten_items_like_a_click() {
+        for (keys, held) in [(DIGITS, &[][..]), (NUMPAD, &[]), (DIGITS, &[VK_SHIFT])] {
+            for (index, key) in keys.into_iter().enumerate() {
+                let mut window = numbered(12);
+                let item = window.fan.group.items[index].clone();
+                // 第 2 個開著：直接按是切換過去，加 Shift 是再啟動一次。
+                let switched = (index == 1 && held.is_empty()).then_some(22);
+                assert_eq!(press_key(&mut window, key, held, false), [Outcome::Do(Action::Choose { item, window: switched })], "{key:?} {held:?}");
+                assert!(window.fan.is_closing());
+            }
+        }
+    }
+
+    #[test]
+    fn digits_do_nothing_with_other_modifiers_when_repeated_or_out_of_range() {
+        for key in [VK_1, VK_NUMPAD1] {
+            for held in [&[VK_CONTROL][..], &[VK_MENU], &[VK_LWIN], &[VK_RWIN], &[VK_CONTROL, VK_SHIFT]] {
+                let mut window = numbered(3);
+                assert_eq!((press_key(&mut window, key, held, false), window.fan.is_closing()), (vec![], false), "{key:?} {held:?}");
+            }
+            let mut window = numbered(3);
+            assert_eq!((press_key(&mut window, key, &[], true), window.fan.is_closing()), (vec![], false), "{key:?}");
+        }
+        // 只有三個項目。
+        for key in [VK_4, VK_9, VK_0, VK_NUMPAD4, VK_NUMPAD0] {
+            let mut window = numbered(3);
+            assert_eq!((press_key(&mut window, key, &[], false), window.fan.is_closing()), (vec![], false), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn digits_and_open_all_do_nothing_while_collapsing_or_dragging() {
+        for (key, held) in [(VK_1, &[][..]), (VK_RETURN, &[VK_CONTROL])] {
+            let mut window = draggable(Settings::default(), true);
+            window.fan.set_running(Default::default(), 0.0);
+            window.collapse();
+            assert_eq!((press_key(&mut window, key, held, false), window.fan.phase()), (vec![], Phase::Closing), "{key:?}");
+
+            let mut window = draggable(Settings::default(), false);
+            window.fan.set_running(Default::default(), 0.0);
+            let there = slot(&window, 2);
+            carry_to(&mut window, 0, there);
+            assert_eq!((press_key(&mut window, key, held, false), window.fan.is_closing()), (vec![], false), "{key:?}");
+            assert_eq!(window.drag.carrying().map(|carrying| carrying.to), Some(2), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_enter_opens_all_instead_of_the_focused_item() {
+        let mut window = numbered(3);
+        window.fan.view.focus(Some(1));
+        assert_eq!((press_key(&mut window, VK_RETURN, &[VK_CONTROL], true), window.fan.is_closing()), (vec![], false));
+        let items = window.fan.group.items.clone();
+        let rest = vec![items[0].clone(), items[2].clone()];
+        assert_eq!(press_key(&mut window, VK_RETURN, &[VK_CONTROL], false), [Outcome::Do(Action::LaunchAll(rest))]);
+        assert!(window.fan.is_closing());
+
+        // 只有一個項目時不動作，也不會變成選有焦點的那一個。
+        let mut window = numbered(1);
+        window.fan.view.focus(Some(0));
+        assert_eq!((press_key(&mut window, VK_RETURN, &[VK_CONTROL], false), window.fan.is_closing()), (vec![], false));
+    }
+
+    #[test]
+    fn typing_never_goes_to_an_input_method() {
+        #[link(name = "imm32")]
+        unsafe extern "system" {
+            fn ImmGetContext(window: HWND) -> *mut core::ffi::c_void;
+        }
+        let window = numbered(1);
+        assert!(unsafe { ImmGetContext(window.window) }.is_null());
     }
 
     #[test]

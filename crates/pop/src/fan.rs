@@ -18,6 +18,8 @@ use crate::view::{self, Icon, View};
 const LISTED_WINDOWS: usize = 9;
 /// 選單上的視窗標題最多幾個字。
 const TITLE_LENGTH: usize = 48;
+/// 按鍵的名稱每種語言都一樣，和設定視窗顯示的快捷鍵相同，所以不放在語言檔。
+const OPEN_ALL_KEYS: &str = "Ctrl+Enter";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -36,6 +38,8 @@ pub enum Action {
     Choose { item: Item, window: Option<isize> },
     /// 從選單的視窗清單選了這個視窗；它已經關掉時什麼都不做，不啟動新的一份。
     SwitchTo(isize),
+    /// 照順序啟動這些項目，各自的 item.admin 是要不要用系統管理員身分。
+    LaunchAll(Vec<Item>),
     SaveStyle(Style),
     /// 存成之後要呼叫 admin_saved。
     SaveAdmin { item: Item, admin: bool },
@@ -49,6 +53,8 @@ pub enum Command {
     NewWindow,
     RunAsAdmin,
     AlwaysAsAdmin,
+    /// 啟動整組裡還沒開著的。
+    OpenAll,
     Style(Style),
     Settings,
 }
@@ -71,6 +77,10 @@ pub struct Fan {
     phase: Phase,
     started: Option<f64>,
     running: HashMap<Item, isize>,
+    /// 哪些 App 開著查好了沒有；查好之前 running 是空的，不代表都沒開。
+    searched: bool,
+    /// 查好之前就要求全部開啟，查好後馬上做；收合了就取消。
+    open_all_waiting: bool,
     /// 開著的 App 的全部視窗，由前到後。
     windows: HashMap<Item, Vec<Listed>>,
     elevatable: HashSet<Item>,
@@ -99,6 +109,8 @@ impl Fan {
             phase,
             started: None,
             running: HashMap::new(),
+            searched: false,
+            open_all_waiting: false,
             windows: HashMap::new(),
             elevatable: HashSet::new(),
             openers: HashMap::new(),
@@ -140,6 +152,8 @@ impl Fan {
             fan.elevatable.extend(self.elevatable.contains(old).then(|| new.clone()));
             fan.openers.extend(self.openers.get(old).map(|opener| (new.clone(), opener.clone())));
         }
+        // 新的項目還沒查，所以 searched 重新算；還在等的要求留著。
+        fan.open_all_waiting = self.open_all_waiting;
         fan.phase = Phase::Open;
         fan.view.settle();
         fan.mark_running(now);
@@ -213,6 +227,7 @@ impl Fan {
         if self.is_closing() {
             return;
         }
+        self.open_all_waiting = false;
         self.view.begin_closing();
         (self.phase, self.started) = (Phase::Closing, Some(now));
         if !self.animate {
@@ -224,6 +239,7 @@ impl Fan {
     pub fn set_running(&mut self, running: HashMap<Item, isize>, now: f64) {
         if !self.is_closing() {
             self.running = running;
+            self.searched = true;
             self.mark_running(now);
         }
     }
@@ -310,6 +326,39 @@ impl Fan {
         }
     }
 
+    /// 全部開啟要啟動的項目，照群組的順序；只有一個項目，或還沒查好哪些開著時是空的。
+    /// 只有查得到視窗的 App 才算開著，所以資料夾、文件與網址一律在內。
+    fn not_open(&self) -> Vec<Item> {
+        if !self.searched || self.group.items.len() < 2 {
+            return Vec::new();
+        }
+        let closed = self.group.items.iter().filter(|item| !self.running.contains_key(*item));
+        closed.map(|item| Item { admin: self.is_admin(item), ..item.clone() }).collect()
+    }
+
+    /// 啟動整組裡還沒開著的。還沒查好哪些開著時先記著，查好後由 open_all_if_waiting 做。
+    pub fn open_all(&mut self, now: f64) -> Vec<Action> {
+        if self.is_closing() {
+            return Vec::new();
+        }
+        self.open_all_waiting = !self.searched;
+        self.launch_all(now)
+    }
+
+    /// set_running 之後呼叫：做查好之前記著的全部開啟。
+    pub fn open_all_if_waiting(&mut self, now: f64) -> Vec<Action> {
+        if self.open_all_waiting { self.open_all(now) } else { Vec::new() }
+    }
+
+    fn launch_all(&mut self, now: f64) -> Vec<Action> {
+        let items = self.not_open();
+        if items.is_empty() {
+            return Vec::new();
+        }
+        self.collapse(now);
+        vec![Action::LaunchAll(items)]
+    }
+
     // 選單收起時視窗可能剛好因失焦先開始收合，使用者按的這一下仍然算數。
     fn launch(&mut self, item: Item, admin: bool, now: f64) -> Vec<Action> {
         self.collapse(now);
@@ -359,6 +408,17 @@ impl Fan {
         if entries.len() > above {
             entries.push(Entry::Line);
         }
+        let not_open = self.not_open().len();
+        if not_open > 0 {
+            entries.push(Entry::Item {
+                command: Command::OpenAll,
+                text: texts.open_all(not_open as i32),
+                keys: Some(OPEN_ALL_KEYS.into()),
+                checked: None,
+                icon: None,
+            });
+            entries.push(Entry::Line);
+        }
         let styles = [texts.style_circle(), texts.style_fan(), texts.style_bare()];
         for (&style, text) in Style::ALL.iter().zip(styles) {
             entries.push(entry(Command::Style(style), text, Some(style == self.settings.style)));
@@ -384,6 +444,7 @@ impl Fan {
             Command::NewWindow => self.launch(item, admin, now),
             Command::RunAsAdmin => self.launch(item, true, now),
             Command::AlwaysAsAdmin => vec![Action::SaveAdmin { item, admin: !admin }],
+            Command::OpenAll => self.launch_all(now),
             Command::Style(style) => self.change_style(style, now),
             Command::Settings => {
                 self.collapse(now);
@@ -478,6 +539,13 @@ mod tests {
         if top.is_empty() { PLAIN.to_vec() } else { [top, &["—"], &PLAIN[..]].concat() }
     }
 
+    /// 查好哪些開著之後，還有 count 個沒開著。
+    fn with_all(top: &[&'static str], count: usize) -> Vec<String> {
+        let all = format!("全部開啟（{count} 個）（Ctrl+Enter）");
+        let top = if top.is_empty() { vec![] } else { [top, &["—"]].concat() };
+        top.into_iter().chain([all.as_str(), "—"]).chain(PLAIN).map(String::from).collect()
+    }
+
     fn chosen(item: Item, window: Option<isize>) -> Vec<Action> {
         vec![Action::Choose { item, window }]
     }
@@ -506,15 +574,15 @@ mod tests {
         let mut fan = plain();
         assert_eq!(menu(&fan, 0), with(&[]));
         fan.set_running(only_first(), 0.0);
-        assert_eq!(menu(&fan, 0), with(&[NEW_WINDOW]));
-        assert_eq!(menu(&fan, 1), with(&[]));
+        assert_eq!(menu(&fan, 0), with_all(&[NEW_WINDOW], 1));
+        assert_eq!(menu(&fan, 1), with_all(&[], 1));
         fan.set_elevatable(HashSet::from([item("甲"), item("乙")]));
-        assert_eq!(menu(&fan, 0), with(&[NEW_WINDOW, ONCE, ALWAYS]));
-        assert_eq!(menu(&fan, 1), with(&[ONCE, ALWAYS]));
+        assert_eq!(menu(&fan, 0), with_all(&[NEW_WINDOW, ONCE, ALWAYS], 1));
+        assert_eq!(menu(&fan, 1), with_all(&[ONCE, ALWAYS], 1));
 
         let mut fan = create(WhenRunning::Launch, item("甲"), false);
         fan.set_running(only_first(), 0.0);
-        assert_eq!(menu(&fan, 0), with(&[]), "every click already launches");
+        assert_eq!(menu(&fan, 0), with_all(&[], 1), "every click already launches");
     }
 
     fn listed(handle: isize, title: &str) -> Listed {
@@ -533,7 +601,7 @@ mod tests {
     #[test]
     fn app_with_several_windows_lists_them_above_everything_else() {
         let fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
-        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", NEW_WINDOW, "—", "✓圓形底", "共用底板", "只有圖示", "—", "設定…"]);
+        assert_eq!(menu(&fan, 0), with_all(&["甲.txt", "乙.txt", "—", NEW_WINDOW], 1));
         let commands: Vec<Option<Command>> = fan
             .menu(0)
             .into_iter()
@@ -541,21 +609,21 @@ mod tests {
             .map(|entry| if let Entry::Item { command, .. } = entry { Some(command) } else { None })
             .collect();
         assert_eq!(commands, [Some(Command::Window(0)), Some(Command::Window(1)), None, Some(Command::NewWindow)]);
-        assert_eq!(menu(&fan, 1), with(&[]), "the other app is not open");
+        assert_eq!(menu(&fan, 1), with_all(&[], 1), "the other app is not open");
 
         let mut fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
         fan.set_elevatable(HashSet::from([item("甲")]));
-        assert_eq!(menu(&fan, 0), with(&["甲.txt", "乙.txt", "—", NEW_WINDOW, ONCE, ALWAYS]));
+        assert_eq!(menu(&fan, 0), with_all(&["甲.txt", "乙.txt", "—", NEW_WINDOW, ONCE, ALWAYS], 1));
 
         // 只有一個視窗時和原本一模一樣。
         let fan = with_windows(WhenRunning::Switch, &["甲.txt"]);
-        assert_eq!(menu(&fan, 0), with(&[NEW_WINDOW]));
+        assert_eq!(menu(&fan, 0), with_all(&[NEW_WINDOW], 1));
         let fan = with_windows(WhenRunning::Launch, &["甲.txt"]);
-        assert_eq!(menu(&fan, 0), with(&[]));
+        assert_eq!(menu(&fan, 0), with_all(&[], 1));
 
         // 每次點都啟動時，清單是唯一能切換的方式。
         let fan = with_windows(WhenRunning::Launch, &["甲.txt", "乙.txt"]);
-        assert_eq!(menu(&fan, 0), ["甲.txt", "乙.txt", "—", "✓圓形底", "共用底板", "只有圖示", "—", "設定…"]);
+        assert_eq!(menu(&fan, 0), with_all(&["甲.txt", "乙.txt"], 1));
     }
 
     /// 選單每一項前面的圖示是什麼顏色；沒有圖示的與分隔線是 None。
@@ -575,22 +643,22 @@ mod tests {
     fn only_listed_windows_carry_the_icon_of_their_app() {
         let mut fan = with_windows(WhenRunning::Switch, &["甲.txt", "乙.txt"]);
         fan.set_elevatable(HashSet::from([item("甲")]));
-        let mut expected = vec![None; 12];
+        let mut expected = vec![None; 14];
         expected[..2].fill(Some(FIRST_ICON));
-        assert_eq!(menu(&fan, 0).len(), 12);
+        assert_eq!(menu(&fan, 0).len(), 14);
         assert_eq!(menu_icons(&fan, 0), expected);
-        assert_eq!(menu_icons(&fan, 1), [None; 5], "the other app has no list");
+        assert_eq!(menu_icons(&fan, 1), [None; 7], "the other app has no list");
 
         // 是這個項目自己的那一張，不是第一個項目的。
         let mut fan = create(WhenRunning::Launch, item("甲"), false);
         fan.set_windows(HashMap::from([(item("乙"), vec![listed(21, "一"), listed(22, "二"), listed(23, "三")])]));
         fan.set_running(HashMap::from([(item("乙"), 21)]), 0.0);
-        assert_eq!(menu_icons(&fan, 1), [Some(SECOND_ICON), Some(SECOND_ICON), Some(SECOND_ICON), None, None, None, None, None, None]);
-        assert_eq!(menu_icons(&fan, 0), [None; 5]);
+        assert_eq!(menu_icons(&fan, 1), [vec![Some(SECOND_ICON); 3], vec![None; 8]].concat());
+        assert_eq!(menu_icons(&fan, 0), [None; 7]);
 
         // 只有一個視窗時沒有清單，也就沒有圖示。
         let fan = with_windows(WhenRunning::Switch, &["甲.txt"]);
-        assert_eq!(menu_icons(&fan, 0), [None; 7]);
+        assert_eq!(menu_icons(&fan, 0), [None; 9]);
     }
 
     #[test]
@@ -630,7 +698,7 @@ mod tests {
         let mut fan = with_windows(WhenRunning::Launch, &titles);
         let shown = menu(&fan, 0);
         assert_eq!(shown[..10], [&titles[..9], &["—"]].concat());
-        assert_eq!(shown.len(), 10 + PLAIN.len());
+        assert_eq!(shown.len(), 12 + PLAIN.len());
         assert_eq!(fan.command(0, Command::Window(9), 0.0), [], "the tenth window is not on the list");
         assert_eq!(fan.command(0, Command::Window(8), 0.0), [Action::SwitchTo(19)]);
     }
@@ -768,7 +836,7 @@ mod tests {
         let admin = Item { admin: true, ..item("甲") };
         let mut fan = create(WhenRunning::Switch, admin.clone(), false);
         fan.set_running(HashMap::from([(admin.clone(), 11)]), 0.0);
-        assert_eq!(menu(&fan, 0), with(&[NEW_WINDOW, "✓永遠以系統管理員身分執行"]));
+        assert_eq!(menu(&fan, 0), with_all(&[NEW_WINDOW, "✓永遠以系統管理員身分執行"], 1));
         let asked = vec![Action::SaveAdmin { item: admin.clone(), admin: false }];
         assert_eq!(fan.command(0, Command::AlwaysAsAdmin, 0.0), asked);
         assert_eq!(fan.choose(0, false, 0.0), chosen(admin, Some(11)), "it is still switched to");
@@ -803,8 +871,8 @@ mod tests {
         let frame = frame_of(LayoutKind::Grid, 5, 1000.0, 48.0, 1.0);
         let mut fan = Fan::new(group, vec![icon(FIRST_ICON); 5], settings, theme, frame.clone(), false);
         fan.set_running(HashMap::from([(item("戊"), 15)]), 0.0);
-        assert_eq!(menu(&fan, 0), with(&[]));
-        assert_eq!(menu(&fan, 4), with(&[NEW_WINDOW]));
+        assert_eq!(menu(&fan, 0), with_all(&[], 4));
+        assert_eq!(menu(&fan, 4), with_all(&[NEW_WINDOW], 4));
 
         // 上列的第 3 個往下是第 5 個；換風格之後焦點、小點與位置都留著。
         fan.view.focus(Some(2));
@@ -859,6 +927,100 @@ mod tests {
         assert_eq!(fan.command(0, Command::NewWindow, 0.0), chosen(item("甲"), None));
         assert_eq!(fan.command(0, Command::Settings, 0.0), [Action::OpenSettings]);
         assert_eq!(fan.phase(), Phase::Closing);
+    }
+
+    /// 甲與丁是 App，乙是資料夾，丙是網址，戊是設成永遠以系統管理員身分執行的 App；count 是取前幾個。
+    fn mixed(count: usize, animate: bool) -> Fan {
+        let admin = Item { admin: true, ..item("戊") };
+        let items = vec![item("甲"), Item::path("乙", r"C:\乙"), Item::path("丙", "https://example.com"), item("丁"), admin];
+        let group = Group { id: "dev".into(), name: "開發".into(), items: items[..count].to_vec(), icon: None };
+        let theme = Theme { light: false, accent: 0xFF0067C0 };
+        Fan::new(group, vec![icon(FIRST_ICON); count], Settings::default(), theme, frame(count, 1000.0, 48.0, 1.0), animate)
+    }
+
+    fn open(names: &[&str]) -> HashMap<Item, isize> {
+        names.iter().map(|name| item(name)).zip(11..).collect()
+    }
+
+    /// 第 index 個項目的選單上「全部開啟」的位置與內容。
+    fn open_all_entry(fan: &Fan, index: usize) -> Option<(usize, Entry)> {
+        fan.menu(index).into_iter().enumerate().find(|(_, entry)| matches!(entry, Entry::Item { command: Command::OpenAll, .. }))
+    }
+
+    #[test]
+    fn open_all_launches_what_is_not_open_in_order_and_collapses() {
+        for by_menu in [true, false] {
+            let mut fan = mixed(5, false);
+            fan.set_elevatable(HashSet::from([item("丁")]));
+            assert_eq!(open_all_entry(&fan, 0), None, "not known yet");
+            fan.set_running(open(&["甲", "丁"]), 0.0);
+            let entry = Entry::Item {
+                command: Command::OpenAll,
+                text: "全部開啟（3 個）".into(),
+                keys: Some("Ctrl+Enter".into()),
+                checked: None,
+                icon: None,
+            };
+            // 在 App 相關的項目之後，樣式之前。
+            assert_eq!(open_all_entry(&fan, 3), Some((4, entry.clone())));
+            assert_eq!(menu(&fan, 3), with_all(&[NEW_WINDOW, ONCE, ALWAYS], 3));
+            assert_eq!(open_all_entry(&fan, 1), Some((0, entry)));
+
+            // 在選單改過的也算。
+            fan.admin_saved(fan.group.items[1].clone(), true);
+            let items = fan.group.items.clone();
+            let expected = vec![Item { admin: true, ..items[1].clone() }, items[2].clone(), items[4].clone()];
+            assert_eq!(expected.iter().map(|item| item.admin).collect::<Vec<_>>(), [true, false, true]);
+            let actions = if by_menu { fan.command(0, Command::OpenAll, 0.0) } else { fan.open_all(0.0) };
+            assert_eq!(actions, [Action::LaunchAll(expected)]);
+            assert_eq!(fan.phase(), Phase::Closed);
+            assert_eq!(fan.open_all(0.0), [], "already collapsed");
+        }
+    }
+
+    #[test]
+    fn open_all_does_nothing_for_a_single_item_or_when_everything_is_open() {
+        for (count, running) in [(1, &[][..]), (1, &["甲"])] {
+            let mut fan = mixed(count, false);
+            fan.set_running(open(running), 0.0);
+            assert_eq!((open_all_entry(&fan, 0), fan.open_all(0.0), fan.command(0, Command::OpenAll, 0.0)), (None, vec![], vec![]));
+            assert_eq!(fan.phase(), Phase::Open);
+        }
+        let mut fan = plain();
+        fan.set_running(open(&["甲", "乙"]), 0.0);
+        assert_eq!((open_all_entry(&fan, 0), fan.open_all(0.0), fan.command(0, Command::OpenAll, 0.0)), (None, vec![], vec![]));
+        assert_eq!(fan.phase(), Phase::Open);
+    }
+
+    #[test]
+    fn open_all_waits_until_the_open_apps_are_known_unless_the_group_collapses() {
+        let mut fan = mixed(5, false);
+        assert_eq!(fan.open_all(0.0), []);
+        assert_eq!((fan.phase(), fan.open_all_if_waiting(0.0)), (Phase::Open, vec![]), "still not known");
+        // 等的時候換了內容也還記著。
+        let mut fan = fan.replaced(fan.shown_group(), &icon(FIRST_ICON), fan.frame.clone(), 0.0);
+        fan.set_running(open(&["甲", "丁"]), 0.0);
+        let expected = [1, 2, 4].map(|index| fan.group.items[index].clone()).to_vec();
+        assert_eq!(fan.open_all_if_waiting(0.0), [Action::LaunchAll(expected)]);
+        assert_eq!(fan.phase(), Phase::Closed);
+
+        // 沒有要求過就不做；查好後沒有東西要開也只做這一次。
+        let mut fan = mixed(5, false);
+        fan.set_running(open(&["甲"]), 0.0);
+        assert_eq!((fan.open_all_if_waiting(0.0), fan.phase()), (vec![], Phase::Open));
+        let mut fan = plain();
+        assert_eq!(fan.open_all(0.0), []);
+        fan.set_running(open(&["甲", "乙"]), 0.0);
+        assert_eq!(fan.open_all_if_waiting(0.0), []);
+        fan.set_running(open(&["甲"]), 0.0);
+        assert_eq!((fan.open_all_if_waiting(0.0), fan.phase()), (vec![], Phase::Open));
+
+        // 中途收合就取消。
+        let mut fan = mixed(5, true);
+        assert_eq!(fan.open_all(0.0), []);
+        fan.collapse(0.0);
+        fan.set_running(open(&["甲", "丁"]), 0.0);
+        assert_eq!((fan.open_all_if_waiting(0.0), fan.phase()), (vec![], Phase::Closing));
     }
 
     #[test]

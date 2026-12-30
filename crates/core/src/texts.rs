@@ -740,6 +740,10 @@ impl Texts {
     pub fn open_new_window_hint(self) -> String {
         self.say("openNewWindowHint", &[], None)
     }
+    /// 啟動群組裡還沒開著的 App；count 是有幾個。
+    pub fn open_all(self, count: i32) -> String {
+        self.say("openAll", &[("count", &count)], None)
+    }
 
     // 拖曳時游標旁的說明；放滿與已經在群組裡用群組頁的那兩句
     pub fn drop_into_group(self, group: &str) -> String {
