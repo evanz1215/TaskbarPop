@@ -27,6 +27,20 @@ const RING_WIDTH: f64 = 2.0;
 /// 完全透明的像素收不到滑鼠，所以墊一層看不出來的底。
 const HIT_AREA: u32 = 0x01000000;
 
+/// 接收拖曳的範圍從項目中心往外多遠。
+const ZONE_REACH: f64 = 44.0;
+
+/// 整組的範圍現在能不能接收拖曳；項目之間的空隙平常是透明的，Windows 會直接穿過去。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DropZone {
+    #[default]
+    Off,
+    /// 可能要拖進來：空隙墊上看不出來的底。
+    Ready,
+    /// 正拖在上面：畫出虛線框與淡底。
+    Over,
+}
+
 /// 用鍵盤移動焦點；數字是往後幾個，負的是往前。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
@@ -99,6 +113,7 @@ pub struct View {
     focused: Option<usize>,
     keyboard: bool,
     closing: bool,
+    zone: DropZone,
 }
 
 impl View {
@@ -143,6 +158,7 @@ impl View {
             focused: None,
             keyboard: false,
             closing: false,
+            zone: DropZone::Off,
             frame: frame.clone(),
         };
         view.settle();
@@ -226,6 +242,7 @@ impl View {
         self.plate_closing_from = self.plate_pose;
         self.hover(None, 0.0);
         self.closing = true;
+        self.zone = DropZone::Off;
         self.name.image = None;
     }
 
@@ -349,9 +366,31 @@ impl View {
         moving
     }
 
+    pub fn drop_zone(&self) -> DropZone {
+        self.zone
+    }
+
+    /// 回傳有沒有改變；收合中一律是 Off。
+    pub fn set_drop_zone(&mut self, zone: DropZone) -> bool {
+        let zone = if self.closing { DropZone::Off } else { zone };
+        std::mem::replace(&mut self.zone, zone) != zone
+    }
+
+    /// 接收拖曳的範圍，整數像素，不超出視窗：左、上、右、下。
+    fn zone_area(&self) -> (usize, usize, usize, usize) {
+        let area = layout::bounds_of(&self.frame.centers, ZONE_REACH);
+        let pixels = self.frame.pixels;
+        let limit = |value: f64, max: i32| (value * self.frame.scale).round().clamp(0.0, max as f64) as usize;
+        (limit(area.left, pixels.width), limit(area.top, pixels.height), limit(area.right, pixels.width), limit(area.bottom, pixels.height))
+    }
+
     pub fn render(&mut self, canvas: &mut Canvas) {
         canvas.clear();
         let scale = self.frame.scale;
+        if self.zone == DropZone::Over {
+            let (left, top, right, bottom) = self.zone_area();
+            parts::drop_zone(canvas, (left as f64, top as f64, right as f64, bottom as f64), self.theme.accent, scale);
+        }
         if let Some(plate) = &self.plate {
             let (k, icon) = (self.plate_pose.scale, self.frame.icon);
             let (x, y) = (icon.x * (1.0 - k) * scale, icon.y * (1.0 - k) * scale);
@@ -367,6 +406,13 @@ impl View {
         for tag in [&self.name, &self.hint] {
             if let Some(image) = &tag.image {
                 canvas.copy(image, tag.left as i32, tag.top as i32, 256);
+            }
+        }
+        if self.zone != DropZone::Off {
+            // 最後才補還是透明的像素，看得到的部分才會和平常完全相同。
+            let (left, top, right, bottom) = self.zone_area();
+            for row in canvas.pixels.chunks_exact_mut(canvas.width).take(bottom).skip(top) {
+                row[left..right].iter_mut().filter(|pixel| **pixel == 0).for_each(|pixel| *pixel = HIT_AREA);
             }
         }
     }
@@ -753,6 +799,61 @@ pub(crate) mod tests {
         let image = draw(&mut view);
         assert_eq!(at(&view, &image, 0, 0, 25) >> 24, 1);
         assert_eq!(over(0, HIT_AREA), HIT_AREA);
+    }
+
+    #[test]
+    fn drop_zone_fills_only_the_gaps_and_goes_away_again() {
+        for (kind, count) in [(LayoutKind::Arc, 5), (LayoutKind::Arc, 9), (LayoutKind::Grid, 5), (LayoutKind::Grid, 11)] {
+            for &style in Style::ALL {
+                for scale in [1.0, 1.5] {
+                    let when = format!("{kind:?} {count} {style:?} {scale}");
+                    let frame = frame_of(kind, count, 1280.0 * scale, 48.0, scale);
+                    let items: Vec<Item> = (0..count).map(|_| Item::app("App", "x")).collect();
+                    let settings = Settings { style, ..Default::default() };
+                    let theme = Theme { light: false, accent: ACCENT };
+                    let mut view = View::new(&items, &vec![icon(RED); count], &settings, theme, &frame, false);
+                    let plain = draw(&mut view);
+
+                    // 所有項目中心外擴 44，裁到視窗內。
+                    let edges = layout::bounds_of(&frame.centers, 44.0);
+                    let inside = |p: usize| {
+                        let (x, y) = ((p % plain.width) as f64 + 0.5, (p / plain.width) as f64 + 0.5);
+                        x > edges.left * scale && x < edges.right * scale && y > edges.top * scale && y < edges.bottom * scale
+                    };
+                    let ready: Vec<u32> = (0..plain.pixels.len())
+                        .map(|p| if plain.pixels[p] == 0 && inside(p) { 0x01000000 } else { plain.pixels[p] })
+                        .collect();
+                    let filled = ready.iter().zip(&plain.pixels).filter(|(a, b)| a != b).count();
+                    assert!(filled > 100 && plain.pixels.iter().enumerate().any(|(p, &pixel)| pixel == 0 && !inside(p)), "{when}");
+
+                    assert!(view.set_drop_zone(DropZone::Ready) && !view.set_drop_zone(DropZone::Ready));
+                    assert!(draw(&mut view).pixels == ready, "{when}");
+
+                    assert!(view.set_drop_zone(DropZone::Over));
+                    let over = draw(&mut view);
+                    for (p, &pixel) in over.pixels.iter().enumerate() {
+                        assert!(if inside(p) { pixel >> 24 >= 1 } else { pixel == plain.pixels[p] }, "{when} {p}");
+                    }
+                    // 左右兩邊的線：一段一段的，線上是強調色，中間的空隙是淡底。
+                    let (left, right) = ((edges.left * scale).round() as usize, (edges.right * scale).round() as usize);
+                    let middle = ((edges.top + edges.bottom) / 2.0 * scale) as usize;
+                    for x in [left, right - 1] {
+                        let line: Vec<bool> = (middle - 30..middle + 30).map(|y| close(over.at(x, y), ACCENT)).collect();
+                        assert!(line.windows(2).filter(|pair| pair[0] != pair[1]).count() >= 4, "{when} {x}: {line:?}");
+                    }
+
+                    // 離開後回到 1，結束後回到 0。
+                    view.set_drop_zone(DropZone::Ready);
+                    assert!(draw(&mut view).pixels == ready, "{when}");
+                    view.set_drop_zone(DropZone::Off);
+                    assert!(draw(&mut view) == plain, "{when}");
+                    view.set_drop_zone(DropZone::Over);
+                    view.begin_closing();
+                    assert!(!view.set_drop_zone(DropZone::Ready));
+                    assert!(draw(&mut view) == plain, "{when}");
+                }
+            }
+        }
     }
 
     #[test]

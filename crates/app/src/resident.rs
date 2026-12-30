@@ -28,6 +28,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::w;
 
+use crate::drop_target::Drag;
 use crate::events::{Event, Icons, Opening, Poster, Then, WAKE, now};
 use crate::frame_clock;
 use crate::hotkeys::{Asked, Groups, Hotkeys, OnWindow, Press};
@@ -430,6 +431,17 @@ impl Resident {
                     self.fans[i].focus(index);
                 }
             }
+            Event::Dragged { window, drag } => {
+                // 實機檢查用，步驟 2 移除。
+                match drag {
+                    Drag::Entered(files) => error_log::write(format!("拖曳檢查：DragEnter 收到 {files} 個檔案")),
+                    Drag::Dropped(files) => error_log::write(format!("拖曳檢查：Drop 收到 {files} 個檔案")),
+                    Drag::Left => {}
+                }
+                if let Some(i) = self.fan_of(HWND(window as *mut _)) {
+                    self.fans[i].dragged(drag);
+                }
+            }
             Event::Quit => self.quit = true,
         }
     }
@@ -576,8 +588,8 @@ impl Resident {
         }
         let created = FanWindow::new(opening.number, fan, anchor, self.poster.clone(), now(), opening.requested, opening.launched);
         match created {
-            Ok(fan) => {
-                fan.open();
+            Ok(mut fan) => {
+                fan.open(self.poster.clone());
                 self.next_poll = Instant::now() + POLL_INTERVAL;
                 self.fans.push(fan);
                 self.use_found();

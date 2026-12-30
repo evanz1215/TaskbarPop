@@ -15,6 +15,11 @@ pub const RADIUS: f64 = ITEM_DIAMETER / 2.0;
 
 const BARE_ICON_SIDE: f64 = 74.0;
 const FLAT_RADIUS: f64 = PLATE_WIDTH / 2.0 - 4.0;
+// 拖進來時的虛線框：圓角、線寬、每段的長度與淡底的不透明度。
+const ZONE_CORNER: f64 = 14.0;
+const ZONE_LINE: f64 = 2.0;
+const ZONE_DASH: f64 = 6.0;
+const ZONE_ALPHA: u32 = 0x28;
 // 格狀的共用底板的圓角，不含邊。
 const PLATE_CORNER: f64 = 24.0;
 // 兩圈的底板相隔 18，多蓋住兩邊各 2。
@@ -53,6 +58,38 @@ pub fn icon(icon: &Bitmap, style: Style, scale: f64) -> Bitmap {
     let inset = (side - size) as i32 / 2;
     image.canvas().copy(&small, inset, inset, 256);
     image.with_shadow(2.0 * scale, 8.0 * scale, 0.45)
+}
+
+/// 檔案拖進來時的範圍：淡底加上虛線框。area 與長度都是像素。
+pub fn drop_zone(canvas: &mut Canvas, area: (f64, f64, f64, f64), accent: Color, scale: f64) {
+    let (left, top, right, bottom) = area;
+    let radius = ZONE_CORNER * scale;
+    canvas.rounded(area, radius, accent & 0x00FFFFFF | ZONE_ALPHA << 24);
+    let (across, down, turn) = (right - left - 2.0 * radius, bottom - top - 2.0 * radius, radius * PI / 2.0);
+    let around = 2.0 * (across + down) + 4.0 * turn;
+    // 一圈剛好是整數段，接頭才看不出來。
+    let period = around / (around / (2.0 * ZONE_DASH * scale)).round();
+    let half = ZONE_LINE * scale / 2.0;
+    canvas.fill(area, accent, |x, y| {
+        let (near_x, near_y) = (x.clamp(left + radius, right - radius), y.clamp(top + radius, bottom - radius));
+        let (dx, dy) = (x - near_x, y - near_y);
+        let line = half + 0.5 - (dx.hypot(dy) - (radius - half)).abs();
+        if line <= 0.0 {
+            return 0.0;
+        }
+        // 從上緣左端順時針走了多遠；轉角的 dx 與 dy 都不是 0。
+        let along = if dy < 0.0 && dx >= 0.0 {
+            near_x - left - radius + radius * dx.atan2(-dy)
+        } else if dx > 0.0 {
+            across + turn + near_y - top - radius + radius * dy.atan2(dx)
+        } else if dy > 0.0 {
+            across + down + 2.0 * turn + right - radius - near_x + radius * (-dx).atan2(dy)
+        } else {
+            2.0 * across + down + 3.0 * turn + bottom - radius - near_y + radius * (-dy).atan2(-dx)
+        };
+        let dash = period / 4.0 + 0.5 - (along.rem_euclid(period) - period / 2.0).abs();
+        line.min(dash)
+    });
 }
 
 /// 整組共用的底板：弧形是一圈或兩圈的弧，格狀是圓角矩形。

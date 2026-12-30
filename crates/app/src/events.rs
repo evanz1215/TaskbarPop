@@ -12,6 +12,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::Performance::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::drop_target::Drag;
 use crate::lookup::Plan;
 
 /// 叫醒主迴圈。
@@ -54,6 +55,8 @@ pub enum Event {
     /// 輔助工具要按一個項目，或把焦點移過去。
     Invoke { window: isize, index: usize },
     Focus { window: isize, index: usize },
+    /// 檔案拖到展開的視窗上。
+    Dragged { window: isize, drag: Drag },
     Quit,
 }
 

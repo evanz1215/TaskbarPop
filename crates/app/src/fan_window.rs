@@ -8,19 +8,20 @@ use taskbarpop_pop::frame::Anchor;
 use taskbarpop_pop::raster::Canvas;
 use taskbarpop_pop::view::Move;
 use taskbarpop_shell::com::to_io;
-use taskbarpop_shell::screens;
+use taskbarpop_shell::{error_log, screens};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{HSTRING, PCWSTR, w};
 
 use crate::automation::{self, Automation};
+use crate::drop_target::{Drag, Registration};
 use crate::events::Poster;
 use crate::frame_trace::{self, FrameTrace};
 use crate::leave_watch::LeaveWatch;
+use crate::press_hold::{self, PressHold, Under};
 use crate::press_watch::PressWatch;
 
 pub const CLASS: PCWSTR = w!("TaskbarPop.Fan");
@@ -92,6 +93,10 @@ pub struct FanWindow {
     surface: Surface,
     automation: Automation,
     presses: PressWatch,
+    hold: PressHold,
+    under: fn() -> Under,
+    /// 顯示之後才登記；登記不了就只是不能拖進來。
+    drops: Option<Registration>,
     leave: LeaveWatch,
     pressed: Option<usize>,
     had_foreground: bool,
@@ -108,6 +113,12 @@ fn key_down(key: VIRTUAL_KEY) -> bool {
 
 fn async_state(key: i32) -> i16 {
     unsafe { GetAsyncKeyState(key) }
+}
+
+/// 設定成左右對調時，查到的是實體的鍵，要換回使用者認為的左右鍵。
+fn button_state(button: i32) -> i16 {
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    async_state(if swapped && button <= 2 { 3 - button } else { button })
 }
 
 // 視窗不一定拿得到焦點，所以直接問按鍵現在的狀態。
@@ -151,7 +162,10 @@ impl FanWindow {
             window,
             surface,
             automation,
-            presses: PressWatch::new(async_state),
+            presses: PressWatch::new(button_state),
+            hold: PressHold::new(),
+            under: press_hold::under_cursor,
+            drops: None,
             leave,
             pressed: None,
             had_foreground: false,
@@ -167,10 +181,14 @@ impl FanWindow {
         Ok(fan_window)
     }
 
-    pub fn open(&self) {
+    pub fn open(&mut self, poster: Poster) {
         unsafe {
             let _ = ShowWindow(self.window, SW_SHOW);
             let _ = SetForegroundWindow(self.window);
+        }
+        match Registration::new(self.window, poster) {
+            Ok(drops) => self.drops = Some(drops),
+            Err(error) => error_log::write(error),
         }
     }
 
@@ -365,7 +383,10 @@ impl FanWindow {
                     return self.choose(index);
                 }
             }
-            WM_ACTIVATE if wparam.0 as u32 & 0xFFFF == WA_INACTIVE && !menu_open => return self.dismiss(),
+            WM_ACTIVATE if wparam.0 as u32 & 0xFFFF == WA_INACTIVE && !menu_open => {
+                self.read_presses();
+                return self.dismiss_or_hold();
+            }
             WM_CLOSE => self.collapse(),
             _ => {}
         }
@@ -407,9 +428,54 @@ impl FanWindow {
         Vec::new()
     }
 
+    /// 有沒有新按下滑鼠鍵；同時記住按在哪裡，之後才知道是不是要從那裡拖東西過來。
+    fn read_presses(&mut self) -> bool {
+        let pressed = self.presses.poll();
+        if pressed {
+            self.hold.pressed(self.presses.pressed_only_left(), &(self.under)().class);
+        }
+        pressed
+    }
+
+    /// 使用者去了別的地方：按在桌面或檔案總管上時先不收，其他的立刻收。
+    fn dismiss_or_hold(&mut self) -> Vec<Outcome> {
+        if self.fan.is_closing() || !self.hold.begin(self.presses.is_left_down()) {
+            return self.dismiss();
+        }
+        self.show_zone();
+        Vec::new()
+    }
+
+    fn show_zone(&mut self) {
+        self.dirty |= self.fan.view.set_drop_zone(self.hold.zone());
+    }
+
+    /// 檔案拖到視窗上、離開或放下。
+    pub fn dragged(&mut self, drag: Drag) {
+        if self.fan.is_closing() {
+            return;
+        }
+        match drag {
+            Drag::Entered(files) => self.hold.entered(files),
+            Drag::Left => {
+                self.read_presses();
+                if self.hold.left(self.presses.is_left_down()) {
+                    return self.collapse();
+                }
+            }
+            Drag::Dropped(_) => {
+                self.hold.finish();
+                // 群組留著，而前景還是桌面：當成從來沒有拿到焦點，之後在別處按下才收合。
+                self.had_foreground = false;
+                self.leave.restart();
+            }
+        }
+        self.show_zone();
+    }
+
     /// 選單關閉後，它開著時按過的滑鼠鍵都不算；滑鼠可能停在選單上，等它動過才看有沒有離開。
     pub fn forget_presses(&mut self) {
-        self.presses.poll();
+        self.read_presses();
         self.leave.wait_for_move();
         self.pressed = None;
     }
@@ -417,26 +483,39 @@ impl FanWindow {
     /// 沒拿到焦點就不會收到失焦通知，要自己看滑鼠有沒有按在外面；選單開著時略過的失焦也在這裡補上。
     /// 停留提示與滑鼠離開後的收合也在這裡。
     pub fn poll(&mut self, menu_open: bool) -> Vec<Outcome> {
-        if self.fan.is_closing() {
-            return Vec::new();
-        }
-        self.dirty |= self.fan.view.update_hint(crate::events::now());
-        let pressed = self.presses.poll();
         let foreground = match unsafe { GetForegroundWindow() } {
             window if window == self.window => Foreground::Own,
             window if window.is_invalid() => Foreground::Nothing,
             _ => Foreground::Other,
         };
+        self.poll_at(foreground, menu_open, crate::events::now())
+    }
+
+    fn poll_at(&mut self, foreground: Foreground, menu_open: bool, now: f64) -> Vec<Outcome> {
+        if self.fan.is_closing() {
+            return Vec::new();
+        }
+        self.dirty |= self.fan.view.update_hint(now);
+        let pressed = self.read_presses();
+        if self.hold.is_holding() && !menu_open {
+            self.leave.restart();
+            let under = (self.under)();
+            let over = under.window == self.window.0 as isize;
+            if self.hold.poll(now, self.presses.is_left_down(), pressed && !under.is_own, over) {
+                self.collapse();
+            }
+            return Vec::new();
+        }
         self.had_foreground |= foreground == Foreground::Own;
-        let left = self.check_leave(foreground, menu_open, pressed, crate::events::now());
-        let pressed_outside = pressed && !menu_open && foreground != Foreground::Own && !is_own_window_under_cursor();
+        let left = self.check_leave(foreground, menu_open, pressed, now);
+        let pressed_outside = pressed && !menu_open && foreground != Foreground::Own && !(self.under)().is_own;
         match decide(foreground, self.had_foreground, menu_open, pressed_outside, left) {
             Decision::Stay => Vec::new(),
             Decision::Collapse => {
                 self.collapse();
                 Vec::new()
             }
-            Decision::Dismiss => self.dismiss(),
+            Decision::Dismiss => self.dismiss_or_hold(),
         }
     }
 
@@ -509,19 +588,11 @@ fn focus_move(key: VIRTUAL_KEY, shift: bool) -> Option<Move> {
     }
 }
 
-/// 滑鼠下方是不是這個程式自己的視窗，例如右鍵選單。
-fn is_own_window_under_cursor() -> bool {
-    let cursor = screens::cursor();
-    unsafe {
-        let mut process = 0;
-        GetWindowThreadProcessId(WindowFromPoint(POINT { x: cursor.x as i32, y: cursor.y as i32 }), Some(&mut process));
-        process == GetCurrentProcessId()
-    }
-}
-
 impl Drop for FanWindow {
     fn drop(&mut self) {
         self.save_traces();
+        // 要在視窗還在時取消登記。
+        self.drops = None;
         let _ = unsafe { DestroyWindow(self.window) };
     }
 }
@@ -547,7 +618,7 @@ mod tests {
     use taskbarpop_pop::frame::{Frame, Screen};
     use taskbarpop_pop::raster::Bitmap;
     use taskbarpop_pop::theme::Theme;
-    use taskbarpop_pop::view::Icon;
+    use taskbarpop_pop::view::{DropZone, Icon};
 
     #[test]
     fn arrow_keys_and_tab_move_the_focus_and_other_keys_do_not() {
@@ -760,6 +831,147 @@ mod tests {
                 let expected = if before { Dismiss } else { Stay };
                 assert_eq!(decide(foreground, had, menu_open, pressed, false), expected, "{when} {menu_open}");
             }
+        }
+    }
+
+    thread_local! {
+        /// 左、右、中鍵的狀態。
+        static BUTTONS: Cell<[i16; 3]> = const { Cell::new([0; 3]) };
+        /// 滑鼠下方的視窗與它的最上層類別。
+        static UNDER: Cell<(isize, &str)> = const { Cell::new((0, "")) };
+    }
+
+    const DOWN: i16 = i16::MIN;
+    /// 別人的視窗。
+    const OTHERS: isize = -1;
+
+    /// 曾經拿到焦點、按鍵與滑鼠下方的視窗都是假的視窗。
+    fn focused_window() -> FanWindow {
+        let mut window = hidden_window(Settings::default());
+        BUTTONS.set([0; 3]);
+        UNDER.set((OTHERS, ""));
+        window.presses = PressWatch::new(|button| BUTTONS.get()[[1, 2, 4].iter().position(|&b| b == button).unwrap()]);
+        window.under = || {
+            let (window, class) = UNDER.get();
+            Under { window, is_own: window != OTHERS, class: class.into() }
+        };
+        window.had_foreground = true;
+        window
+    }
+
+    /// 在 class 上按下 buttons，並用兩種方式之一得知失焦：視窗訊息，或定期檢查。
+    fn press(window: &mut FanWindow, class: &'static str, buttons: [i16; 3], by_message: bool) -> Vec<Outcome> {
+        UNDER.set((OTHERS, class));
+        BUTTONS.set(buttons);
+        if by_message {
+            window.message(WM_ACTIVATE, WPARAM(WA_INACTIVE as usize), LPARAM(0), false)
+        } else {
+            window.poll_at(Foreground::Other, false, 1.0)
+        }
+    }
+
+    /// 之後在 now 檢查一次，回傳是不是已經在收合。
+    fn closes_at(window: &mut FanWindow, now: f64) -> bool {
+        assert_eq!(window.poll_at(Foreground::Other, false, now), []);
+        window.fan.is_closing()
+    }
+
+    #[test]
+    fn pressing_the_desktop_or_explorer_collapses_on_release() {
+        for by_message in [true, false] {
+            for had_foreground in [true, false] {
+                for class in ["Progman", "WorkerW", "CabinetWClass"] {
+                    let when = format!("{class} {by_message} {had_foreground}");
+                    let mut window = focused_window();
+                    window.had_foreground = had_foreground;
+                    assert_eq!(press(&mut window, class, [DOWN, 0, 0], by_message), [], "{when}");
+                    assert!(!closes_at(&mut window, 1.1) && !closes_at(&mut window, 60.0), "{when}");
+                    assert_eq!(window.fan.view.drop_zone(), DropZone::Ready, "{when}");
+                    BUTTONS.set([0; 3]);
+                    assert!(closes_at(&mut window, 60.1), "{when}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pressing_anything_else_collapses_at_once() {
+        for by_message in [true, false] {
+            for (class, buttons) in [
+                ("Chrome_WidgetWin_1", [DOWN, 0, 0]),
+                ("Shell_TrayWnd", [DOWN, 0, 0]),
+                ("Progman", [0, DOWN, 0]),
+                ("CabinetWClass", [0, 0, DOWN]),
+                ("Progman", [DOWN, DOWN, 0]),
+                // 按了又放開，不用再等。
+                ("Progman", [1, 0, 0]),
+            ] {
+                let mut window = focused_window();
+                assert_eq!(press(&mut window, class, buttons, by_message), [Outcome::Dismissed], "{class} {buttons:?} {by_message}");
+                assert!(window.fan.is_closing());
+            }
+        }
+    }
+
+    #[test]
+    fn a_press_seen_before_losing_the_focus_still_holds() {
+        let mut window = focused_window();
+        UNDER.set((OTHERS, "Progman"));
+        BUTTONS.set([DOWN, 0, 0]);
+        assert_eq!(window.poll_at(Foreground::Own, false, 1.0), []);
+        assert!(!window.hold.is_holding());
+        // 失焦通知到的時候滑鼠已經移到別的視窗上，仍然算按在桌面。
+        assert_eq!(press(&mut window, "Chrome_WidgetWin_1", [DOWN, 0, 0], true), []);
+        assert!(window.hold.is_holding() && !window.fan.is_closing());
+    }
+
+    /// 從桌面拖了一個檔案到視窗上，還沒放開。
+    fn dragged_over() -> FanWindow {
+        let mut window = focused_window();
+        assert_eq!(press(&mut window, "Progman", [DOWN, 0, 0], true), []);
+        UNDER.set((window.window.0 as isize, "TaskbarPop.Fan"));
+        window.dragged(Drag::Entered(1));
+        assert_eq!(window.fan.view.drop_zone(), DropZone::Over);
+        assert!(!closes_at(&mut window, 5.0));
+        window
+    }
+
+    #[test]
+    fn released_over_us_waits_for_windows_but_not_forever() {
+        let mut window = dragged_over();
+        BUTTONS.set([0; 3]);
+        assert!(!closes_at(&mut window, 10.0) && !closes_at(&mut window, 11.99));
+        assert!(closes_at(&mut window, 12.0));
+
+        // 等到 DragLeave 就收合。
+        let mut window = dragged_over();
+        BUTTONS.set([0; 3]);
+        assert!(!closes_at(&mut window, 10.0));
+        window.dragged(Drag::Left);
+        assert!(window.fan.is_closing());
+
+        // 還按著時離開：先不收，放開才收。
+        let mut window = dragged_over();
+        window.dragged(Drag::Left);
+        assert_eq!(window.fan.view.drop_zone(), DropZone::Ready);
+        UNDER.set((OTHERS, "Progman"));
+        assert!(!closes_at(&mut window, 10.0));
+        BUTTONS.set([0; 3]);
+        assert!(closes_at(&mut window, 10.1));
+    }
+
+    #[test]
+    fn after_a_drop_the_group_stays_until_the_next_press_elsewhere() {
+        for released_first in [true, false] {
+            let mut window = dragged_over();
+            BUTTONS.set([0; 3]);
+            if released_first {
+                assert!(!closes_at(&mut window, 10.0));
+            }
+            window.dragged(Drag::Dropped(1));
+            assert_eq!(window.fan.view.drop_zone(), DropZone::Off);
+            assert!(!closes_at(&mut window, 10.1) && !closes_at(&mut window, 100.0), "{released_first}");
+            assert_eq!(press(&mut window, "Shell_TrayWnd", [DOWN, 0, 0], false), [Outcome::Dismissed]);
         }
     }
 

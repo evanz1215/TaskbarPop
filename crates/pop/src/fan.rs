@@ -333,7 +333,9 @@ impl Fan {
         if !self.is_closing() {
             self.settings.style = style;
             let focused = self.view.focused().filter(|_| self.view.keyboard());
+            let zone = self.view.drop_zone();
             self.view = View::new(&self.group.items, &self.icons, &self.settings, self.theme, &self.frame, self.animate);
+            self.view.set_drop_zone(zone);
             self.phase = Phase::Open;
             self.mark_running(now);
             if focused.is_some() {
