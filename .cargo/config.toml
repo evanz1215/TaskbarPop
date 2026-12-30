@@ -1,3 +1,7 @@
 # 測試時當成 Windows 的顯示語言。只有測試會讀，正式的程式不看。
 [env]
 TASKBARPOP_TEST_LANGUAGE = "zh-TW"
+
+# 把 Visual C++ 執行元件編進程式。不是每台 Windows 都有 VCRUNTIME140.dll，沒有就打不開。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

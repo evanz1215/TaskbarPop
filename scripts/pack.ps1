@@ -92,12 +92,17 @@ if ($Fast) {
 }
 # 每種建置各用一個資料夾，才不會拿到別種的執行檔。
 $target = Join-Path $root "target\$(if ($Test) { 'pack-test' } else { 'pack' })"
+# cargo 只從目前的資料夾往上找 .cargo\config.toml。
+Push-Location $root
 try {
     foreach ($name in $variables.Keys) { Set-Item "env:$name" $variables[$name] }
     cargo build --manifest-path (Join-Path $root 'Cargo.toml') --locked --release --target-dir $target -p taskbarpop-app -p taskbarpop-settings --features ($features -join ',')
     if ($LASTEXITCODE -ne 0) { throw '建置失敗，原因請看上面的訊息。' }
 }
-finally { foreach ($name in $variables.Keys) { Set-Item "env:$name" $null } }
+finally {
+    Pop-Location
+    foreach ($name in $variables.Keys) { Set-Item "env:$name" $null }
+}
 
 # 安裝檔會收進整個資料夾，不能混到上一次的檔案。
 if (Test-Path $app) { Remove-Item $app -Recurse -Force }
@@ -115,6 +120,9 @@ $library = $latin1.GetString([IO.File]::ReadAllBytes((Join-Path $app 'TaskbarPop
 $key = (Get-Content $PublicKey -Raw).Trim().Replace("`r`n", "`n")
 if (-not $library.Replace("`r`n", "`n").Contains($key)) { throw '程式裡的公鑰不對，沒有製作安裝檔。' }
 foreach ($program in $programs) {
+    # 不是每台 Windows 都有 Visual C++ 執行元件，缺少時程式打不開，安裝也會停在錯誤視窗。
+    $runtime = [regex]::Match($latin1.GetString([IO.File]::ReadAllBytes((Join-Path $app $program))), '(?i)\b(vcruntime|msvcp|concrt)\d+\w*\.dll').Value
+    if ($runtime) { throw "$program 需要 $runtime，沒有製作安裝檔。請確認 .cargo\config.toml 的 crt-static 有生效；環境變數 RUSTFLAGS 會蓋掉它。" }
     $found = (Get-Item (Join-Path $app $program)).VersionInfo.ProductVersion
     if ($found -ne $Version) { throw "$program 的版本是 $found，不是 $Version。" }
 }

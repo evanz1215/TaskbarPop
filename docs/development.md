@@ -19,7 +19,7 @@ GitHub builds and tests every pull request and every push to `main` (`.github/wo
 
 ## Build the installer
 
-`pack.ps1` packs the app into `artifacts\TaskbarPop-Setup-<version>.exe`. The first run takes several minutes. It doesn't install anything. The version number is `version` in `Cargo.toml`, so change it before you release. The first run downloads Inno Setup from nuget.org and keeps it in `artifacts`. The license notices for TaskbarPop and the packages it uses are installed in `app\licenses`. Add `-Test` to make a test installer that can only install into the folder set in `TASKBARPOP_HOME`.
+`pack.ps1` packs the app into `artifacts\TaskbarPop-Setup-<version>.exe`. The first run takes several minutes. It doesn't install anything. The version number is `version` in `Cargo.toml`, so change it before you release. The first run downloads Inno Setup from nuget.org and keeps it in `artifacts`. The license notices for TaskbarPop and the packages it uses are installed in `app\licenses`. `.cargo\config.toml` builds the Visual C++ runtime into the programs, so people don't have to install it; `pack.ps1` stops if it is missing from the build. Add `-Test` to make a test installer that can only install into the folder set in `TASKBARPOP_HOME`.
 
 It also writes `TaskbarPop-update.json` next to the installer. Installed copies read this small signed file to find out about a new version. Signing needs PowerShell 7 and the private key (see [The update key](#the-update-key)). Without them you still get an installer and a warning, but don't publish that installer: installed copies couldn't update to it.
 
