@@ -19,6 +19,7 @@ use taskbarpop_core::{paths, settings};
 use taskbarpop_pop::fan::{Action, Command, Entry, Fan};
 use taskbarpop_pop::frame::{Anchor, Frame};
 use taskbarpop_shell::com::{Sta, to_io};
+use taskbarpop_shell::environment::Refresher;
 use taskbarpop_shell::launcher::{self, Outcome as Launch};
 use taskbarpop_shell::pipe::{self, Listener};
 use taskbarpop_shell::{appearance, error_log, instance, screens, shell_icon, switcher, taskbar};
@@ -60,6 +61,8 @@ thread_local! {
     static MESSAGES: RefCell<VecDeque<Message>> = const { RefCell::new(VecDeque::new()) };
     static RESIDENT: RefCell<Option<Resident>> = const { RefCell::new(None) };
     static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// 不放在 RESIDENT：正在處理別的事時也會收到通知。
+    static ENVIRONMENT: RefCell<Option<Refresher>> = const { RefCell::new(None) };
 }
 
 enum Menu {
@@ -125,6 +128,8 @@ struct Resident {
 /// first 是啟動後先處理的要求；None 代表只在背景準備好，不顯示任何視窗。
 pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()> {
     std::panic::set_hook(Box::new(|panic| error_log::write(panic)));
+    // 在視窗收得到通知之前就開始記。
+    ENVIRONMENT.set(Some(Refresher::for_current_user()));
     let window = create_windows()?;
     let (sender, events) = channel();
     let poster = Poster::new(sender, window);
@@ -220,6 +225,16 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, wparam: W
             pump();
             return LRESULT(0);
         }
+        // lparam 指向的文字只有現在讀得到，不能排進 MESSAGES。
+        WM_SETTINGCHANGE => {
+            if unsafe { is_text(lparam, "Environment") } {
+                let _ = ENVIRONMENT.try_with(|environment| {
+                    if let Ok(environment) = environment.try_borrow() {
+                        environment.iter().for_each(Refresher::request);
+                    }
+                });
+            }
+        }
         WAKE | WM_TIMER | WM_NCHITTEST | WM_SETCURSOR | WM_CREATE | WM_NCCREATE | WM_NCDESTROY | WM_DESTROY => {}
         _ => {
             // 視窗正在結束時收到的訊息已經沒有地方處理。
@@ -234,6 +249,13 @@ unsafe extern "system" fn window_procedure(window: HWND, message: u32, wparam: W
         }
     }
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// pointer 指向的文字是不是 expected；空指標不是。要是以 0 結尾的 UTF-16。
+unsafe fn is_text(pointer: LPARAM, expected: &str) -> bool {
+    let text = pointer.0 as *const u16;
+    // 一不同就停，不會讀超過結尾。
+    !text.is_null() && expected.encode_utf16().chain([0]).enumerate().all(|(i, c)| unsafe { *text.add(i) } == c)
 }
 
 fn main_loop() {
@@ -1188,6 +1210,48 @@ mod tests {
         assert_eq!((resident.lookup.icons.len(), resident.lookup.plan(&items, false).unknown.len()), (1, 0));
         resident.request(Request::Refresh);
         assert_eq!((resident.lookup.icons.len(), resident.lookup.plan(&items, false).unknown), (0, items));
+    }
+
+    /// 直接呼叫，不廣播；None 是空指標。
+    fn setting_changed(name: Option<&str>) {
+        let name = name.map(windows_core::HSTRING::from);
+        let pointer = name.as_ref().map_or(std::ptr::null(), |name| name.as_ptr());
+        unsafe { window_procedure(HWND::default(), WM_SETTINGCHANGE, WPARAM(0), LPARAM(pointer as isize)) };
+    }
+
+    #[test]
+    fn environment_changes_are_read_again_and_merged() {
+        let ((started, starts), (finish, finishes)) = (channel(), channel::<()>());
+        // 每次重新取得都停在這裡，直到測試讓它做完。
+        ENVIRONMENT.set(Some(Refresher::start(move || {
+            move || {
+                started.send(()).unwrap();
+                let _ = finishes.recv();
+            }
+        })));
+        let (limit, quiet) = (Duration::from_secs(10), Duration::from_millis(500));
+        for other in [None, Some(""), Some("Environ"), Some("Environment2"), Some("ImmersiveColorSet")] {
+            setting_changed(other);
+        }
+        assert!(starts.recv_timeout(quiet).is_err(), "其他的通知都不做");
+
+        setting_changed(Some("Environment"));
+        starts.recv_timeout(limit).expect("要重新取得一次");
+        finish.send(()).unwrap();
+        assert!(starts.recv_timeout(quiet).is_err(), "通知一次只做一次");
+
+        // 第一次做到一半時又來了四次，合併成再做一次。
+        setting_changed(Some("Environment"));
+        starts.recv_timeout(limit).expect("第一次");
+        for _ in 0..4 {
+            setting_changed(Some("Environment"));
+        }
+        finish.send(()).unwrap();
+        starts.recv_timeout(limit).expect("做到一半才來的要再做一次");
+        finish.send(()).unwrap();
+        assert!(starts.recv_timeout(quiet).is_err(), "五次最多做兩次");
+        assert!(MESSAGES.with(|messages| messages.borrow().is_empty()), "指標之後就無效，不能排進佇列");
+        ENVIRONMENT.set(None);
     }
 
     /// 回傳要啟動的項目，以及試著切換到哪些視窗。

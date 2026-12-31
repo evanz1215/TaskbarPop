@@ -5,6 +5,7 @@ pub mod appearance;
 pub mod auto_start;
 pub mod com;
 pub mod custom_icons;
+pub mod environment;
 pub mod error_log;
 pub mod folders;
 pub mod group_icon;
