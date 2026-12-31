@@ -11,6 +11,7 @@ use taskbarpop_core::paths;
 use taskbarpop_core::request::{InstanceNames, Request};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::com::in_sta;
+use taskbarpop_shell::elevation::{self, System};
 use taskbarpop_shell::instance::{self, Mutex};
 use taskbarpop_shell::{error_log, installer, pipe, uninstaller, update_files};
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
@@ -24,7 +25,17 @@ const SETTINGS_EXE: &str = "TaskbarPopSettings.exe";
 const WELCOME: &str = "--welcome";
 
 pub fn run(arguments: &[String]) -> i32 {
-    match execute(command_line::parse(arguments)) {
+    run_with(arguments, &elevation::Windows, execute)
+}
+
+/// system 與 execute 在測試時換成假的。
+fn run_with(arguments: &[String], system: &impl System, execute: impl FnOnce(Command) -> io::Result<i32>) -> i32 {
+    let command = command_line::parse(arguments);
+    // 這幾個會自己成為常駐程式，或啟動它；其他的由安裝檔使用，或只打開設定視窗。
+    if matches!(command, Command::Start | Command::Group(_) | Command::Background) && elevation::hand_over(system, arguments) {
+        return 0;
+    }
+    match execute(command) {
         Ok(code) => code,
         Err(error) => {
             error_log::write_and_show(error);
@@ -151,4 +162,139 @@ fn open_mutex(names: &InstanceNames) -> io::Result<Mutex> {
         io::ErrorKind::PermissionDenied => io::Error::other(Texts::current().running_as_administrator()),
         _ => error,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::fmt::Display;
+
+    use taskbarpop_shell::elevation::Identity;
+
+    use super::*;
+
+    const USER: &str = "S-1-5-21-1";
+
+    /// 假的 Windows，預設是可以轉交的情況。
+    struct Fake {
+        own_elevated: bool,
+        explorer: Option<Identity>,
+        custom_home: bool,
+        always_elevated: bool,
+        start_fails: bool,
+        /// 自己成為常駐程式時會開啟的互斥鎖。
+        mutex: String,
+        started: RefCell<Vec<Vec<String>>>,
+        logged: RefCell<Vec<String>>,
+    }
+
+    impl Fake {
+        fn new() -> Self {
+            Self {
+                own_elevated: true,
+                explorer: Some(Identity { user: USER.into(), elevated: false }),
+                custom_home: false,
+                always_elevated: false,
+                start_fails: false,
+                mutex: format!(r"Local\TaskbarPop-test-{:032x}", windows_core::GUID::new().unwrap().to_u128()),
+                started: RefCell::default(),
+                logged: RefCell::default(),
+            }
+        }
+
+        /// 結束代碼，以及自己執行的指令；沒有轉交時執行的結果是 7。
+        fn run(&self, arguments: &[&str]) -> (i32, Option<Command>) {
+            let arguments: Vec<String> = arguments.iter().map(|argument| argument.to_string()).collect();
+            let mut executed = None;
+            let code = run_with(&arguments, self, |command| {
+                let _mutex = Mutex::open(&self.mutex)?;
+                executed = Some(command);
+                Ok(7)
+            });
+            (code, executed)
+        }
+    }
+
+    impl System for Fake {
+        fn own(&self) -> io::Result<Identity> {
+            Ok(Identity { user: USER.into(), elevated: self.own_elevated })
+        }
+        fn explorer(&self) -> io::Result<Option<Identity>> {
+            Ok(self.explorer.clone())
+        }
+        fn is_always_elevated(&self) -> bool {
+            self.always_elevated
+        }
+        fn start(&self, arguments: &[String]) -> io::Result<()> {
+            assert!(!instance::exists(&self.mutex), "轉交時不能已經開過互斥鎖");
+            self.started.borrow_mut().push(arguments.to_vec());
+            if self.start_fails { Err(io::Error::other("測試的原因")) } else { Ok(()) }
+        }
+        fn has_custom_home(&self) -> bool {
+            self.custom_home
+        }
+        fn log(&self, error: &dyn Display) {
+            self.logged.borrow_mut().push(error.to_string());
+        }
+    }
+
+    const HANDED_OVER: [&[&str]; 3] = [&["--background"], &["--group", "dev"], &[]];
+
+    #[test]
+    fn elevated_resident_is_handed_over_once_with_the_same_arguments() {
+        for arguments in HANDED_OVER {
+            let fake = Fake::new();
+            assert_eq!(fake.run(arguments), (0, None), "{arguments:?}");
+            assert_eq!(fake.started.take(), [arguments], "{arguments:?}");
+            assert_eq!(fake.logged.take(), [""; 0]);
+        }
+    }
+
+    #[test]
+    fn nothing_is_handed_over_when_it_would_not_help() {
+        let explorer = |user: &str, elevated| Some(Identity { user: user.into(), elevated });
+        for (case, fake) in [
+            ("一般身分，或沒有分身分", Fake { own_elevated: false, ..Fake::new() }),
+            ("Explorer 也是系統管理員身分", Fake { explorer: explorer(USER, true), ..Fake::new() }),
+            ("沒有 Explorer", Fake { explorer: None, ..Fake::new() }),
+            ("Explorer 屬於別的使用者", Fake { explorer: explorer("S-1-5-21-2", false), ..Fake::new() }),
+            ("有 TASKBARPOP_HOME", Fake { custom_home: true, ..Fake::new() }),
+            ("執行檔設成一律以系統管理員身分執行", Fake { always_elevated: true, ..Fake::new() }),
+        ] {
+            for arguments in HANDED_OVER {
+                assert_eq!(fake.run(arguments), (7, Some(command_line::parse(arguments))), "{case} {arguments:?}");
+            }
+            assert_eq!((fake.started.take().len(), fake.logged.take().len()), (0, 0), "{case}");
+        }
+    }
+
+    #[test]
+    fn it_runs_as_before_when_handing_over_fails() {
+        for arguments in HANDED_OVER {
+            let fake = Fake { start_fails: true, ..Fake::new() };
+            assert_eq!(fake.run(arguments), (7, Some(command_line::parse(arguments))), "{arguments:?}");
+            assert_eq!(fake.started.take(), [arguments]);
+            assert_eq!(fake.logged.take(), ["Cannot restart without administrator rights: 測試的原因"]);
+        }
+    }
+
+    #[test]
+    fn other_commands_are_never_handed_over() {
+        let commands: [&[&str]; 9] = [
+            &["--exit"],
+            &["--after-install"],
+            &["--before-uninstall"],
+            &["--desktop-shortcut"],
+            &["--install"],
+            &["--no-open"],
+            &["--settings"],
+            &["--settings", "dev"],
+            &["--unknown"],
+        ];
+        let fake = Fake::new();
+        for arguments in commands {
+            assert_eq!(fake.run(arguments), (7, Some(command_line::parse(arguments))), "{arguments:?}");
+        }
+        assert_eq!(fake.started.take().len(), 0);
+    }
 }
