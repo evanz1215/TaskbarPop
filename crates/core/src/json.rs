@@ -5,6 +5,9 @@ use std::fmt::Write;
 /// 和 .NET 版相同的巢狀上限。
 const MAX_DEPTH: usize = 64;
 
+/// parse_wrapped 最多讀幾個值，物件、陣列與最外層本身也各算一個。每個值都占記憶體，太多時還沒檢查完就會用掉好幾 GB。
+const MAX_WRAPPED_VALUES: usize = 1_000_000;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Null,
@@ -24,6 +27,13 @@ pub type Text = Option<String>;
 pub struct SyntaxError {
     pub line: usize,
     pub column: usize,
+}
+
+/// parse_wrapped 讀不成的原因。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrappedError {
+    Syntax(SyntaxError),
+    TooManyValues,
 }
 
 impl Value {
@@ -121,6 +131,11 @@ fn is_name(key: &Text, name: &str) -> bool {
     key.as_deref().is_some_and(|key| same_text(key, name))
 }
 
+/// 兩段文字 same_text 時結果相同，可以當 HashSet 與 HashMap 的鍵。
+pub fn folded(text: &str) -> String {
+    text.chars().flat_map(char::to_uppercase).collect()
+}
+
 /// 不分大小寫比對，包含英文以外的字母。
 pub fn same_text(a: &str, b: &str) -> bool {
     a == b || a.chars().flat_map(char::to_uppercase).eq(b.chars().flat_map(char::to_uppercase))
@@ -184,8 +199,11 @@ pub fn parse_lenient(text: &str) -> Result<Value, SyntaxError> {
 }
 
 /// 和 parse_lenient 相同，但是多允許一層：把別的 JSON 檔整個放在裡面的檔案用，裡面那一份才能和自己單獨一個檔時一樣深。
-pub fn parse_wrapped(text: &str) -> Result<Value, SyntaxError> {
-    Parser { max_depth: MAX_DEPTH + 1, ..Parser::new(text, true) }.document()
+/// 檔案可能是別人給的，所以值太多時不讀。
+pub fn parse_wrapped(text: &str) -> Result<Value, WrappedError> {
+    let mut parser = Parser { max_depth: MAX_DEPTH + 1, max_values: MAX_WRAPPED_VALUES, ..Parser::new(text, true) };
+    let result = parser.document();
+    result.map_err(|error| if parser.values > parser.max_values { WrappedError::TooManyValues } else { WrappedError::Syntax(error) })
 }
 
 /// 物件的屬性名稱與值原本的寫法，重複的名稱留在第一次的位置、用最後一次的值；不是物件或名稱有問題時回 None。
@@ -222,6 +240,9 @@ struct Parser<'a> {
     at: usize,
     lenient: bool,
     max_depth: usize,
+    max_values: usize,
+    /// 讀到第幾個值。
+    values: usize,
 }
 
 /// 出錯的位置，是位元組的索引。
@@ -231,10 +252,10 @@ type Parsed<T> = Result<T, Fault>;
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str, lenient: bool) -> Self {
-        Self { text, bytes: text.as_bytes(), at: 0, lenient, max_depth: MAX_DEPTH }
+        Self { text, bytes: text.as_bytes(), at: 0, lenient, max_depth: MAX_DEPTH, max_values: usize::MAX, values: 0 }
     }
 
-    fn document(mut self) -> Result<Value, SyntaxError> {
+    fn document(&mut self) -> Result<Value, SyntaxError> {
         let result = self.skip().and_then(|_| self.value(0)).and_then(|value| self.end().map(|_| value));
         result.map_err(|Fault(at)| {
             let before = &self.bytes[..at.min(self.bytes.len())];
@@ -278,6 +299,10 @@ impl<'a> Parser<'a> {
 
     fn value(&mut self, depth: usize) -> Parsed<Value> {
         let start = self.at;
+        self.values += 1;
+        if self.values > self.max_values {
+            return Err(Fault(start));
+        }
         match self.peek() {
             Some(b'{') => {
                 let mut members = Vec::new();
@@ -507,6 +532,13 @@ mod tests {
         value.remove("name");
         value.set("X", Value::Null);
         assert_eq!(value.to_compact(), r#"{"x":null}"#);
+    }
+
+    #[test]
+    fn folded_text_is_equal_exactly_when_the_text_is_the_same() {
+        for (a, b, same) in [("Name", "nAME", true), ("É", "é", true), ("ß", "SS", true), ("a", "b", false), ("a", "a ", false)] {
+            assert_eq!((folded(a) == folded(b), same_text(a, b)), (same, same), "{a} {b}");
+        }
     }
 
     #[test]

@@ -1,19 +1,21 @@
 //! 可以編輯的 groups.json：直接改原本的 JSON 內容，沒動到的部分原樣留著，只有註解與排版不保留。
 //! 改動先留在記憶體，呼叫 save 才寫檔。別處改過檔案時，重新載入換一份新的。
 
+use std::collections::HashSet;
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::{self, ADMIN_PROPERTY, Group, HOTKEY_OFF_PROPERTY, HOTKEY_PROPERTY, ICON_PROPERTY, Item, Target, trimmed_text};
 use crate::hotkey::Hotkey;
-use crate::json::{self, Value, same_text};
+use crate::json::{self, Value, folded, same_text};
 use crate::layout::MAX_ITEMS;
 use crate::paths::expand_variables;
 use crate::texts::Texts;
 use crate::backups::{self, DayBackup};
 use crate::{safe_file, win};
 
+/// 以字元計，和名稱欄相同。
 pub const MAX_GROUP_NAME_LENGTH: usize = 40;
 
 const BACKUPS_TO_KEEP: usize = 10;
@@ -483,10 +485,9 @@ fn rename(node: &mut Value, shown: &str, name: &str) {
     }
 }
 
-/// 長度照 UTF-16 算，和 1.3.0 相同。
 fn clean_group_name(name: &str) -> Option<&str> {
     let name = name.trim();
-    (!name.is_empty() && name.encode_utf16().count() <= MAX_GROUP_NAME_LENGTH).then_some(name)
+    (!name.is_empty() && name.chars().count() <= MAX_GROUP_NAME_LENGTH).then_some(name)
 }
 
 fn count_same_as(items: &[Value], content: &Value) -> usize {
@@ -516,16 +517,25 @@ pub(crate) fn check(root: &Value) -> Vec<String> {
     errors
 }
 
+/// 同一個物件裡重複的屬性名稱，照出現的順序，同樣寫法的只列一次。
 fn duplicate_names(value: &Value) -> Vec<String> {
-    fn collect(value: &Value, found: &mut Vec<String>) {
+    #[derive(Default)]
+    struct Found<'a> {
+        names: Vec<String>,
+        listed: HashSet<&'a str>,
+    }
+    fn collect<'a>(value: &'a Value, found: &mut Found<'a>) {
         match value {
             Value::Array(items) => items.iter().for_each(|item| collect(item, found)),
             Value::Object(members) => {
-                for (i, (key, value)) in members.iter().enumerate() {
-                    let key = key.as_deref().unwrap_or("");
-                    let seen = members[..i].iter().any(|(other, _)| other.as_deref().is_some_and(|o| same_text(o, key)));
-                    if seen && !found.iter().any(|name| name == key) {
-                        found.push(key.to_string());
+                let mut seen = HashSet::new();
+                for (key, value) in members {
+                    // 不成對的跳脫字元沒有名稱可以比，check 會先擋下來。
+                    if let Some(key) = key.as_deref()
+                        && !seen.insert(folded(key))
+                        && found.listed.insert(key)
+                    {
+                        found.names.push(key.to_string());
                     }
                     collect(value, found);
                 }
@@ -533,9 +543,9 @@ fn duplicate_names(value: &Value) -> Vec<String> {
             _ => {}
         }
     }
-    let mut found = Vec::new();
+    let mut found = Found::default();
     collect(value, &mut found);
-    found
+    found.names
 }
 
 fn serialize(root: &Value) -> String {
@@ -800,6 +810,24 @@ mod tests {
     }
 
     #[test]
+    fn group_name_length_counts_characters_not_utf16() {
+        let (temp, mut document) = open(TWO);
+        let longest = "😀".repeat(40);
+        assert!(document.rename_group("dev", &longest));
+        assert!(!document.rename_group("dev", &"😀".repeat(41)));
+        assert!(matches!(document.save(), SaveResult::Saved));
+        assert_eq!(GroupDocument::load(&temp.file("groups.json")).group("dev").unwrap().name, longest);
+    }
+
+    #[test]
+    fn duplicate_properties_are_found_in_any_case_and_listed_once() {
+        let root = json::parse(r#"{"groups":[],"a":1,"A":2,"a":{"é":1,"É":2},"A":3,"ß":4,"SS":5,"b":[{"x":1},{"x":2}]}"#).unwrap();
+        let expected = ["A", "a", "É", "SS"].map(|name| Texts::current().duplicate_property(name));
+        assert_eq!(check(&root), expected);
+        assert_eq!(expected[0], "groups.json 裡的「A」重複了，請先刪掉一個。");
+    }
+
+    #[test]
     fn unchanged_names_are_not_written() {
         let (_temp, mut document) = open(TWO);
         assert!(document.rename_group("empty", "empty") && document.rename_item("dev", 1, "b"));
@@ -1047,6 +1075,34 @@ mod tests {
         assert!(document.rename_group("dev", name));
         assert!(matches!(document.save_dragged_at(backup, stamp), SaveResult::Saved));
         before
+    }
+
+    /// 量的是最慢的情形：每次都要留一份備份。會受電腦快慢影響，所以平常不跑：
+    /// cargo test -p taskbarpop-core dragging_is_saved_quickly -- --ignored --nocapture
+    #[test]
+    #[ignore = "量時間用"]
+    fn dragging_is_saved_quickly() {
+        let items = |group: usize| {
+            let item = |i: usize| format!(r#"{{ "name": "App {i}", "path": "C:\\Program Files\\Vendor {group}\\app{i}.exe" }}"#);
+            (0..MAX_ITEMS).map(item).collect::<Vec<_>>().join(",")
+        };
+        let groups = (0..10).map(|i| format!(r#"{{ "id": "g{i}", "name": "群組 {i}", "items": [{}] }}"#, items(i)));
+        let (temp, _) = open(&format!(r#"{{ "groups": [{}] }}"#, groups.collect::<Vec<_>>().join(",")));
+        let mut times: Vec<_> = (0..20)
+            .map(|i| {
+                let mut document = GroupDocument::load(&temp.file("groups.json"));
+                assert!(document.move_item("g0", 0, MAX_ITEMS - 1));
+                let started = std::time::Instant::now();
+                let result = document.save_dragged_at(&mut DayBackup::default(), &format!("20261230-1000{i:02}"));
+                let time = started.elapsed();
+                assert!(matches!(result, SaveResult::Saved));
+                time
+            })
+            .collect();
+        times.sort();
+        let median = (times[9] + times[10]) / 2;
+        println!("拖曳存檔 20 次：中位數 {median:?}，最快 {:?}，最慢 {:?}", times[0], times[19]);
+        assert!(median <= std::time::Duration::from_millis(50), "{median:?}");
     }
 
     fn dated_backups(temp: &TempFolder) -> Vec<(String, String)> {

@@ -168,7 +168,7 @@ pub fn parse_status(text: &str) -> Vec<Unavailable> {
 /// 只有常駐程式會寫。檔案正被別的程式使用時會等一下再試。
 pub fn write_status(path: &Path, unavailable: &[Unavailable]) -> io::Result<()> {
     let text = status_text(unavailable);
-    safe_file::retry_while_busy(|| safe_file::write(path, text.as_bytes()))
+    safe_file::retry_while_busy(|| safe_file::write_replaceable(path, text.as_bytes()))
 }
 
 /// 檔案不存在或讀不到時當成沒有。

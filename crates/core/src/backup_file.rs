@@ -1,8 +1,10 @@
 //! 匯出檔：一個 JSON 檔，裡面有 groups.json 的內容、外觀等設定與用到的自訂圖示。只做轉換與檢查，不讀寫檔案。
 
+use std::collections::{HashMap, HashSet};
+
 use crate::config::{ADMIN_PROPERTY, icon_of, trimmed_text};
 use crate::document;
-use crate::json::{self, Value, same_text};
+use crate::json::{self, Value, WrappedError, folded, same_text};
 use crate::settings::{Change, Settings};
 use crate::win;
 
@@ -61,10 +63,11 @@ pub fn remove_admin(groups: &mut Value) {
 /// groups 用到的自訂圖示的檔名，不重複。
 pub fn icon_names(groups: &Value) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
+    let mut known = HashSet::new();
     for group in elements(groups, "groups") {
         for name in std::iter::once(group).chain(elements(group, "items")).filter_map(icon_of) {
             // Windows 的檔名不分大小寫。
-            if !names.iter().any(|known| same_text(known, &name)) {
+            if known.insert(folded(&name)) {
                 names.push(name);
             }
         }
@@ -105,7 +108,11 @@ pub fn parse(content: &[u8]) -> Result<Backup, BackupError> {
         return Err(BackupError::TooLarge);
     }
     let text = std::str::from_utf8(content).map_err(|_| BackupError::NotJson)?;
-    let mut root = json::parse_wrapped(text.trim_start_matches('\u{FEFF}')).map_err(|_| BackupError::NotJson)?;
+    let mut root = json::parse_wrapped(text.trim_start_matches('\u{FEFF}')).map_err(|error| match error {
+        WrappedError::Syntax(_) => BackupError::NotJson,
+        // 正常的匯出檔遠低於這個數字。
+        WrappedError::TooManyValues => BackupError::WrongFormat,
+    })?;
     if root.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(BackupError::WrongFormat);
     }
@@ -127,11 +134,17 @@ pub fn parse(content: &[u8]) -> Result<Backup, BackupError> {
         return Err(BackupError::Groups(errors));
     }
 
+    // 檔名重複時用最後一個，和 Value::get 相同。
+    let contents: HashMap<String, &Value> = match root.get("icons") {
+        Some(Value::Object(members)) => {
+            members.iter().filter_map(|(name, content)| Some((folded(name.as_deref()?), content))).collect()
+        }
+        _ => HashMap::new(),
+    };
     let mut icons = Vec::new();
     for name in icon_names(&groups) {
         // 匯出時檔案就不見了的圖示不在裡面，和內容壞了的一樣略過：匯入後改用 App 的圖示。
-        let value = root.get("icons").and_then(|icons| icons.get(&name));
-        if let Some(content) = value.and_then(Value::as_str).and_then(decode) {
+        if let Some(content) = contents.get(&folded(&name)).and_then(|content| content.as_str()).and_then(decode) {
             icons.push((name, content));
         }
     }
@@ -404,6 +417,50 @@ mod tests {
             let others = icons(&format!(r#"{{"a.png":{broken},"d.png":"AQI="}}"#));
             assert_eq!(others, Ok(vec![("d.png".to_string(), vec![1, 2])]), "{broken}");
         }
+    }
+
+    /// 在別的執行緒檢查，太慢時測試才不會一直等下去。
+    fn parse_in_time(content: String) -> Result<Backup, BackupError> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(parse(content.as_bytes())));
+        receiver.recv_timeout(std::time::Duration::from_secs(5)).expect("5 秒內要檢查完")
+    }
+
+    fn many(count: usize, each: impl Fn(usize) -> String) -> String {
+        (0..count).map(each).collect::<Vec<_>>().join(",")
+    }
+
+    #[test]
+    fn object_with_very_many_properties_is_checked_in_time() {
+        let members = many(200_000, |i| format!(r#""p{i}":0"#));
+        let backup = parse_in_time(file(&format!(r#"{{"groups":[],{members}}}"#), "")).unwrap();
+        let Value::Object(members) = &backup.groups else { panic!() };
+        assert_eq!((members.len(), members[200_000].0.as_deref()), (200_001, Some("p199999")));
+    }
+
+    #[test]
+    fn very_many_duplicate_properties_are_listed_in_time() {
+        let members = many(50_000, |i| format!(r#""p{i}":0,"P{i}":0"#));
+        let Err(BackupError::Groups(errors)) = parse_in_time(file(&format!(r#"{{"groups":[],{members}}}"#), "")) else { panic!() };
+        assert_eq!(errors.len(), 50_000);
+        assert_eq!(errors[49_999], "groups.json 裡的「P49999」重複了，請先刪掉一個。");
+    }
+
+    #[test]
+    fn very_many_groups_and_icons_are_checked_in_time() {
+        let groups = many(50_000, |i| format!(r#"{{"id":"g{i}","icon":"i{i}.png","items":[]}}"#));
+        let icons = many(50_000, |i| format!(r#""I{i}.png":"AQI=""#));
+        let backup = parse_in_time(file(&format!(r#"{{"groups":[{groups}]}}"#), &format!(r#","icons":{{{icons}}}"#))).unwrap();
+        assert_eq!((backup.summary.len(), backup.icons.len()), (50_000, 50_000));
+        assert_eq!(backup.icons[49_999], ("i49999.png".to_string(), vec![1, 2]));
+    }
+
+    #[test]
+    fn a_million_values_are_allowed_but_not_one_more() {
+        // 最外層、format、version、groups 與它的清單、x 本身，一共 6 個。
+        let with = |count: usize| parse(file(r#"{"groups":[]}"#, &format!(r#","x":[{}]"#, many(count, |_| "0".into()))).as_bytes());
+        assert_eq!(with(999_994).map(|backup| backup.groups), Ok(json(r#"{"groups":[]}"#)));
+        assert_eq!(with(999_995), Err(BackupError::WrongFormat));
     }
 
     #[test]

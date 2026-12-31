@@ -1,6 +1,7 @@
 //! 讀寫使用者的設定檔。失敗時原本的檔案不變。
 
-use std::io::{self, ErrorKind};
+use std::fs::File;
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -69,21 +70,32 @@ fn temp_for(path: &Path) -> PathBuf {
 }
 
 /// 先寫同資料夾的暫存檔再取代，寫到一半失敗也不會留下半個檔案。只試一次。
+/// 取代之前內容已經進了磁碟，之後斷電也不會變成空的或壞掉的檔案。
 pub fn write(path: &Path, content: &[u8]) -> io::Result<()> {
-    write_with(path, content, true)
+    write_with(path, content, true, File::sync_all)
+}
+
+/// 和 write 相同，但是不等內容進磁碟，所以快得多。只給弄丟了可以重做的檔案用。
+pub fn write_replaceable(path: &Path, content: &[u8]) -> io::Result<()> {
+    write_with(path, content, true, |_| Ok(()))
 }
 
 /// 和 write 相同，但是檔案已經存在時算失敗。
 pub fn write_new(path: &Path, content: &[u8]) -> io::Result<()> {
-    write_with(path, content, false)
+    write_with(path, content, false, File::sync_all)
 }
 
-fn write_with(path: &Path, content: &[u8], overwrite: bool) -> io::Result<()> {
+fn write_with(path: &Path, content: &[u8], overwrite: bool, sync: impl FnOnce(&File) -> io::Result<()>) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
     let temp = temp_for(path);
-    let result = std::fs::write(&temp, content).and_then(|_| {
+    // 檔案要先關掉才能改名或刪除。
+    let written = File::create(&temp).and_then(|mut file| {
+        file.write_all(content)?;
+        sync(&file)
+    });
+    let result = written.and_then(|_| {
         if !overwrite && path.exists() {
             return Err(ErrorKind::AlreadyExists.into());
         }
@@ -129,6 +141,51 @@ mod tests {
         drop(lock);
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
         assert_eq!(files(&temp), ["x.json"]);
+    }
+
+    #[test]
+    fn content_is_synced_before_the_old_file_is_replaced() {
+        let temp = TempFolder::new();
+        let path = temp.file("x.json");
+        for (overwrite, old) in [(false, None), (true, Some(b"old".to_vec()))] {
+            if let Some(old) = &old {
+                std::fs::write(&path, old).unwrap();
+            }
+            let mut seen = None;
+            write_with(&path, b"new", overwrite, |_| {
+                seen = Some((std::fs::read(temp_for(&path)).unwrap(), read_or_none(&path).unwrap()));
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(seen, Some((b"new".to_vec(), old)));
+            assert_eq!(std::fs::read(&path).unwrap(), b"new");
+            assert_eq!(files(&temp), ["x.json"]);
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[test]
+    fn failed_sync_keeps_the_old_file_and_leaves_no_temp_file() {
+        let temp = TempFolder::new();
+        let path = temp.file("x.json");
+        let fail = |overwrite| write_with(&path, b"new", overwrite, |_| Err(io::Error::from_raw_os_error(1117)));
+        assert_eq!(fail(false).unwrap_err().raw_os_error(), Some(1117));
+        assert_eq!(files(&temp), [""; 0]);
+
+        std::fs::write(&path, b"old").unwrap();
+        assert_eq!(fail(true).unwrap_err().raw_os_error(), Some(1117));
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert_eq!(files(&temp), ["x.json"]);
+    }
+
+    #[test]
+    fn replaceable_files_are_replaced_the_same_way() {
+        let temp = TempFolder::new();
+        let path = temp.file("a/x.ico");
+        write_replaceable(&path, b"1").unwrap();
+        write_replaceable(&path, b"2").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"2");
+        assert_eq!(std::fs::read_dir(temp.file("a")).unwrap().count(), 1);
     }
 
     #[test]

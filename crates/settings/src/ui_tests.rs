@@ -425,6 +425,18 @@ fn name_stops_at_forty_characters(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn forty_emoji_stay_after_leaving_the_name(cx: &mut TestAppContext) {
+    let forty = "😀".repeat(40);
+    for typed in [40, 41] {
+        let mut ui = Ui::new(cx, Some(GROUPS));
+        ui.type_group_name(&"😀".repeat(typed));
+        ui.click(("group", 0usize));
+        assert_eq!((ui.shown_group_name(), ui.notice()), (forty.clone(), None), "{typed}");
+        assert_eq!(ui.saved()[0].name, forty, "{typed}");
+    }
+}
+
+#[gpui_kit::test]
 fn long_name_from_the_file_goes_back_when_it_is_still_too_long(cx: &mut TestAppContext) {
     let long = "長".repeat(50);
     let mut ui = Ui::new(cx, Some(&GROUPS.replace("開發", &long)));

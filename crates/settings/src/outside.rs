@@ -90,6 +90,11 @@ pub struct Outside {
 
 impl Outside {
     pub fn real(files: &Files, shell: Worker) -> Self {
+        Self::with_apps(files, shell, app_catalog::list)
+    }
+
+    /// list 是列出 App 的方法。_shell 是取圖示的執行緒，這裡的事都不排在它上面。
+    fn with_apps(files: &Files, _shell: Worker, list: fn() -> io::Result<Vec<Item>>) -> Self {
         let (for_open, for_send, for_start) = (files.clone(), files.clone(), files.clone());
         let key_hook = KeyHook::default();
         Self {
@@ -117,17 +122,13 @@ impl Outside {
                 let exe = for_send.exe.clone();
                 in_sta_thread(cx, move || update_look::send_to_resident(&request, &exe))
             }),
+            // 取圖示可能卡在離線的網路位置，所以不排在它後面。
             list_apps: Rc::new(move |cx| {
-                let apps = shell.run(app_catalog::list);
-                cx.background_spawn(async move {
-                    match apps.await {
-                        Ok(Ok(apps)) => apps,
-                        Ok(Err(error)) => {
-                            error_log::write(error);
-                            Vec::new()
-                        }
-                        Err(_) => Vec::new(),
-                    }
+                in_sta_thread(cx, move || {
+                    list().unwrap_or_else(|error| {
+                        error_log::write(error);
+                        Vec::new()
+                    })
                 })
             }),
             start_background: Rc::new(move || {
@@ -255,5 +256,34 @@ fn show_dialog(what: Choose, owner: Option<isize>) -> windows_core::Result<Vec<P
                 Ok(PathBuf::from(take_text(path).unwrap_or_default()))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+    use crate::testing::Bench;
+
+    #[gpui_kit::test]
+    fn apps_are_listed_while_the_icon_thread_is_stuck(cx: &mut TestAppContext) {
+        let mut bench = Bench::new(cx, None);
+        let shell = Worker::start("卡住的圖示");
+        let (release, stuck) = std::sync::mpsc::channel::<()>();
+        let _icon = shell.run(move || stuck.recv());
+        let outside = Outside::with_apps(&bench.files, shell, || Ok(vec![Item::app("甲", "a")]));
+
+        let found = Rc::new(RefCell::new(None));
+        let listed = found.clone();
+        bench.cx.update(|cx| {
+            let apps = (outside.list_apps)(cx);
+            cx.spawn(async move |_| *listed.borrow_mut() = Some(apps.await)).detach();
+        });
+        bench.until("App 清單", |_| found.borrow().is_some());
+        assert_eq!(found.take(), Some(vec![Item::app("甲", "a")]));
+        drop(release);
     }
 }

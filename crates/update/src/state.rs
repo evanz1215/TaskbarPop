@@ -160,7 +160,7 @@ impl State {
             if let Some(folder) = path.parent() {
                 std::fs::create_dir_all(folder)?;
             }
-            safe_file::write(path, content.as_bytes())
+            safe_file::write_replaceable(path, content.as_bytes())
         };
         if waits { safe_file::retry_while_busy(write) } else { write() }
     }

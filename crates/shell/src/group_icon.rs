@@ -43,7 +43,7 @@ fn write_sizes(path: &Path, render: impl Fn(usize) -> Bitmap) -> io::Result<()> 
     }
     file.extend(images.concat());
     file.extend(MARK);
-    safe_file::write(path, &file)
+    safe_file::write_replaceable(path, &file)
 }
 
 pub fn render(icons: &[Bitmap], size: usize) -> Bitmap {
