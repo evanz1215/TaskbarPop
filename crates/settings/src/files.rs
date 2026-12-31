@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use taskbarpop_core::paths;
 use taskbarpop_shell::update_files::UpdateFiles;
-use taskbarpop_shell::{folders, shortcuts};
+use taskbarpop_shell::shortcuts::{self, Places};
+use taskbarpop_shell::folders;
 use taskbarpop_update::service;
 
 #[derive(Clone, Debug)]
@@ -36,5 +37,15 @@ impl Files {
             update_state: service::can_update().then(|| UpdateFiles::for_current_user().state()),
             hotkeys: paths::hotkeys_file(),
         })
+    }
+
+    /// 重建群組的捷徑時要用的位置。
+    pub fn places(&self) -> Places {
+        Places {
+            exe: self.exe.clone(),
+            shortcuts: self.shortcuts.clone(),
+            icons: self.icons.clone(),
+            start_menu: self.start_menu.clone(),
+        }
     }
 }

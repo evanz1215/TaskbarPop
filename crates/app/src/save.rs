@@ -10,8 +10,7 @@ use taskbarpop_core::settings::{self, Change, Style};
 use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{dropped, paths, safe_file};
 use taskbarpop_shell::error_log;
-
-use crate::rebuild::Content;
+use taskbarpop_shell::shortcuts::ShortcutContent;
 
 /// 沒有存成時回傳要顯示的訊息。
 pub fn style(style: Style) -> Result<(), String> {
@@ -52,7 +51,7 @@ pub struct Saved {
     /// 要告訴使用者的話，例如有幾個放不下。
     pub message: Option<String>,
     /// 存檔之前所有群組的內容，決定要不要重建捷徑。
-    pub before: Content,
+    pub before: ShortcutContent,
 }
 
 /// 把檔案依序加到群組最後面。shown 是畫面上的內容，和檔案裡的不同就不寫。沒有存成時回傳要顯示的訊息。
@@ -111,7 +110,7 @@ fn change(
     match document.save_dragged(backup) {
         SaveResult::Saved | SaveResult::Unchanged => {
             let group = document.group(&shown.id).unwrap_or_else(|| shown.clone());
-            Ok(Saved { group, message, before: Content::of(groups.iter()) })
+            Ok(Saved { group, message, before: ShortcutContent::of(groups.iter()) })
         }
         SaveResult::Failed { reason, error } => {
             log(&error);
@@ -247,7 +246,7 @@ mod tests {
 
         let saved = reorder(&file, &shown, 0, 2, &mut backup, no_log).unwrap();
         assert_eq!((ids(&saved.group), &saved.message), (["1", "2", "0", "3", "4"].map(String::from).to_vec(), &None));
-        assert_eq!(saved.before, Content::of(GroupDocument::load(&temp.file("backups/groups-original.json")).groups().iter()));
+        assert_eq!(saved.before, ShortcutContent::of(GroupDocument::load(&temp.file("backups/groups-original.json")).groups().iter()));
         assert_eq!(GroupDocument::load(&file).group("dev"), Some(saved.group.clone()));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains(r#""mine""#) && text.contains("2.0") && text.matches("1.0").count() == 5, "{text}");
@@ -262,7 +261,7 @@ mod tests {
         let temp = TempFolder::new();
         let (file, shown) = file_with(&temp, 2);
         let (mut backup, original) = (DayBackup::default(), std::fs::read(&file).unwrap());
-        let before = Content::of(GroupDocument::load(&file).groups().iter());
+        let before = ShortcutContent::of(GroupDocument::load(&file).groups().iter());
         let saved = move_to(&file, &shown, 0, "other", &mut backup, no_log).unwrap();
         assert_eq!((&saved.group.items[..], &saved.message, &saved.before), (&shown.items[1..], &None, &before));
         let document = GroupDocument::load(&file);
@@ -318,5 +317,34 @@ mod tests {
         add(&file, &shown, &paths, &mut backup, no_log).unwrap();
         let backups = std::fs::read_dir(temp.file("backups")).unwrap().map(|file| std::fs::read(file.unwrap().path()).unwrap());
         assert!(backups.collect::<Vec<_>>().iter().all(|content| *content == original));
+    }
+
+    /// 從放開滑鼠到可以換成新順序的時間：重新載入、備份、寫檔加寫記號。量的是最慢的情形，每次都要留一份備份。
+    /// 會受電腦快慢影響，所以平常不跑：
+    /// cargo test -p taskbarpop-app dragging_is_saved_quickly -- --ignored --nocapture
+    #[test]
+    #[ignore = "量時間用"]
+    fn dragging_is_saved_quickly() {
+        let temp = TempFolder::new();
+        let file = temp.file("groups.json");
+        let items = |group: usize| {
+            let item = |i: usize| format!(r#"{{ "name": "App {i}", "path": "C:\\Program Files\\Vendor {group}\\app{i}.exe" }}"#);
+            (0..MAX_ITEMS).map(item).collect::<Vec<_>>().join(",")
+        };
+        let groups = (0..10).map(|i| format!(r#"{{ "id": "g{i}", "name": "群組 {i}", "items": [{}] }}"#, items(i)));
+        std::fs::write(&file, format!(r#"{{ "groups": [{}] }}"#, groups.collect::<Vec<_>>().join(","))).unwrap();
+        let mut shown = GroupDocument::load(&file).group("g0").unwrap();
+        let mut times: Vec<_> = (0..20)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                shown = reorder(&file, &shown, 0, MAX_ITEMS - 1, &mut DayBackup::default(), no_log).unwrap().group;
+                taskbarpop_shell::rebuild_lock::mark(&file).unwrap();
+                started.elapsed()
+            })
+            .collect();
+        times.sort();
+        let median = (times[9] + times[10]) / 2;
+        println!("拖曳存檔加記號 20 次：中位數 {median:?}，最快 {:?}，最慢 {:?}", times[0], times[19]);
+        assert!(median <= std::time::Duration::from_millis(50), "{median:?}");
     }
 }

@@ -19,6 +19,7 @@ use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{safe_file, suggestions};
 use taskbarpop_shell::error_log;
 use taskbarpop_shell::presence::Presence;
+use taskbarpop_shell::shortcuts::ShortcutContent;
 use taskbarpop_shell::taskbar::PinState;
 
 use crate::dropped_files::{self, to_item};
@@ -465,7 +466,8 @@ impl Session {
         self.start_watching(cx);
         self.read_hotkey_status(cx);
         self.load(cx);
-        self.built = Some(ShortcutContent::of(&self.groups));
+        self.built = Some(ShortcutContent::of(self.groups.iter()));
+        self.resume_shortcuts(cx);
         self.rename_settings_shortcut(false, cx);
     }
 
@@ -511,7 +513,7 @@ impl Session {
             self.update_shortcuts(cx);
             Created::Saved
         } else {
-            self.built = Some(ShortcutContent::of(&self.groups));
+            self.built = Some(ShortcutContent::of(self.groups.iter()));
             Created::AlreadyThere
         }
     }
@@ -1274,7 +1276,7 @@ impl Session {
     }
 
     fn update_shortcuts(&mut self, cx: &mut Context<Self>) {
-        if self.built.as_ref() == Some(&ShortcutContent::of(&self.groups)) {
+        if self.built.as_ref() == Some(&ShortcutContent::of(self.groups.iter())) {
             return;
         }
         let built = self.rebuild_shortcuts(None, cx);
@@ -1287,8 +1289,8 @@ impl Session {
 
     /// pin 是要釘選的群組，它的捷徑也會放進開始功能表。失敗時是 false，原因已經通知。
     fn rebuild_shortcuts(&mut self, pin: Option<&str>, cx: &mut Context<Self>) -> oneshot::Receiver<bool> {
-        let wanted = ShortcutContent::of(&self.groups);
-        let icons_changed = self.built.as_ref().is_none_or(|built| built.icons != wanted.icons);
+        let wanted = ShortcutContent::of(self.groups.iter());
+        let icons_changed = self.built.as_ref().is_none_or(|built| !built.has_same_icons(&wanted));
         self.built = Some(wanted);
         let updated = self.shortcuts.update(icons_changed, pin);
         let (sender, receiver) = oneshot::channel();
@@ -1306,6 +1308,23 @@ impl Session {
         })
         .detach();
         receiver
+    }
+
+    /// 上次沒有做完的捷徑在背景再做一次，失敗只寫進記錄檔。
+    fn resume_shortcuts(&mut self, cx: &mut Context<Self>) {
+        let Some(resumed) = self.shortcuts.resume() else { return };
+        cx.spawn(async move |this, cx| {
+            let result = resumed.await;
+            let _ = this.update(cx, |session, cx| {
+                if let Ok(Err(error)) = result {
+                    // 下次存檔再試一次。
+                    session.built = None;
+                    error_log::write(error);
+                }
+                session.check_pin(cx);
+            });
+        })
+        .detach();
     }
 
     fn shortcuts_failed(&mut self, error: &io::Error, cx: &mut Context<Self>) {
@@ -1344,24 +1363,4 @@ impl Session {
 fn place_of(now: &Group, item: &Item, index: usize) -> Option<usize> {
     let same = |i: &usize| now.items.get(*i).is_some_and(|now| now.target == item.target);
     std::iter::once(index).chain(0..now.items.len()).find(same)
-}
-
-/// 會影響捷徑與群組圖示的內容：群組名稱、前四個 App 與自訂的圖示。空群組的捷徑只會留著或刪掉，所以只看 id。
-#[derive(PartialEq)]
-struct ShortcutContent {
-    names: Vec<(String, String)>,
-    icons: Vec<(String, Option<String>, Vec<(Target, Option<String>)>)>,
-    empty: Vec<String>,
-}
-
-impl ShortcutContent {
-    fn of(groups: &[Group]) -> Self {
-        let used = || groups.iter().filter(|g| !g.items.is_empty());
-        let icons = |g: &Group| g.items.iter().take(4).map(|i| (i.target.clone(), i.icon.clone())).collect();
-        Self {
-            names: used().map(|g| (g.id.clone(), g.name.clone())).collect(),
-            icons: used().map(|g| (g.id.clone(), g.icon.clone(), icons(g))).collect(),
-            empty: groups.iter().filter(|g| g.items.is_empty()).map(|g| g.id.clone()).collect(),
-        }
-    }
 }

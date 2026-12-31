@@ -5,10 +5,11 @@ use std::io;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
-use taskbarpop_core::config::{Config, Group};
+use taskbarpop_core::config::{Config, Group, Target};
 use taskbarpop_core::json::same_text;
 use taskbarpop_core::language::Language;
 use taskbarpop_core::texts::Texts;
+use taskbarpop_core::safe_file::{self, Patience};
 use taskbarpop_core::{file_names, paths};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::StructuredStorage::*;
@@ -51,68 +52,49 @@ pub fn settings_app_id() -> String {
     format!("{}.Settings", paths::PROGRAM)
 }
 
-/// 已經放在資料夾裡的群組捷徑，用群組 id 找路徑。
+/// 這次寫好的群組捷徑，用群組 id 找路徑。
 pub type Written = HashMap<String, PathBuf>;
 
-/// 這次更新時哪些群組的捷徑不能覆寫或移除。
-#[derive(Clone, Copy)]
-pub struct Keep<'a> {
-    /// 還沒放 App 的群組：不產生捷徑，但是已經有的留著不動。
-    pub empty: &'a [Group],
-    /// 移除群組已不存在或已改名的舊捷徑；設定檔有錯時要是 false，少掉的群組可能只是打錯字。
-    pub remove_old: bool,
+/// 會影響捷徑與群組圖示的內容：群組名稱、前四個 App 與自訂的圖示；相同就不用重建。
+/// 空群組的捷徑只會留著或刪掉，所以只看 id。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShortcutContent {
+    /// id 與名稱。
+    names: Vec<(String, String)>,
+    icons: Vec<IconContent>,
+    empty: Vec<String>,
 }
 
-impl Keep<'_> {
-    fn keeps(&self, known: &HashSet<&str>, id: &str) -> bool {
-        if self.remove_old { self.empty.iter().any(|g| g.id == id) } else { !known.contains(id) }
-    }
+#[derive(Clone, Debug, PartialEq)]
+struct IconContent {
+    group: String,
+    own: Option<String>,
+    items: Vec<(Target, Option<String>)>,
 }
 
-/// 為每個群組產生圖示與捷徑。
-pub fn rebuild(groups: &[Group], keep: Keep, exe: &Path, folder: &Path, icons: &Path) -> io::Result<Written> {
-    std::fs::create_dir_all(folder)?;
-    let known: HashSet<&str> = groups.iter().map(|g| g.id.as_str()).collect();
-    let is_kept = |id: &str| keep.keeps(&known, id);
-    let mut written = Written::new();
-    for (group, name) in groups.iter().zip(file_names::for_groups(groups)) {
-        let icon = icons.join(format!("{}.ico", group.id));
-        if let Some(custom) = custom_icons::load(group.icon.as_deref(), custom_icons::SIDE) {
-            group_icon::write_custom(&icon, &custom)?;
-        } else {
-            let images: Vec<_> = group.items.iter().take(4).map(|i| shell_icon::load(i, group_icon::SOURCE_SIZE)).collect();
-            group_icon::write(&icon, &images)?;
+impl ShortcutContent {
+    /// groups 照檔案的順序，還沒放 App 的也可以在內。
+    pub fn of<'a>(groups: impl IntoIterator<Item = &'a Group>) -> Self {
+        let mut content = Self::default();
+        for group in groups {
+            if group.items.is_empty() {
+                content.empty.push(group.id.clone());
+                continue;
+            }
+            content.names.push((group.id.clone(), group.name.clone()));
+            let items = group.items.iter().take(4).map(|item| (item.target.clone(), item.icon.clone())).collect();
+            content.icons.push(IconContent { group: group.id.clone(), own: group.icon.clone(), items });
         }
-        let path = available_path(folder, &name, &group.id, &is_kept)?;
-        write(&path, &group.id, exe, &icon)?;
-        written.insert(group.id.clone(), path);
+        content
     }
-    if keep.remove_old {
-        remove_old(folder, &written, &is_kept)?;
-    }
-    Ok(written)
-}
 
-/// 更新開始功能表的群組捷徑，讓名稱與內容和 shortcuts（rebuild 的結果）裡的相同。
-/// 只處理已經在那裡的群組，以及 add 指定的群組。沒有捷徑剩下時連資料夾一起移除。
-pub fn update_start_menu(folder: &Path, shortcuts: &Written, keep: Keep, exe: &Path, icons: &Path, add: &[String]) -> io::Result<()> {
-    let known: HashSet<&str> = shortcuts.keys().map(String::as_str).collect();
-    let is_kept = |id: &str| keep.keeps(&known, id);
-    let mut wanted = group_ids(folder)?;
-    wanted.extend(add.iter().cloned());
-    let mut written = Written::new();
-    for id in wanted {
-        let Some(shortcut) = shortcuts.get(&id) else { continue };
-        std::fs::create_dir_all(folder)?;
-        let name = shortcut.file_stem().unwrap_or_default().to_string_lossy();
-        let path = available_path(folder, &name, &id, &is_kept)?;
-        write(&path, &id, exe, &icons.join(format!("{id}.ico")))?;
-        written.insert(id, path);
+    pub fn of_config(config: &Config) -> Self {
+        Self::of(config.groups.iter().chain(&config.empty_groups))
     }
-    if keep.remove_old {
-        remove_old(folder, &written, &is_kept)?;
+
+    pub fn has_same_icons(&self, other: &Self) -> bool {
+        self.icons == other.icons
     }
-    remove_if_empty(folder)
 }
 
 /// 群組捷徑的位置。start_menu 是 None 時不碰開始功能表。
@@ -124,15 +106,201 @@ pub struct Places {
     pub start_menu: Option<PathBuf>,
 }
 
-/// 照設定檔重建所有群組的捷徑與圖示，開始功能表裡已經有的也更新；不碰設定視窗的捷徑。
-pub fn rebuild_groups(config: &Config, places: &Places) -> io::Result<Written> {
+/// 照設定檔重建所有群組的捷徑與圖示，再讓開始功能表裡的名稱與內容和它們相同；不碰設定視窗的捷徑。
+/// 開始功能表只處理已經在那裡的群組，以及 add 回傳的；add 收到原本在那裡的群組與剛寫好的捷徑。
+/// 一個群組失敗時繼續做其他的，最後回第一個錯誤；有任何失敗時舊捷徑都留著，每個群組才至少有一個能用的。
+pub fn rebuild_groups(
+    config: &Config, places: &Places, patience: &Patience, add: impl FnOnce(&HashSet<String>, &Written) -> Vec<String>,
+) -> io::Result<Written> {
+    std::fs::create_dir_all(&places.shortcuts)?;
+    let mut batch = Batch { config, places, patience, error: None };
+    let names = config.groups.iter().zip(file_names::for_groups(&config.groups));
+    // 圖示沒有寫成的群組不寫捷徑，原有的也不動。
+    let drawn: Vec<(&Group, String)> = names.filter(|(group, _)| batch.draw(group)).collect();
+    let written = batch.write_all(&places.shortcuts, &drawn);
+    let mut folders = vec![(&places.shortcuts, &written)];
+    let in_start_menu = places.start_menu.as_ref().map(|folder| (folder, batch.write_start_menu(folder, &written, add)));
+    folders.extend(in_start_menu.as_ref().map(|(folder, written)| (*folder, written)));
     // 設定有錯時，少掉的群組可能只是打錯字，舊捷徑先留著。
-    let keep = Keep { empty: &config.empty_groups, remove_old: config.errors.is_empty() };
-    let written = rebuild(&config.groups, keep, &places.exe, &places.shortcuts, &places.icons)?;
-    if let Some(folder) = &places.start_menu {
-        update_start_menu(folder, &written, keep, &places.exe, &places.icons, &[])?;
+    if config.errors.is_empty() {
+        batch.remove_old(&folders);
     }
-    Ok(written)
+    if let Some(folder) = &places.start_menu {
+        remove_if_empty(folder)?;
+    }
+    batch.error.map_or(Ok(written), Err)
+}
+
+/// 一次重建。
+struct Batch<'a> {
+    config: &'a Config,
+    places: &'a Places,
+    patience: &'a Patience,
+    /// 第一個錯誤。
+    error: Option<io::Error>,
+}
+
+impl Batch<'_> {
+    /// 失敗時記下來，回傳 None。
+    fn check<T>(&mut self, result: io::Result<T>) -> Option<T> {
+        result.map_err(|error| self.error.get_or_insert(error)).ok()
+    }
+
+    fn icon(&self, group: &str) -> PathBuf {
+        self.places.icons.join(format!("{group}.ico"))
+    }
+
+    /// 產生群組的圖示，回傳有沒有成功。
+    fn draw(&mut self, group: &Group) -> bool {
+        let content = if let Some(custom) = custom_icons::load(group.icon.as_deref(), custom_icons::SIDE) {
+            group_icon::custom_content(&custom)
+        } else {
+            let images: Vec<_> = group.items.iter().take(4).map(|i| shell_icon::load(i, group_icon::SOURCE_SIZE)).collect();
+            group_icon::content(&images)
+        };
+        let icon = self.icon(&group.id);
+        let drawn = content.and_then(|content| self.patience.retry_while_busy(|| safe_file::write_replaceable(&icon, &content)));
+        self.check(drawn).is_some()
+    }
+
+    /// 在 folder 裡寫好每個群組的捷徑；wanted 是群組與不含副檔名的檔名。
+    fn write_all(&mut self, folder: &Path, wanted: &[(&Group, String)]) -> Written {
+        let mut written = Written::new();
+        // 沒有名稱可以用的，可能等別的群組寫好就讓出來了，所以最後再試一次。
+        let blocked: Vec<_> = wanted.iter().filter(|(group, name)| !self.write_one(folder, group, name, &mut written)).collect();
+        for (group, name) in blocked {
+            if !self.write_one(folder, group, name, &mut written) {
+                self.check::<()>(Err(already_taken(&folder.join(format!("{name}.lnk")))));
+            }
+        }
+        // 每一組都有新的捷徑了，暫時加上 id 的才換成正式的檔名。換了一個，另一個的名稱可能才讓出來。
+        let mut moved = true;
+        while moved && self.error.is_none() {
+            moved = false;
+            for (group, name) in wanted {
+                let now = written[&group.id].clone();
+                let better = self.place(folder, &group.id, name, &written).and_then(|place| {
+                    let Some(place) = place.filter(|place| !paths::same_path(place, &now)) else { return Ok(None) };
+                    self.patience.retry_while_busy(|| std::fs::rename(&now, &place))?;
+                    Ok(Some(place))
+                });
+                if let Some(place) = self.check(better).flatten() {
+                    written.insert(group.id.clone(), place);
+                    moved = true;
+                }
+            }
+        }
+        written
+    }
+
+    /// 沒有名稱可以用時回 false；其他的失敗已經記下來了。
+    fn write_one(&mut self, folder: &Path, group: &Group, name: &str, written: &mut Written) -> bool {
+        let place = self.place(folder, &group.id, name, written);
+        let Some(place) = self.check(place) else { return true };
+        let Some(path) = place else { return false };
+        let icon = self.icon(&group.id);
+        let saved = self.patience.retry_while_busy(|| write(&path, &group.id, &self.places.exe, &icon));
+        if self.check(saved).is_some() {
+            written.insert(group.id.clone(), path);
+        }
+        true
+    }
+
+    /// 群組的捷徑現在可以放在哪裡：正式的檔名，不行時用加上 id 的，都不行時是 None。
+    /// 設定捷徑的名稱不管哪種語言都要讓出來。檔案被占用而看不出是誰的時算失敗，不改用另一個檔名。
+    fn place(&self, folder: &Path, group: &str, name: &str, written: &Written) -> io::Result<Option<PathBuf>> {
+        for candidate in [name.to_string(), format!("{name} ({group})")] {
+            if settings_names().any(|taken| same_text(&taken, &candidate)) {
+                continue;
+            }
+            let path = folder.join(format!("{candidate}.lnk"));
+            let can_use = match self.owner(&path)? {
+                Owner::Nobody => true,
+                Owner::Group(owner) => owner == group || self.can_replace(&owner, &path, written),
+                Owner::Other => false,
+            };
+            if can_use {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
+    }
+
+    /// 可不可以蓋掉 owner 在 path 的捷徑。仍然存在的群組要先在別的檔名寫好新的，才不會一個都沒有。
+    fn can_replace(&self, owner: &str, path: &Path, written: &Written) -> bool {
+        if self.config.groups.iter().any(|group| group.id == owner) {
+            written.get(owner).is_some_and(|new| !paths::same_path(new, path))
+        } else {
+            self.is_gone(owner)
+        }
+    }
+
+    /// 群組已經刪掉了。還沒放 App 的不算；設定檔有錯時不能確定，也不算。
+    fn is_gone(&self, group: &str) -> bool {
+        let known = self.config.groups.iter().chain(&self.config.empty_groups).any(|known| known.id == group);
+        !known && self.config.errors.is_empty()
+    }
+
+    fn owner(&self, path: &Path) -> io::Result<Owner> {
+        self.patience.retry_while_busy(|| if path.exists() { owner_of(read(path)) } else { Ok(Owner::Nobody) })
+    }
+
+    fn write_start_menu(
+        &mut self, folder: &Path, shortcuts: &Written, add: impl FnOnce(&HashSet<String>, &Written) -> Vec<String>,
+    ) -> Written {
+        let mut before = HashSet::new();
+        let files = links(folder);
+        for path in self.check(files).unwrap_or_default() {
+            let owner = self.owner(&path);
+            if let Some(Owner::Group(id)) = self.check(owner) {
+                before.insert(id);
+            }
+        }
+        let added = add(&before, shortcuts);
+        let wanted: Vec<(&Group, String)> = self
+            .config
+            .groups
+            .iter()
+            .filter(|group| before.contains(&group.id) || added.contains(&group.id))
+            .filter_map(|group| Some((group, shortcuts.get(&group.id)?.file_stem()?.to_string_lossy().into_owned())))
+            .collect();
+        if wanted.is_empty() || self.check(std::fs::create_dir_all(folder)).is_none() {
+            return Written::new();
+        }
+        self.write_all(folder, &wanted)
+    }
+
+    /// 移除群組已不存在或已改名的舊捷徑。全部看過、沒有任何失敗才開始刪。
+    fn remove_old(&mut self, folders: &[(&PathBuf, &Written)]) {
+        let mut old = Vec::new();
+        for (folder, written) in folders {
+            if self.error.is_some() {
+                return;
+            }
+            let found = self.old_links(folder, written);
+            old.extend(self.check(found).unwrap_or_default());
+        }
+        if self.error.is_some() {
+            return;
+        }
+        for path in old {
+            let removed = self.patience.retry_while_busy(|| std::fs::remove_file(&path));
+            self.check(removed);
+        }
+    }
+
+    fn old_links(&self, folder: &Path, written: &Written) -> io::Result<Vec<PathBuf>> {
+        let mut old = Vec::new();
+        for path in links(folder)? {
+            if let Owner::Group(id) = self.owner(&path)? {
+                let is_old = written.get(&id).map_or_else(|| self.is_gone(&id), |new| !paths::same_path(new, &path));
+                if is_old {
+                    old.push(path);
+                }
+            }
+        }
+        Ok(old)
+    }
 }
 
 /// 把一個群組的捷徑從開始功能表移除，別的檔案不動。
@@ -214,7 +382,7 @@ pub fn write_settings(folder: &Path, exe: &Path) -> io::Result<PathBuf> {
 }
 
 /// 設定捷徑的檔名不是目前的語言時改名，回傳有沒有改。沒有找到其他語言名稱的就什麼都不做：使用者可能自己刪掉了。
-/// 群組占用新名稱時要先呼叫 rebuild 把名稱讓出來。
+/// 群組占用新名稱時要先重建群組的捷徑，把名稱讓出來。
 pub fn rename_settings(folder: &Path, exe: &Path) -> io::Result<bool> {
     let found = !other_settings(folder, &Texts::current().settings_title()).is_empty();
     if found {
@@ -292,20 +460,6 @@ pub fn read(path: &Path) -> io::Result<Shortcut> {
     read().map_err(to_io)
 }
 
-// 同名的檔案若是使用者自己放的，或屬於還沒放 App 的群組，就不能蓋掉；設定捷徑的名稱不管哪種語言也都要讓出來。改用加上 id 的檔名。
-fn available_path(folder: &Path, name: &str, group: &str, is_kept: &dyn Fn(&str) -> bool) -> io::Result<PathBuf> {
-    for candidate in [name.to_string(), format!("{name} ({group})")] {
-        if settings_names().any(|taken| same_text(&taken, &candidate)) {
-            continue;
-        }
-        let path = folder.join(format!("{candidate}.lnk"));
-        if !path.exists() || own_group_id(&path).is_some_and(|owner| !is_kept(&owner)) {
-            return Ok(path);
-        }
-    }
-    Err(already_taken(&folder.join(format!("{name}.lnk"))))
-}
-
 fn already_taken(path: &Path) -> io::Error {
     io::Error::other(Texts::current().shortcut_name_taken(&path.to_string_lossy()))
 }
@@ -330,17 +484,6 @@ fn own_groups(folder: &Path) -> io::Result<Vec<(PathBuf, String)>> {
     Ok(links(folder)?.into_iter().filter_map(|path| own_group_id(&path).map(|id| (path, id))).collect())
 }
 
-/// 移除群組已不存在或已改名的舊捷徑。
-fn remove_old(folder: &Path, written: &Written, is_kept: &dyn Fn(&str) -> bool) -> io::Result<()> {
-    for (path, id) in own_groups(folder)? {
-        let current = written.get(&id).is_some_and(|new| paths::same_path(new, &path));
-        if !is_kept(&id) && !current {
-            std::fs::remove_file(path)?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn remove_if_empty(folder: &Path) -> io::Result<()> {
     if std::fs::read_dir(folder).is_ok_and(|mut files| files.next().is_none()) {
         // 可能正被檔案總管開著。留下空資料夾沒有影響，下次更新時再刪。
@@ -351,7 +494,7 @@ pub(crate) fn remove_if_empty(folder: &Path) -> io::Result<()> {
 
 /// 是 TaskbarPop 產生的群組捷徑時傳回群組 id。
 fn own_group_id(path: &Path) -> Option<String> {
-    own_arguments(path)?.strip_prefix(GROUP_ARGUMENT).map(|id| id.trim().to_string())
+    group_in(&own_arguments(path)?)
 }
 
 /// 群組捷徑與使用者自己的檔案都不算，不能覆寫或移除。
@@ -361,11 +504,36 @@ fn is_settings(path: &Path) -> bool {
 
 /// 捷徑指向 TaskbarPop.exe 時傳回它的參數。讀不懂的檔案一律當成別人的，保留不動。
 fn own_arguments(path: &Path) -> Option<String> {
-    let shortcut = read(path).ok()?;
+    arguments_if_own(read(path).ok()?)
+}
+
+fn arguments_if_own(shortcut: Shortcut) -> Option<String> {
     let name = Path::new(&shortcut.target).file_name()?.to_string_lossy().into_owned();
     same_text(&name, EXE_NAME).then_some(shortcut.arguments)
 }
 
+fn group_in(arguments: &str) -> Option<String> {
+    arguments.strip_prefix(GROUP_ARGUMENT).map(|id| id.trim().to_string())
+}
+
+/// 一個檔名現在是誰的。
+#[derive(Debug, PartialEq)]
+enum Owner {
+    Nobody,
+    Group(String),
+    /// 設定捷徑、使用者自己的檔案，或是讀不懂的。
+    Other,
+}
+
+/// 只有被占用（共用違規、鎖定違規）算錯誤，等一下可能就讀得到。
+/// 一直沒有讀取權限的檔案當成別人的，才不會讓每次重建都失敗。
+fn owner_of(shortcut: io::Result<Shortcut>) -> io::Result<Owner> {
+    match shortcut {
+        Err(error) if matches!(error.raw_os_error(), Some(32 | 33)) => Err(error),
+        Err(_) => Ok(Owner::Other),
+        Ok(shortcut) => Ok(arguments_if_own(shortcut).and_then(|arguments| group_in(&arguments)).map_or(Owner::Other, Owner::Group)),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -397,16 +565,22 @@ mod tests {
         fn at(&self, name: &str) -> PathBuf {
             self.shortcuts().join(name)
         }
+        /// remove_old 是 false 時，當成設定檔有錯。
+        fn rebuild_in(&self, start_menu: Option<PathBuf>, groups: &[Group], empty: &[Group], add: &[&str], remove_old: bool) -> Written {
+            let errors = if remove_old { Vec::new() } else { vec!["寫錯了".to_string()] };
+            let config = Config { groups: groups.to_vec(), empty_groups: empty.to_vec(), errors, ..Default::default() };
+            let places = Places { exe: self.exe(), shortcuts: self.shortcuts(), icons: self.icons(), start_menu };
+            let add = |_: &HashSet<String>, _: &Written| add.iter().map(|id| id.to_string()).collect();
+            rebuild_groups(&config, &places, &Patience::new(std::time::Duration::ZERO), add).unwrap()
+        }
         fn rebuild_with(&self, groups: &[Group], empty: &[Group], remove_old: bool) -> Written {
-            rebuild(groups, Keep { empty, remove_old }, &self.exe(), &self.shortcuts(), &self.icons()).unwrap()
+            self.rebuild_in(None, groups, empty, &[], remove_old)
         }
         fn rebuild(&self, groups: &[Group]) -> Written {
             self.rebuild_with(groups, &[], true)
         }
         fn update_start(&self, groups: &[Group], empty: &[Group], add: &[&str], remove_old: bool) {
-            let written = self.rebuild_with(groups, empty, remove_old);
-            let add: Vec<String> = add.iter().map(|id| id.to_string()).collect();
-            update_start_menu(&self.start(), &written, Keep { empty, remove_old }, &self.exe(), &self.icons(), &add).unwrap();
+            self.rebuild_in(Some(self.start()), groups, empty, add, remove_old);
         }
     }
 
@@ -644,6 +818,248 @@ mod tests {
             assert_eq!(pixel(Some(&own), None, 200), 0xFFFF0000);
             assert_eq!(pixel(Some("gone.png"), Some(&own), 76), 0xFFFF0000);
             assert_eq!(pixel(None, Some(&own), 200), 0xFF2C2C2C);
+        });
+    }
+
+    /// 照 groups.json 整批重建，開始功能表裡每一組都有。
+    struct Whole(Place);
+
+    impl Whole {
+        /// 先照 old 做好一次，再把群組換成 new、留下記號，圖示換成看得出有沒有重做的內容。
+        fn new(old: &[(&str, &str)], new: &[(&str, &str)]) -> Self {
+            let whole = Self(Place::new());
+            whole.set(old);
+            for (id, name) in old {
+                std::fs::create_dir_all(whole.0.start()).unwrap();
+                write(&whole.0.start().join(format!("{name}.lnk")), id, &whole.0.exe(), Path::new("")).unwrap();
+            }
+            whole.run().unwrap();
+            whole.set(new);
+            old.iter().for_each(|(id, _)| std::fs::write(whole.icon(id), "舊的").unwrap());
+            std::fs::write(whole.pending(), "還沒做完").unwrap();
+            whole
+        }
+        fn set(&self, groups: &[(&str, &str)]) {
+            let groups: Vec<Group> = groups.iter().map(|(id, name)| group(id, name)).collect();
+            std::fs::write(self.0.0.file("groups.json"), taskbarpop_core::suggestions::file_content(&groups)).unwrap();
+        }
+        fn icon(&self, id: &str) -> PathBuf {
+            self.0.icons().join(format!("{id}.ico"))
+        }
+        fn pending(&self) -> PathBuf {
+            self.0.0.file("shortcuts.pending")
+        }
+        fn run(&self) -> io::Result<()> {
+            let places =
+                Places { exe: self.0.exe(), shortcuts: self.0.shortcuts(), icons: self.0.icons(), start_menu: Some(self.0.start()) };
+            crate::rebuild_lock::run(&self.0.0.file("groups.json"), |turn| {
+                rebuild_groups(turn.config, &places, turn.patience, |_, _| Vec::new()).map(drop)
+            })
+        }
+        /// 每個捷徑的檔名與它的群組，照檔名排序；讀不到的群組是空的。
+        fn links(&self, folder: &Path) -> Vec<(String, String)> {
+            let name = |path: &Path| path.file_stem().unwrap().to_str().unwrap().to_string();
+            let mut found: Vec<_> =
+                links(folder).unwrap().iter().map(|path| (name(path), own_group_id(path).unwrap_or_default())).collect();
+            found.sort();
+            found
+        }
+        #[track_caller]
+        fn assert_links(&self, expected: &[(&str, &str)]) {
+            let mut expected: Vec<_> = expected.iter().map(|(name, id)| (name.to_string(), id.to_string())).collect();
+            expected.sort();
+            for folder in [self.0.shortcuts(), self.0.start()] {
+                assert_eq!(self.links(&folder), expected, "{}", folder.display());
+            }
+        }
+        fn is_drawn(&self, id: &str) -> bool {
+            std::fs::read(self.icon(id)).unwrap().starts_with(&[0, 0, 1, 0, 8, 0])
+        }
+        /// 整批成功，而且記號不見了。
+        #[track_caller]
+        fn assert_done(&self) {
+            self.run().unwrap();
+            assert!(!self.pending().exists());
+        }
+        /// 沒有成功，記號還在；原因是檔案被占用。
+        #[track_caller]
+        fn assert_busy(&self) {
+            let code = self.run().unwrap_err().raw_os_error();
+            assert!(matches!(code, Some(5 | 32 | 33)), "{code:?}");
+            assert_eq!(std::fs::read_to_string(self.pending()).unwrap(), "還沒做完");
+        }
+    }
+
+    const NOTHING: u32 = 0;
+    const READING: u32 = 1;
+
+    /// 開著的時候別人只能做 share 允許的事，都不能刪也不能取代。
+    fn hold(path: &Path, share: u32) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(share).open(path).unwrap()
+    }
+
+    fn release_soon(file: std::fs::File) {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(file);
+        });
+    }
+
+    #[test]
+    fn shortcut_in_use_gives_the_windows_error_code() {
+        in_sta(|| {
+            let place = Place::new();
+            let path = place.at("開發.lnk");
+            write(&path, "dev", &place.exe(), Path::new("")).unwrap();
+            for share in [NOTHING, READING] {
+                let _held = hold(&path, share);
+                let code = write(&path, "dev", &place.exe(), Path::new("")).unwrap_err().raw_os_error();
+                assert_eq!(code, Some(32), "{share}");
+            }
+            let _held = hold(&path, NOTHING);
+            assert_eq!(read(&path).unwrap_err().raw_os_error(), Some(32));
+        });
+    }
+
+    #[test]
+    fn only_a_file_in_use_counts_as_a_failure_to_read() {
+        let failed = |code| owner_of(Err(io::Error::from_raw_os_error(code))).map_err(|error| error.raw_os_error());
+        assert_eq!([32, 33].map(failed), [Err(Some(32)), Err(Some(33))]);
+        // 沒有權限、已經不在，以及內容不是捷徑。
+        assert_eq!([5, 2, windows::Win32::Foundation::E_FAIL.0].map(failed), [Ok(Owner::Other), Ok(Owner::Other), Ok(Owner::Other)]);
+        let shortcut = |target: &str, arguments: &str| {
+            owner_of(Ok(Shortcut { target: target.into(), arguments: arguments.into(), ..Default::default() })).unwrap()
+        };
+        assert_eq!(shortcut(r"D:\x\TaskbarPop.exe", "--group dev"), Owner::Group("dev".into()));
+        assert_eq!(shortcut(r"D:\x\TaskbarPop.exe", "--settings"), Owner::Other);
+        assert_eq!(shortcut(r"D:\x\other.exe", "--group dev"), Owner::Other);
+    }
+
+    #[test]
+    fn busy_icon_stops_only_its_own_group() {
+        in_sta(|| {
+            let whole = Whole::new(&[("a", "甲"), ("b", "乙"), ("c", "丙")], &[("a", "甲二"), ("b", "乙二"), ("c", "丙二")]);
+            let held = hold(&whole.icon("a"), NOTHING);
+            whole.assert_busy();
+            whole.assert_links(&[("甲", "a"), ("乙", "b"), ("乙二", "b"), ("丙", "c"), ("丙二", "c")]);
+            assert_eq!(["b", "c"].map(|id| whole.is_drawn(id)), [true, true]);
+            release_soon(held);
+            whole.assert_done();
+            whole.assert_links(&[("甲二", "a"), ("乙二", "b"), ("丙二", "c")]);
+            assert!(whole.is_drawn("a"));
+        });
+    }
+
+    #[test]
+    fn waiting_for_many_busy_files_is_limited_in_total() {
+        in_sta(|| {
+            let ids = ["a", "b", "c", "d", "e", "f"];
+            let groups = ids.map(|id| (id, id));
+            let whole = Whole::new(&groups, &groups);
+            for count in [3, 6] {
+                let _held = ids[..count].iter().map(|id| hold(&whole.icon(id), NOTHING)).collect::<Vec<_>>();
+                let started = std::time::Instant::now();
+                whole.assert_busy();
+                let time = started.elapsed();
+                assert!((2500..5000).contains(&time.as_millis()), "{count} 個：{time:?}");
+            }
+        });
+    }
+
+    /// 每個群組至少有一個指向自己的捷徑。
+    #[track_caller]
+    fn assert_all_have_one(whole: &Whole) {
+        for folder in [whole.0.shortcuts(), whole.0.start()] {
+            let found = whole.links(&folder);
+            assert!(["dev", "chat"].iter().all(|id| found.iter().any(|(_, owner)| owner == id)), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn group_never_loses_its_shortcut_to_another_that_takes_its_name() {
+        in_sta(|| {
+            let old = [("dev", "開發"), ("chat", "通訊")];
+            for dev_first in [true, false] {
+                let (mut before, mut after) = (old, [("dev", "寫程式"), ("chat", "開發")]);
+                if !dev_first {
+                    before.reverse();
+                    after.reverse();
+                }
+                let whole = Whole::new(&before, &after);
+                let held = hold(&whole.icon("dev"), NOTHING);
+                whole.assert_busy();
+                assert_all_have_one(&whole);
+                drop(held);
+                whole.assert_done();
+                whole.assert_links(&[("寫程式", "dev"), ("開發", "chat")]);
+            }
+
+            let swapped = [("dev", "通訊"), ("chat", "開發")];
+            for share in [NOTHING, READING] {
+                let whole = Whole::new(&old, &swapped);
+                let held = [whole.0.shortcuts(), whole.0.start()].map(|folder| hold(&folder.join("通訊.lnk"), share));
+                whole.assert_busy();
+                drop(held);
+                assert_all_have_one(&whole);
+                whole.assert_done();
+                whole.assert_links(&[("通訊", "dev"), ("開發", "chat")]);
+            }
+
+            // 沒有占用時一次就好。
+            let whole = Whole::new(&old, &swapped);
+            whole.assert_done();
+            whole.assert_links(&[("通訊", "dev"), ("開發", "chat")]);
+        });
+    }
+
+    #[test]
+    fn swapped_names_work_even_when_the_name_with_the_id_is_taken() {
+        in_sta(|| {
+            let whole = Whole::new(&[("dev", "開發"), ("chat", "通訊")], &[("dev", "通訊"), ("chat", "開發")]);
+            for folder in [whole.0.shortcuts(), whole.0.start()] {
+                std::fs::write(folder.join("通訊 (dev).lnk"), "mine").unwrap();
+            }
+            whole.assert_done();
+            whole.assert_links(&[("通訊", "dev"), ("開發", "chat"), ("通訊 (dev)", "")]);
+            assert_eq!(std::fs::read(whole.0.at("通訊 (dev).lnk")).unwrap(), b"mine");
+        });
+    }
+
+    #[test]
+    fn busy_shortcut_is_not_replaced_by_one_with_another_name() {
+        in_sta(|| {
+            for share in [NOTHING, READING] {
+                let groups = [("dev", "開發")];
+                let whole = Whole::new(&groups, &groups);
+                let path = whole.0.at("開發.lnk");
+                let before = std::fs::read(&path).unwrap();
+                let held = hold(&path, share);
+                whole.assert_busy();
+                drop(held);
+                assert!(std::fs::read(&path).unwrap() == before, "{share}");
+                whole.assert_links(&[("開發", "dev")]);
+
+                release_soon(hold(&path, share));
+                whole.assert_done();
+                whole.assert_links(&[("開發", "dev")]);
+            }
+        });
+    }
+
+    #[test]
+    fn old_shortcut_that_cannot_be_deleted_is_tried_again() {
+        in_sta(|| {
+            for share in [NOTHING, READING] {
+                let whole = Whole::new(&[("dev", "開發"), ("gone", "刪掉的")], &[("dev", "寫程式")]);
+                let held = hold(&whole.0.at("開發.lnk"), share);
+                whole.assert_busy();
+                drop(held);
+                assert_eq!(read(&whole.0.at("寫程式.lnk")).unwrap().arguments, "--group dev");
+                assert!(whole.0.at("開發.lnk").exists());
+                whole.assert_done();
+                whole.assert_links(&[("寫程式", "dev")]);
+            }
         });
     }
 }

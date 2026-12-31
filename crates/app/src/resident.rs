@@ -184,6 +184,7 @@ pub fn run(names: &InstanceNames, first: Option<Request>) -> std::io::Result<()>
     };
     // 不管為什麼啟動都先讀設定檔：快捷鍵要註冊，狀態檔要重寫。設定有錯時先記著，等使用者點了群組才顯示。
     resident.refresh();
+    resident.rebuilder.resume();
     match first {
         Some(request) => resident.request(request),
         None => resident.prepare(),

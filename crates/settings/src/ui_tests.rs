@@ -2878,6 +2878,27 @@ fn window_stays_open_when_it_cannot_save_unless_it_must_exit(cx: &mut TestAppCon
     assert!(ui.act(|_, cx| view.update(cx, |view, cx| view.close(true, cx))));
 }
 
+#[gpui_kit::test]
+fn closing_before_the_shortcuts_are_done_is_logged_and_they_are_made_next_time(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    let (files, pending) = (ui.bench.files.clone(), ui.bench.home.0.file("shortcuts.pending"));
+    let held = taskbarpop_shell::rebuild_lock::Held::wait(&files.groups, Duration::from_secs(5)).unwrap();
+    let (session, view) = (ui.see(|view, _| view.session.clone()), ui.view.clone());
+    ui.act(|_, cx| session.update(cx, |session, cx| session.rename_group("改名", cx)));
+    assert!(ui.act(|_, cx| view.update(cx, |view, cx| view.close(false, cx))));
+    assert!(pending.exists());
+    assert_eq!(ui.bench.error_log().matches("\n\n").count(), 1, "{}", ui.bench.error_log());
+    // 真的程式這時已經結束；這裡的執行緒還在等，讓它等到逾時才放開。
+    ui.bench.built(&session);
+    drop(held);
+    assert!(pending.exists() && names_in(&files.shortcuts).is_empty());
+
+    let again = ui.bench.open();
+    ui.bench.built(&again);
+    assert!(names_in(&files.shortcuts).contains(&"改名.lnk".to_string()), "{:?}", names_in(&files.shortcuts));
+    assert!(files.icons.join("dev.ico").exists() && !pending.exists());
+}
+
 /* ---------- 匯出與匯入 ---------- */
 
 const IMPORTED: &str = r#"{"groups":[{"id":"dev","name":"匯入的","items":[{"name":"X","path":"D:\\x\\x.exe","admin":true},{"appId":"y"}]},{"id":"new","items":[]}]}"#;

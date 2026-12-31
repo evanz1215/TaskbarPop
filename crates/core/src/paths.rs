@@ -40,6 +40,10 @@ pub fn is_default_home() -> bool {
 pub fn groups_file() -> PathBuf {
     home().join("groups.json")
 }
+/// 群組存好了、捷徑還沒重建完的記號，和 groups.json 放在一起；讀寫在 shell 的 rebuild_lock。
+pub fn pending_file(groups: &Path) -> PathBuf {
+    groups.with_file_name("shortcuts.pending")
+}
 pub fn settings_file() -> PathBuf {
     home().join("settings.json")
 }

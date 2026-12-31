@@ -304,7 +304,9 @@ impl SettingsWindow {
             error_log::write("結束前沒有存成");
         }
         self.close_hotkey_box(cx);
-        self.session.read(cx).wait_for_shortcuts();
+        if !self.session.read(cx).wait_for_shortcuts() {
+            error_log::write("結束前捷徑沒有做完，下次啟動時會再做");
+        }
         self.stop_watching(cx);
         true
     }

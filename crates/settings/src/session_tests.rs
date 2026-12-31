@@ -494,6 +494,57 @@ fn shortcuts_that_cannot_be_updated_are_explained_and_tried_again(cx: &mut TestA
     assert_eq!(test.shortcuts(), ["工作.lnk", "通訊.lnk"]);
 }
 
+/// 上次沒有做完時留下的記號。
+fn pending(bench: &Bench) -> std::path::PathBuf {
+    bench.home.0.file("shortcuts.pending")
+}
+
+#[gpui_kit::test]
+fn unfinished_shortcuts_are_made_again_when_the_window_opens(cx: &mut TestAppContext) {
+    // 沒有記號時不重建。
+    let test = Test::new(cx, Some(TWO_GROUPS));
+    assert!(test.shortcuts().is_empty() && names_in(&test.bench.files.icons).is_empty());
+    drop(test);
+
+    let mut test = Test::with(cx, Some(TWO_GROUPS), |bench| std::fs::write(pending(bench), "上次的").unwrap());
+    test.built();
+    assert_eq!(test.shortcuts(), ["通訊.lnk", "開發.lnk"]);
+    assert_eq!(names_in(&test.bench.files.icons), ["chat.ico", "dev.ico"]);
+    assert!(!pending(&test.bench).exists());
+    assert_eq!((test.bench.texts(), test.bench.error_log().as_str()), (vec![], ""));
+}
+
+#[gpui_kit::test]
+fn unfinished_shortcuts_that_fail_again_are_only_logged(cx: &mut TestAppContext) {
+    let mut held = None;
+    let mut test = Test::with(cx, Some(TWO_GROUPS), |bench| {
+        std::fs::write(pending(bench), "上次的").unwrap();
+        std::fs::create_dir_all(&bench.files.icons).unwrap();
+        held = Some(hold(&bench.files.icons.join("dev.ico")));
+    });
+    test.built();
+    assert_eq!(test.shortcuts(), ["通訊.lnk"]);
+    assert!(pending(&test.bench).exists() && !test.bench.error_log().is_empty());
+    assert_eq!(test.bench.texts(), [""; 0]);
+    // 下次存檔時再試，就算這次改的不影響捷徑。
+    drop(held);
+    test.act(|s, cx| s.rename_item(1, "只改名稱", cx));
+    test.save();
+    assert_eq!(test.shortcuts(), ["通訊.lnk", "開發.lnk"]);
+    assert!(!pending(&test.bench).exists());
+}
+
+#[gpui_kit::test]
+fn change_is_saved_and_shown_when_the_mark_cannot_be_written(cx: &mut TestAppContext) {
+    let mut test = Test::new(cx, Some(TWO_GROUPS));
+    std::fs::create_dir(pending(&test.bench)).unwrap();
+    test.rename("工作");
+    test.save();
+    assert_eq!((test.on_disk()[0].name.as_str(), test.shortcuts()), ("工作", vec!["工作.lnk".to_string(), "通訊.lnk".into()]));
+    assert_eq!(test.bench.texts(), [""; 0]);
+    assert_eq!(test.bench.error_log().matches("\n\n").count(), 1, "{}", test.bench.error_log());
+}
+
 #[gpui_kit::test]
 fn creating_never_overwrites(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx, None);

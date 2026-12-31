@@ -1,5 +1,6 @@
 //! 讀寫使用者的設定檔。失敗時原本的檔案不變。
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -48,17 +49,39 @@ pub fn read_or_none(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 /// 做一次讀寫；檔案正被別的程式使用時稍後整個重做，超過約 1 秒才回最後一次的錯誤。其他錯誤立刻回傳。
 /// attempt 每次都要重讀檔案再決定寫什麼，才不會蓋掉等待期間別人寫的內容。
-pub fn retry_while_busy<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub fn retry_while_busy<T>(attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry_for(RETRY_LIMIT, attempt).0
+}
+
+/// 另外回傳等了多久。limit 是 0 時只試一次。
+fn retry_for<T>(limit: Duration, mut attempt: impl FnMut() -> io::Result<T>) -> (io::Result<T>, Duration) {
     // 從第一次失敗開始算，電腦再忙也至少會再試一次。
     let mut since: Option<Instant> = None;
     loop {
         match attempt() {
-            Err(error) if is_in_use(&error) && since.is_none_or(|at| at.elapsed() < RETRY_LIMIT) => {
+            Err(error) if is_in_use(&error) && !limit.is_zero() && since.is_none_or(|at| at.elapsed() < limit) => {
                 since.get_or_insert_with(Instant::now);
                 std::thread::sleep(RETRY_INTERVAL);
             }
-            result => return result,
+            result => return (result, since.map_or(Duration::ZERO, |at| at.elapsed())),
         }
+    }
+}
+
+/// 一批檔案合計可以等多久；用完之後每個檔案只試一次。
+pub struct Patience(Cell<Duration>);
+
+impl Patience {
+    pub fn new(total: Duration) -> Self {
+        Self(Cell::new(total))
+    }
+
+    /// 和 safe_file::retry_while_busy 相同，但是等的時間從合計裡扣。
+    pub fn retry_while_busy<T>(&self, attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+        let left = self.0.get();
+        let (result, waited) = retry_for(left.min(RETRY_LIMIT), attempt);
+        self.0.set(left.saturating_sub(waited));
+        result
     }
 }
 
@@ -203,6 +226,24 @@ mod tests {
             Err(io::Error::from_raw_os_error(112))
         });
         assert_eq!((tries, error.unwrap_err().raw_os_error()), (1, Some(112)));
+    }
+
+    #[test]
+    fn files_share_the_time_to_wait_and_then_get_one_try_each() {
+        let patience = Patience::new(Duration::from_millis(100));
+        let busy = |code| {
+            let mut tries = 0;
+            let result = patience.retry_while_busy(|| -> io::Result<()> {
+                tries += 1;
+                Err(io::Error::from_raw_os_error(code))
+            });
+            assert_eq!(result.unwrap_err().raw_os_error(), Some(code));
+            tries
+        };
+        assert_eq!(busy(112), 1, "不是被占用就不等，也不扣時間");
+        assert!(busy(32) > 1);
+        assert_eq!((busy(32), busy(5)), (1, 1));
+        assert_eq!(patience.retry_while_busy(|| Ok(7)).unwrap(), 7);
     }
 
     #[test]

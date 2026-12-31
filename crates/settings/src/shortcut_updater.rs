@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use futures::channel::oneshot::Receiver;
 use taskbarpop_core::config::{self, Config};
-use taskbarpop_shell::shortcuts::{self, Keep, Written};
-use taskbarpop_shell::{app_catalog, custom_icons, rebuild_lock};
+use taskbarpop_shell::shortcuts::{self, Written};
+use taskbarpop_shell::{app_catalog, custom_icons, error_log, rebuild_lock};
 
 use crate::files::Files;
 use crate::worker::Worker;
@@ -68,6 +68,19 @@ impl ShortcutUpdater {
     /// 照 groups.json 重建，所以要先存檔。輪到這裡做時才讀檔：等待時常駐程式可能又改過了。
     /// pin 是要釘選的群組，它的捷徑會放進開始功能表。
     pub fn update(&self, icons_changed: bool, pin: Option<&str>) -> Receiver<io::Result<()>> {
+        // 沒有記號只是中途關閉時不會補做，所以照常重建。
+        if let Err(error) = rebuild_lock::mark(&self.files.groups) {
+            error_log::write(error);
+        }
+        self.queue(icons_changed, pin)
+    }
+
+    /// 上次沒有做完時再做一次；沒有就什麼都不做。
+    pub fn resume(&self) -> Option<Receiver<io::Result<()>>> {
+        rebuild_lock::is_pending(&self.files.groups).then(|| self.queue(true, None))
+    }
+
+    fn queue(&self, icons_changed: bool, pin: Option<&str>) -> Receiver<io::Result<()>> {
         // 連續改名時，還沒開始做的那一次直接換成最新的。
         {
             let mut next = lock(&self.next);
@@ -145,34 +158,30 @@ impl ShortcutUpdater {
 impl Background {
     fn rebuild(&mut self, files: &Files, work: &Work) -> io::Result<()> {
         self.placed.retain(|id| !work.pins.contains(id));
-        rebuild_lock::run(&files.groups, |config| {
-            // 存檔之後別處可能改壞了，這時少掉的群組不算刪除。
-            let keep = Keep { empty: &config.empty_groups, remove_old: config.errors.is_empty() };
-            let written = shortcuts::rebuild(&config.groups, keep, &files.exe, &files.shortcuts, &files.icons)?;
-            match &files.start_menu {
-                Some(folder) => self.update_start_menu(folder, files, work, config, &written, keep),
-                None => Ok(()),
-            }
-        })?;
-        if work.icons_changed {
+        let (places, mut drawn) = (files.places(), false);
+        let written = rebuild_lock::run(&files.groups, |turn| {
+            drawn = true;
+            shortcuts::rebuild_groups(turn.config, &places, turn.patience, |before, written| {
+                self.to_add(turn.config, before, written, &work.pins)
+            })
+        });
+        // 有一組失敗時，其他的圖示仍然換過了。
+        if work.icons_changed && drawn {
             app_catalog::refresh_icons();
         }
+        let written = written?;
+        self.removed.retain(|id| !written.contains_key(id));
         Ok(())
     }
 
-    fn update_start_menu(
-        &mut self, folder: &Path, files: &Files, work: &Work, config: &Config, written: &Written, keep: Keep,
-    ) -> io::Result<()> {
-        let before = shortcuts::group_ids(folder)?;
-        // 因為群組刪除而移除的先記著，復原群組時才補得回來。
+    /// 除了原本就在開始功能表的 before，還要放進去的群組。
+    fn to_add(&mut self, config: &Config, before: &HashSet<String>, written: &Written, pins: &[String]) -> Vec<String> {
+        // 因為群組刪除而移除的先記著，復原群組時才補得回來。存檔之後別處可能改壞了，這時少掉的群組不算刪除。
         let exists = |id: &String| config.groups.iter().chain(&config.empty_groups).any(|g| g.id == *id);
-        self.removed.extend(before.iter().filter(|id| keep.remove_old && !exists(id)).cloned());
+        self.removed.extend(before.iter().filter(|id| config.errors.is_empty() && !exists(id)).cloned());
         // 先記下來，中途失敗時才知道要收回哪些。
-        self.placed.extend(work.pins.iter().filter(|id| written.contains_key(*id) && !before.contains(*id)).cloned());
-        let add: Vec<String> = work.pins.iter().chain(&self.removed).cloned().collect();
-        shortcuts::update_start_menu(folder, written, keep, &files.exe, &files.icons, &add)?;
-        self.removed.retain(|id| !written.contains_key(id));
-        Ok(())
+        self.placed.extend(pins.iter().filter(|id| written.contains_key(*id) && !before.contains(*id)).cloned());
+        pins.iter().chain(&self.removed).cloned().collect()
     }
 }
 
