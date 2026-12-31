@@ -19,7 +19,13 @@ use crate::lookup::Plan;
 /// 叫醒主迴圈。
 pub const WAKE: u32 = WM_APP;
 
-pub type Icons = Vec<(Item, Arc<Icon>)>;
+/// 載入好的圖示。
+#[derive(Default)]
+pub struct Icons {
+    pub loaded: Vec<(Item, Arc<Icon>)>,
+    /// 其中取不到、先用通用圖示代替的。
+    pub failed: Vec<Item>,
+}
 
 /// 要展開的群組。
 #[derive(Clone, Debug)]
@@ -46,7 +52,7 @@ pub enum Event {
     Located { opening: Opening, anchor: Anchor, icons: Icons },
     Searched { number: u64, plan: Plan, search: Search },
     Prepared { icons: Icons, plan: Plan, search: Option<Search> },
-    /// 換了內容的視窗用的圖示載入好了；這時可能又換過內容，所以不帶視窗編號。
+    /// 換了內容的視窗用的圖示，或重試成功的圖示載入好了；這時可能又換過內容，所以不帶視窗編號。
     IconsLoaded(Icons),
     Launched(Option<String>),
     MessageClosed { text: String, then: Then },

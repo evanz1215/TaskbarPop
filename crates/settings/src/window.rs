@@ -334,6 +334,7 @@ impl SettingsWindow {
         match event {
             Event::Noticed(notice) => self.show_notice(notice.clone(), cx),
             Event::SettingsWritten => self.look.update(cx, |look, cx| look.reload(cx)),
+            Event::Returned(targets) => self.icons.update(cx, |icons, cx| icons.forget(targets, cx)),
             // 檔案在別處改過後，面板的群組可能不在了；設定檔有錯時也不能復原。
             Event::Changed => {
                 let session = session.read(cx);

@@ -1157,6 +1157,11 @@ fn missing_items_are_marked_once_the_check_comes_back(cx: &mut TestAppContext) {
     presence.answer(1, &[]);
     test.bench.cx.run_until_parked();
     assert_eq!(marks(&mut test), [false, false, false]);
+    // 只有原本找不到的 a 要重新載入圖示，一次。
+    let returned = |test: &Test| -> Vec<Vec<Target>> {
+        test.bench.events.borrow().iter().filter_map(|e| if let Event::Returned(targets) = e { Some(targets.clone()) } else { None }).collect()
+    };
+    assert_eq!(returned(&test), [vec![a.clone()]]);
 
     // 群組檔案在別處改過後，照新的內容重新檢查。
     test.write(&PIN_GROUPS.replace("b.exe", "c.exe"));
@@ -1169,6 +1174,7 @@ fn missing_items_are_marked_once_the_check_comes_back(cx: &mut TestAppContext) {
     presence.answer(2, std::slice::from_ref(&a));
     test.bench.cx.run_until_parked();
     assert_eq!(marks(&mut test), [false, true, false]);
+    assert_eq!(returned(&test).len(), 1);
 }
 
 #[gpui_kit::test]

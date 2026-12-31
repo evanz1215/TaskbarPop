@@ -98,6 +98,8 @@ pub enum Event {
     PinChanged,
     /// 找不到的項目變了；各列都還在，不必重畫。
     PresenceChanged,
+    /// 這些目標原本找不到，現在在了；圖示要重新載入。
+    Returned(Vec<Target>),
     /// 快捷鍵，或它能不能用、有沒有通知到常駐程式，變了；各列都還在，不必重畫。
     HotkeysChanged,
     /// 匯入或復原匯入剛寫了 settings.json，要重讀。
@@ -386,8 +388,17 @@ impl Session {
                 if session.closed || number != session.presence_checks {
                     return;
                 }
-                let missing: HashSet<Target> =
-                    targets.into_iter().zip(found).filter(|(_, found)| *found == Presence::Missing).map(|(target, _)| target).collect();
+                let (mut missing, mut returned) = (HashSet::new(), Vec::new());
+                for (target, found) in targets.into_iter().zip(found) {
+                    match found {
+                        Presence::Missing => drop(missing.insert(target)),
+                        Presence::Present if session.missing.contains(&target) => returned.push(target),
+                        Presence::Present | Presence::Unchecked => {}
+                    }
+                }
+                if !returned.is_empty() {
+                    cx.emit(Event::Returned(returned));
+                }
                 if missing != session.missing {
                     session.missing = missing;
                     cx.emit(Event::PresenceChanged);

@@ -32,6 +32,7 @@ use windows_core::{GUID, HSTRING};
 
 use crate::diagnostics::{self, LogSummary, Screen, System};
 use crate::hotkey_recorder::{Input, Limits, Recorder, Report};
+use crate::icons::Icons;
 use crate::key_hook::Stop;
 use crate::name_box::NameBox;
 use crate::outside::{self, Choose, Open, Outside};
@@ -2039,6 +2040,54 @@ fn missing_items_are_marked_until_the_file_is_back(cx: &mut TestAppContext) {
     assert!(!ui.has(("missing", 0usize)) && !ui.has(("relocate", 0usize)) && !ui.has(("group-missing", 0usize)));
     assert_eq!(ui.find(("group", 0usize)).description(), Some("2 個 App"));
     assert_eq!(ui.notice(), None);
+}
+
+/// 項目回來後，圖示與能不能用系統管理員身分啟動都重新查一次；其他項目不重新載入。
+#[gpui_kit::test]
+fn item_that_is_back_gets_its_icon_again_only_once(cx: &mut TestAppContext) {
+    let (mut ui, a, _) = ui_with_real_files(cx);
+    let group = GroupDocument::load(&ui.bench.files.groups).groups()[0].clone();
+    let icons = ui.see(|view, _| view.icons.clone());
+    // 甲、乙各載入好過哪些圖；留著每一張，才能用是不是同一張來數載入幾次。
+    let loaded: Rc<RefCell<[Vec<Arc<RenderImage>>; 2]>> = Rc::default();
+    let record = {
+        let loaded = loaded.clone();
+        move |icons: Entity<Icons>, cx: &mut App| {
+            let pictures = icons.update(cx, |icons, cx| icons.pictures(&group, cx));
+            for (seen, picture) in loaded.borrow_mut().iter_mut().zip(&pictures[1..]) {
+                if let Some(picture) = picture.as_ref().filter(|picture| !seen.iter().any(|one| Arc::ptr_eq(one, picture))) {
+                    seen.push(picture.clone());
+                }
+            }
+        }
+    };
+    ui.bench.cx.update(|cx| {
+        record(icons.clone(), cx);
+        cx.observe(&icons, record).detach();
+    });
+    let times = || loaded.borrow().each_ref().map(Vec::len);
+    let shields = |ui: &mut Ui| [0usize, 1].map(|at| ui.has(("admin", at)));
+    wait_for(&mut ui, "原本的圖示", |ui| times() == [1, 1] && shields(ui) == [true, true]);
+
+    std::fs::remove_file(&a).unwrap();
+    ui.come_back();
+    assert!(ui.has(("missing", 0usize)));
+    assert_eq!((times(), shields(&mut ui)), ([1, 1], [true, true]));
+
+    // 換成同名的資料夾：在，但是不能用系統管理員身分啟動，看得出有沒有重新判斷。
+    std::fs::create_dir(&a).unwrap();
+    ui.come_back();
+    assert!(!ui.has(("missing", 0usize)));
+    wait_for(&mut ui, "甲重新載入的圖示", |_| times() == [2, 1]);
+    assert_eq!(shields(&mut ui), [false, true]);
+
+    // 一直都在，之後再檢查也不重新載入。
+    for _ in 0..3 {
+        ui.come_back();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    ui.settle();
+    assert_eq!((times(), shields(&mut ui)), ([2, 1], [false, true]));
 }
 
 #[gpui_kit::test]

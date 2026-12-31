@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -13,11 +14,13 @@ use taskbarpop_core::config::{Group, Item};
 use taskbarpop_core::gate::ToggleGate;
 use taskbarpop_core::layout::{Point, Rect};
 use taskbarpop_core::request::{InstanceNames, Request};
+use taskbarpop_core::settings::Settings;
 use taskbarpop_core::store::GroupStore;
 use taskbarpop_core::texts::Texts;
 use taskbarpop_core::{paths, settings};
 use taskbarpop_pop::fan::{Action, Command, Entry, Fan};
 use taskbarpop_pop::frame::{Anchor, Frame};
+use taskbarpop_pop::view::Icon;
 use taskbarpop_shell::com::{Sta, to_io};
 use taskbarpop_shell::environment::Refresher;
 use taskbarpop_shell::launcher::{self, Outcome as Launch};
@@ -427,7 +430,7 @@ impl Resident {
             }
             Event::Located { opening, anchor, icons } => {
                 self.busy -= 1;
-                self.lookup.icons.extend(icons);
+                self.lookup.remember(icons);
                 if opening.number == self.number && !self.exiting {
                     self.open(opening, anchor);
                 }
@@ -440,7 +443,7 @@ impl Resident {
                 }
             }
             Event::Prepared { icons, plan, search } => {
-                self.lookup.icons.extend(icons);
+                self.lookup.remember(icons);
                 if let Some(search) = search {
                     self.lookup.finish(plan, search);
                 }
@@ -451,8 +454,8 @@ impl Resident {
                 }
             }
             Event::IconsLoaded(icons) => {
-                show_icons(&mut self.fans, &icons);
-                self.lookup.icons.extend(icons);
+                show_icons(&mut self.fans, &icons.loaded);
+                self.lookup.remember(icons);
             }
             Event::Launched(message) => {
                 self.busy -= 1;
@@ -635,12 +638,13 @@ impl Resident {
     }
 
     fn open(&mut self, opening: Opening, anchor: Anchor) {
-        let settings = settings::load(&paths::settings_file());
+        let settings = load_settings(&paths::settings_file());
         let theme = appearance::theme(settings.theme);
         let group = opening.group;
         // 等待期間改過設定檔時，記住的圖示已經清掉了。
-        let icons = group.items.iter().map(|item| self.lookup.icons.get(item).cloned().unwrap_or_else(|| Arc::new(shell_icon::for_fan(item))));
-        let icons = icons.collect();
+        self.lookup.remember(icons_of(&self.lookup.missing_icons(group.items.iter())));
+        let icons = group.items.iter().map(|item| self.lookup.icons[item].clone()).collect();
+        let items = group.items.clone();
         let frame = Frame::compute(settings.layout, group.items.len(), &anchor);
         let mut fan = Fan::new(group, icons, settings, theme, frame, appearance::animates());
         if opening.by_hotkey {
@@ -653,9 +657,26 @@ impl Resident {
                 self.next_poll = Instant::now() + POLL_INTERVAL;
                 self.fans.push(fan);
                 self.use_found();
+                self.retry_icons(&items);
             }
             Err(error) => error_log::write(error),
         }
+    }
+
+    /// 之前取不到圖示的在背景再取一次，成功的才換上；仍然不行的等下次展開。
+    fn retry_icons(&mut self, items: &[Item]) {
+        let Some((failed, running)) = self.lookup.retry_icons(items) else { return };
+        let poster = self.poster.clone();
+        std::thread::spawn(move || {
+            let mut icons = load_icons(&failed, None);
+            icons.loaded.retain(|(item, _)| !icons.failed.contains(item));
+            icons.failed.clear();
+            // 先丟掉，收到結果之後馬上展開也能再重試。
+            drop(running);
+            if !icons.loaded.is_empty() {
+                poster.post(Event::IconsLoaded(icons));
+            }
+        });
     }
 
     /// 查詢視窗和建立視窗不一定哪個先完成，兩邊都好了才能標示開著的 App。
@@ -798,7 +819,10 @@ impl Resident {
             }
         };
         // 重讀設定檔時清掉了，這一組的還能用。
-        self.lookup.icons.extend(self.fans[i].fan.icons());
+        let old = &self.fans[i].fan;
+        for (before, (item, icon)) in old.group.items.iter().zip(old.icons()) {
+            self.lookup.keep(before, item, icon);
+        }
         if !matches!(changed, Changed::Added) && self.fans[i].is_foreground() {
             fan.open(self.poster.clone());
         } else {
@@ -1009,7 +1033,7 @@ fn is_showing(fan: &FanWindow, group: &str) -> bool {
 }
 
 /// 換上載入好的圖示；載入途中可能又換過內容，所以看視窗裡有沒有這些項目，不看編號。
-fn show_icons(fans: &mut [FanWindow], icons: &Icons) {
+fn show_icons(fans: &mut [FanWindow], icons: &[(Item, Arc<Icon>)]) {
     let has_any = |fan: &&mut FanWindow| fan.fan.group.items.iter().any(|item| icons.iter().any(|(of, _)| of == item));
     for fan in fans.iter_mut().filter(has_any) {
         fan.fan.set_icons(icons);
@@ -1029,23 +1053,40 @@ fn contains(area: Rect, point: Point) -> bool {
 
 fn load_icons(items: &[Item], stop: Option<&AtomicBool>) -> Icons {
     if items.is_empty() {
-        return Vec::new();
+        return Icons::default();
     }
     let _sta = Sta::enter();
-    let wanted = items.iter().take_while(|_| !stop.is_some_and(|stop| stop.load(Ordering::Relaxed)));
-    wanted.map(|item| (item.clone(), Arc::new(shell_icon::for_fan(item)))).collect()
+    icons_of(items.iter().take_while(|_| !stop.is_some_and(|stop| stop.load(Ordering::Relaxed))))
+}
+
+/// 要在 STA 執行緒呼叫。
+fn icons_of<'a>(items: impl IntoIterator<Item = &'a Item>) -> Icons {
+    let mut icons = Icons::default();
+    for item in items {
+        let found = shell_icon::for_fan(item);
+        if found.failed {
+            icons.failed.push(item.clone());
+        }
+        icons.loaded.push((item.clone(), Arc::new(found.icon)));
+    }
+    icons
+}
+
+/// 展開時用的設定；語言也一起套用，讀不到檔案時維持原本的語言。
+pub(crate) fn load_settings(path: &Path) -> Settings {
+    let Some(settings) = settings::try_load(path) else { return Settings::default() };
+    Texts::use_language(settings.language);
+    settings
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
-    use taskbarpop_core::settings::Settings;
     use taskbarpop_core::testing::TempFolder;
     use taskbarpop_pop::frame::Screen;
     use taskbarpop_pop::raster::Bitmap;
     use taskbarpop_pop::theme::Theme;
-    use taskbarpop_pop::view::Icon;
     use taskbarpop_shell::com::Ole;
 
     unsafe extern "system" fn plain_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -1088,7 +1129,7 @@ mod tests {
         let sorted = added.reordered(3, group(&["乙", "甲"]), 1, 0, poster()).unwrap();
         assert!(!Arc::ptr_eq(sorted.fan.icon(0), &loaded));
         let mut fans = [window(4, group(&["丙"]), vec![other.clone()]), sorted];
-        show_icons(&mut fans, &vec![(Item::app("乙", "乙"), loaded.clone())]);
+        show_icons(&mut fans, &[(Item::app("乙", "乙"), loaded.clone())]);
         assert!(Arc::ptr_eq(fans[1].fan.icon(0), &loaded), "乙要換上載入好的圖示");
         assert!(Arc::ptr_eq(fans[1].fan.icon(1), &first));
         assert!(Arc::ptr_eq(fans[0].fan.icon(0), &other));
@@ -1210,6 +1251,37 @@ mod tests {
         assert_eq!((resident.lookup.icons.len(), resident.lookup.plan(&items, false).unknown.len()), (1, 0));
         resident.request(Request::Refresh);
         assert_eq!((resident.lookup.icons.len(), resident.lookup.plan(&items, false).unknown), (0, items));
+    }
+
+    #[test]
+    fn icon_that_failed_is_retried_after_expanding_and_then_stays() {
+        let _ole = Ole::enter();
+        let temp = TempFolder::new();
+        let mut resident = resident(&temp);
+        let file = temp.file("後來才有.exe");
+        let missing = Item::path("一直沒有", temp.file("沒有.exe").to_str().unwrap());
+        let items = vec![Item::path("甲", file.to_str().unwrap()), missing.clone(), Item::path("網址", "https://example.com/")];
+        resident.lookup.remember(load_icons(&items, None));
+        let icons: Vec<_> = items.iter().map(|item| resident.lookup.icons[item].clone()).collect();
+        let generic = shell_icon::generic(shell_icon::SIZE_IN_FAN);
+        assert!(icons.iter().all(|icon| icon.image == generic));
+        let group = Group { id: "dev".into(), name: "開發".into(), items: items.clone(), icon: None };
+        resident.fans.push(window(1, group, icons.clone()));
+
+        std::fs::copy(std::env::current_exe().unwrap(), &file).unwrap();
+        resident.retry_icons(&items);
+        let event = resident.events.recv_timeout(Duration::from_secs(10)).expect("10 秒內要重試好");
+        let Event::IconsLoaded(loaded) = &event else { panic!("只會換圖示") };
+        assert_eq!(loaded.loaded.iter().map(|(item, _)| item).collect::<Vec<_>>(), [&items[0]], "只換成功的");
+        resident.event(event);
+        let fan = &resident.fans[0].fan;
+        assert!(fan.icon(0).image != generic, "換成真的圖示");
+        assert!(Arc::ptr_eq(fan.icon(0), &resident.lookup.icons[&items[0]]));
+        assert!(Arc::ptr_eq(fan.icon(1), &icons[1]) && Arc::ptr_eq(fan.icon(2), &icons[2]));
+
+        // 下次展開只剩一直沒有的那一個，網址不算。
+        let (again, _) = resident.lookup.retry_icons(&items).expect("還有一個要重試");
+        assert_eq!(again, [missing]);
     }
 
     /// 直接呼叫，不廣播；None 是空指標。

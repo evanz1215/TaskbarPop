@@ -45,18 +45,21 @@ pub fn to_image(bitmap: &Bitmap) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(image)]))
 }
 
+fn name_of(target: &Target) -> String {
+    match target {
+        Target::AppId(id) => id.to_lowercase(),
+        Target::Path(path) => format!("path:{}", path.to_lowercase()),
+    }
+}
+
 impl Icons {
     pub fn new(worker: Worker) -> Self {
         Self { worker, known: HashMap::new(), loads: 0, admin: HashMap::new() }
     }
 
     pub fn of(&mut self, item: &Item, cx: &mut Context<Self>) -> AppIcon {
-        let target = match &item.target {
-            Target::AppId(id) => id.to_lowercase(),
-            Target::Path(path) => format!("path:{}", path.to_lowercase()),
-        };
         let wanted = item.clone();
-        self.get((Some(target), item.icon.clone()), move || Some(shell_icon::load(&wanted, SIZE)), cx)
+        self.get((Some(name_of(&item.target)), item.icon.clone()), move || Some(shell_icon::load(&wanted, SIZE)), cx)
     }
 
     /// 群組的自訂圖示；沒有自訂或圖片不能用時一直是空的，要改顯示前四個 App。
@@ -68,6 +71,14 @@ impl Icons {
     /// 忘掉用到自訂圖示的，下次顯示時重新載入；圖示檔可能剛放回來。其他的留著，畫面才不會整個閃一下。
     pub fn forget_custom(&mut self, cx: &mut Context<Self>) {
         self.known.retain(|(_, custom), _| custom.is_none());
+        cx.notify();
+    }
+
+    /// 忘掉這些目標的圖示與能不能用系統管理員身分啟動，下次顯示時重新查；檔案可能剛放回來。其他的留著。
+    pub fn forget(&mut self, targets: &[Target], cx: &mut Context<Self>) {
+        let names: Vec<String> = targets.iter().map(name_of).collect();
+        self.known.retain(|(name, _), _| !name.as_ref().is_some_and(|name| names.contains(name)));
+        self.admin.retain(|target, _| !targets.contains(target));
         cx.notify();
     }
 
@@ -171,6 +182,7 @@ mod tests {
     use std::time::Duration;
 
     use gpui_kit::{AppContext, Entity, TestAppContext};
+    use taskbarpop_core::config::Item;
     use taskbarpop_pop::raster::Bitmap;
 
     use super::{Icons, Key};
@@ -189,6 +201,36 @@ mod tests {
     fn color(icons: &Entity<Icons>, key: &Key, cx: &TestAppContext) -> Option<u32> {
         let image = icons.read_with(cx, |icons, _| icons.known.get(key).and_then(|(_, icon)| icon.image.clone()))?;
         Some(u32::from_le_bytes(image.as_bytes(0).unwrap().try_into().unwrap()))
+    }
+
+    #[gpui_kit::test]
+    fn only_forgotten_targets_are_loaded_again_and_only_once(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let worker = Worker::start("測試的圖示");
+        let icons = cx.new(|_| Icons::new(worker.clone()));
+        let (back, other) = (Item::path("甲", r"D:\X\a.exe"), Item::path("乙", r"D:\X\b.exe"));
+        // 顯示兩次，回傳到目前為止載入過幾次。
+        let show = |cx: &mut TestAppContext| {
+            for _ in 0..2 {
+                icons.update(cx, |icons, cx| {
+                    for item in [&back, &other] {
+                        icons.of(item, cx);
+                        icons.can_run_as_admin(item, cx);
+                    }
+                });
+                assert!(worker.wait(Duration::from_secs(10)));
+                cx.run_until_parked();
+            }
+            icons.read_with(cx, |icons, _| icons.loads)
+        };
+        assert_eq!(show(cx), 2);
+        icons.update(cx, |icons, _| icons.admin.insert(back.target.clone(), false));
+        icons.update(cx, |icons, _| icons.admin.insert(other.target.clone(), false));
+        icons.update(cx, |icons, cx| icons.forget(std::slice::from_ref(&back.target), cx));
+        assert_eq!(show(cx), 3, "只有回來的那一個，而且只有一次");
+        // 重新查過，.exe 是 true；另一個沒有重查，維持放進去的 false。
+        let admin = icons.read_with(cx, |icons, _| [&back, &other].map(|item| icons.admin[&item.target]));
+        assert_eq!(admin, [true, false]);
     }
 
     #[gpui_kit::test]

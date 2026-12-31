@@ -265,8 +265,8 @@ impl View {
         self.pose_opening(spring::open_seconds(self.feel));
     }
 
-    /// 從現在的位置開始收，展開到一半也不會跳動。
-    pub fn begin_closing(&mut self) {
+    /// 從現在的位置與大小開始收，展開到一半或圖示正放大時也不會跳動。
+    pub fn begin_closing(&mut self, now: f64) {
         // 正在讓位的也從現在的位置收。
         for (pose, shift) in self.poses.iter_mut().zip(&mut self.shifts) {
             (pose.x, pose.y) = (pose.x + shift.x, pose.y + shift.y);
@@ -276,7 +276,7 @@ impl View {
         self.lifted = None;
         self.closing_from = self.poses.clone();
         self.plate_closing_from = self.plate_pose;
-        self.hover(None, 0.0);
+        self.hover(None, now);
         self.closing = true;
         self.zone = DropZone::Off;
         self.name.image = None;
@@ -949,7 +949,7 @@ pub(crate) mod tests {
             assert!((0..3).all(|i| view.center(i).distance(view.frame.icon) < 0.001));
             view.pose_opening(0.12);
             let halfway: Vec<Point> = (0..3).map(|i| view.center(i)).collect();
-            view.begin_closing();
+            view.begin_closing(9.0);
             view.pose_closing(0.0);
             assert!((0..3).all(|i| view.center(i).distance(halfway[i]) < 0.001));
             view.pose_closing(spring::CLOSE_SECONDS);
@@ -1022,7 +1022,7 @@ pub(crate) mod tests {
                     view.set_drop_zone(DropZone::Off);
                     assert!(draw(&mut view) == plain, "{when}");
                     view.set_drop_zone(DropZone::Over);
-                    view.begin_closing();
+                    view.begin_closing(9.0);
                     assert!(!view.set_drop_zone(DropZone::Ready));
                     assert!(draw(&mut view) == plain, "{when}");
                 }
@@ -1045,6 +1045,27 @@ pub(crate) mod tests {
         assert!(view.tags()[0].is_none());
         assert!(view.zooming(11.2) && !view.zooming(11.3));
         assert_eq!(view.sprites[0].zoom, 1.0);
+    }
+
+    #[test]
+    fn zoomed_icon_shrinks_smoothly_while_closing() {
+        for animate in [true, false] {
+            let mut view = create(Style::Circle, false);
+            view.animate = animate;
+            view.hover(Some(0), 10.0);
+            view.zooming(10.2);
+            assert_eq!(view.sprites[0].zoom, HOVER_ZOOM);
+            view.begin_closing(11.0);
+            assert!(view.tags()[0].is_none());
+            view.zooming(11.001);
+            let zoom = view.sprites[0].zoom;
+            if animate {
+                assert!(zoom > 1.11 && zoom < HOVER_ZOOM, "{zoom}");
+                assert!(view.zooming(11.0 + ZOOM_SECONDS + 0.001));
+            }
+            assert_eq!(view.sprites[0].zoom, 1.0, "{animate}");
+            assert!(!view.zooming(11.3));
+        }
     }
 
     const LONG_NAME: &str = "名稱很長的 App Visual Studio Code Insiders";
@@ -1279,7 +1300,7 @@ pub(crate) mod tests {
         view.sliding(1.05);
         let middle: Vec<Point> = (0..5).map(|i| view.center(i)).collect();
         assert_eq!(places(&view), [None; 5]);
-        view.begin_closing();
+        view.begin_closing(9.0);
         view.pose_closing(0.0);
         assert!((0..5).all(|i| view.center(i).distance(middle[i]) < 0.001));
         assert!(!view.sliding(9.0));
@@ -1434,7 +1455,7 @@ pub(crate) mod tests {
         view.hover(Some(1), 3.0);
         assert!(view.tags()[1].is_none() && !view.update_hint(4.0));
         view.hover(Some(0), 5.0);
-        view.begin_closing();
+        view.begin_closing(9.0);
         assert!(!view.update_hint(6.0));
         assert_eq!(view.tags(), [None, None]);
 
