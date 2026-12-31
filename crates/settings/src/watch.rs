@@ -1,7 +1,7 @@
 //! 檔案或登錄有動靜時在 UI 執行緒上通知，包含自己寫的；內容有沒有變由收到的人判斷。
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
@@ -44,31 +44,10 @@ pub fn running() -> usize {
 }
 
 impl Watch {
-    /// 資料夾不存在就沒有東西可以看，所以會建立它。
+    /// 資料夾不存在就沒有東西可以看，所以會建立它。回來之後的改動都會通知；回來之前的不一定，所以要在這之後才讀內容。
     pub fn file(path: &Path, cx: &App, changed: impl FnMut(&mut App) + 'static) -> io::Result<Self> {
-        let folder = path.parent().unwrap_or(path).to_path_buf();
-        std::fs::create_dir_all(&folder)?;
-        // 先開始看才回去，之後讀到的內容才不會漏掉中間的變動。
-        let filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
-        let changes = unsafe { FindFirstChangeNotificationW(&HSTRING::from(folder.as_os_str()), false, filter) }.map_err(to_io)?;
-        let changes = Changes(changes);
-        let path = path.to_path_buf();
-        Self::start(cx, changed, move |stop, notify| {
-            // 整個搬進執行緒，結束時才關閉。
-            let changes = changes;
-            let mut last = stamp(&path);
-            while signaled(stop, changes.0) {
-                // 同一個資料夾裡的其他檔案（例如下載中的安裝檔）一直在變，不能跟著一直重新等。
-                let now = stamp(&path);
-                if now != last || now.is_none() {
-                    last = now;
-                    let _ = notify.unbounded_send(SETTLE);
-                }
-                if let Err(error) = unsafe { FindNextChangeNotification(changes.0) } {
-                    return error_log::write(to_io(error));
-                }
-            }
-        })
+        let look = FileLook::new(path)?;
+        Self::start(cx, changed, move |stop, notify| look.follow(stop, notify))
     }
 
     /// HKEY_CURRENT_USER 底下的機碼。不存在時等它出現；看不了時只記錄。
@@ -120,6 +99,40 @@ impl Drop for Watch {
     }
 }
 
+/// 已經開始看的檔案。
+struct FileLook {
+    path: PathBuf,
+    changes: Changes,
+    last: Stamp,
+}
+
+impl FileLook {
+    fn new(path: &Path) -> io::Result<Self> {
+        let folder = path.parent().unwrap_or(path);
+        std::fs::create_dir_all(folder)?;
+        let filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
+        let changes = unsafe { FindFirstChangeNotificationW(&HSTRING::from(folder.as_os_str()), false, filter) }.map_err(to_io)?;
+        let changes = Changes(changes);
+        // 開始看之後才記，而且不能等執行緒跑起來：那時已經改過的會被當成原本的樣子。
+        // 開始看到記下之間的改動不會通知，但是呼叫的人之後才讀，讀到的已經是改過的內容。
+        Ok(Self { path: path.to_path_buf(), changes, last: stamp(path) })
+    }
+
+    fn follow(mut self, stop: &Handle, notify: &Notify) {
+        while signaled(stop, self.changes.0) {
+            // 同一個資料夾裡的其他檔案（例如下載中的安裝檔）一直在變，不能跟著一直重新等。
+            let now = stamp(&self.path);
+            if now != self.last || now.is_none() {
+                self.last = now;
+                let _ = notify.unbounded_send(SETTLE);
+            }
+            if let Err(error) = unsafe { FindNextChangeNotification(self.changes.0) } {
+                return error_log::write(to_io(error));
+            }
+        }
+    }
+}
+
 fn follow_key(path: &str, first: Registration, stop: &Handle, notify: &Notify) {
     let mut current = first;
     while signaled(stop, current.event.0) {
@@ -140,7 +153,9 @@ fn follow_key(path: &str, first: Registration, stop: &Handle, notify: &Notify) {
 }
 
 /// 檔案換過內容就會不同；檔案不在或暫時讀不到時是 None。
-fn stamp(path: &Path) -> Option<(SystemTime, SystemTime, u64)> {
+type Stamp = Option<(SystemTime, SystemTime, u64)>;
+
+fn stamp(path: &Path) -> Stamp {
     let file = std::fs::metadata(path).ok()?;
     Some((file.modified().ok()?, file.created().ok()?, file.len()))
 }
@@ -223,8 +238,10 @@ impl Registration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use futures::executor::block_on;
     use futures::channel::mpsc::UnboundedReceiver;
+    use taskbarpop_core::testing::TempFolder;
     use taskbarpop_shell::registry;
 
     struct TestKey(String);
@@ -253,6 +270,31 @@ mod tests {
         assert!(block_on(received.next()).is_some());
         std::thread::sleep(Duration::from_millis(50));
         while received.try_recv().is_ok() {}
+    }
+
+    #[test]
+    fn file_change_before_the_thread_starts_is_noticed() {
+        let temp = TempFolder::new();
+        let path = temp.file("groups.json");
+        std::fs::write(&path, "舊的").unwrap();
+        let look = FileLook::new(&path).unwrap();
+        // 執行緒啟動得慢：開始看之後、執行緒跑起來之前就改了。
+        std::fs::write(&path, "比較長的新內容").unwrap();
+        let stop = Arc::new(Handle(unsafe { CreateEventW(None, true, false, None) }.unwrap()));
+        let (signal, mut received) = unbounded();
+        let thread = std::thread::spawn({
+            let stop = stop.clone();
+            move || look.follow(&stop, &signal)
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut notified = received.try_recv().ok();
+        while notified.is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            notified = received.try_recv().ok();
+        }
+        unsafe { SetEvent(stop.0) }.unwrap();
+        thread.join().unwrap();
+        assert_eq!(notified, Some(SETTLE));
     }
 
     #[test]
