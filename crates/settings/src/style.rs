@@ -217,7 +217,7 @@ pub fn row(title: String, hint: Option<String>, control: impl IntoElement, cx: &
     let hint = hint.map(|hint| small_readable(SharedString::from(format!("hint-{title}")), hint, cx));
     let text = div().flex_1().min_w_0().child(div().id("title").test_support().child(title)).children(hint);
     let content = card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.));
-    content.child(text).child(div().flex_none().child(control)).id(id).test_support()
+    content.child(text).child(div().id("control").test_support().flex_none().child(control)).id(id).test_support()
 }
 
 /// 左邊有「開啟／關閉」文字的開關。

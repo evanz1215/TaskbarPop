@@ -699,7 +699,7 @@ impl SettingsWindow {
                     this.child(div().absolute().left_0().top(px(10.)).w(px(3.)).h(px(16.)).rounded(px(1.5)).bg(Colors::of(cx).accent))
                 })
                 .child(glyph(symbol))
-                .child(name)
+                .child(style::shown("name", name))
         });
         // 共幾項要寫在清單上，輔助工具不看每一項自己的。
         let list = div().id("pages").role(Role::ListBox).aria_label(texts.pages()).aria_size_of_set(PAGES.len());

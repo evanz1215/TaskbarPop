@@ -1,5 +1,6 @@
 //! 整個設定視窗：用沒有畫面的視窗按按鈕、打字，再看檔案與畫面。
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -11,8 +12,10 @@ use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestInput, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, MouseButton,
-    Pixels, PlatformInput, RenderImage, ScrollDelta, Task, TestAppContext, VisualTestContext, Window, point, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, DevicePixels, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, Font, FontId,
+    FontMetrics, FontRun, GlyphId, LineLayout, MouseButton, NoopTextSystem, Pixels, PlatformInput, PlatformTextSystem, RenderGlyphParams,
+    RenderImage, ScrollDelta, ShapedGlyph, SharedString, Size, Task, TestAppContext, TextRenderingMode, VisualTestContext, Window, point, px,
+    size,
 };
 use taskbarpop_core::backup_file;
 use taskbarpop_core::config::{Group, Item};
@@ -2772,6 +2775,291 @@ fn long_german_about_controls_are_reached_and_scrolled_into_view(cx: &mut TestAp
             assert!(holds(area, bounds), "{key} 到 {id}，但是 {bounds:?} 沒有捲進 {area:?}");
         }
     }
+}
+
+/* ---------- 九種語言的排版 ---------- */
+
+/// 一個字的寬度是字級的幾倍：全形字是整個字，其他的取比 Segoe UI 的平均寬一點的值。
+fn em(character: char) -> f32 {
+    // 韓文、中日文與全形標點。
+    if matches!(character, '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{D7FF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FF60}') { 1. } else { 0.6 }
+}
+
+/// 測試內建的假字型把每個字都當成半形，量不出中日韓文的換行；這個分開算，也不受電腦上有哪些字型影響。
+struct WideText;
+
+impl PlatformTextSystem for WideText {
+    fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> gpui_kit::Result<()> {
+        NoopTextSystem.add_fonts(fonts)
+    }
+
+    fn all_font_names(&self) -> Vec<String> {
+        NoopTextSystem.all_font_names()
+    }
+
+    fn font_id(&self, descriptor: &Font) -> gpui_kit::Result<FontId> {
+        NoopTextSystem.font_id(descriptor)
+    }
+
+    fn font_metrics(&self, font: FontId) -> FontMetrics {
+        NoopTextSystem.font_metrics(font)
+    }
+
+    fn typographic_bounds(&self, font: FontId, glyph: GlyphId) -> gpui_kit::Result<Bounds<f32>> {
+        NoopTextSystem.typographic_bounds(font, glyph)
+    }
+
+    fn advance(&self, font: FontId, glyph: GlyphId) -> gpui_kit::Result<Size<f32>> {
+        let units = self.font_metrics(font).units_per_em as f32;
+        Ok(size(char::from_u32(glyph.0).map_or(0., em) * units, 0.))
+    }
+
+    fn glyph_for_char(&self, _: FontId, character: char) -> Option<GlyphId> {
+        Some(GlyphId(character as u32))
+    }
+
+    fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> gpui_kit::Result<Bounds<DevicePixels>> {
+        NoopTextSystem.glyph_raster_bounds(params)
+    }
+
+    fn rasterize_glyph(&self, params: &RenderGlyphParams, bounds: Bounds<DevicePixels>) -> gpui_kit::Result<(Size<DevicePixels>, Vec<u8>)> {
+        NoopTextSystem.rasterize_glyph(params, bounds)
+    }
+
+    fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+        let mut line = NoopTextSystem.layout_line(text, font_size, runs);
+        let mut at = px(0.);
+        let glyphs: Vec<_> = text
+            .char_indices()
+            .map(|(index, character)| {
+                let glyph = ShapedGlyph { id: GlyphId(character as u32), position: point(at, px(0.)), index, is_emoji: false };
+                at += font_size * em(character);
+                glyph
+            })
+            .collect();
+        if let Some(run) = line.runs.first_mut() {
+            run.glyphs = glyphs.into_iter().collect();
+        }
+        line.width = at;
+        line
+    }
+
+    fn recommended_rendering_mode(&self, font: FontId, font_size: Pixels) -> TextRenderingMode {
+        NoopTextSystem.recommended_rendering_mode(font, font_size)
+    }
+}
+
+/// 最長的一個單字有多寬；中日文的字與字之間都可以換行。
+fn longest_word(text: &str, font_size: f32) -> f32 {
+    let words = text.split(|c: char| c.is_whitespace() || c == '-' || em(c) == 1.);
+    words.map(|word| word.chars().map(em).sum::<f32>() * font_size).fold(0., f32::max)
+}
+
+fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    let slack = px(0.5);
+    a.left() + slack < b.right() && b.left() + slack < a.right() && a.top() + slack < b.bottom() && b.top() + slack < a.bottom()
+}
+
+/// 用分得出全形字的字型開視窗，每一列都有、每顆按鈕都能按；做完後關掉。
+fn with_wide_text(cx: &mut TestAppContext, test: impl FnOnce(&mut Ui)) {
+    let mut cx = TestAppContext::build_with_text_system(cx.dispatcher.clone(), None, Arc::new(WideText));
+    let mut ui = Ui::with(&mut cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
+    std::fs::write(ui.bench.home.0.file("error.log"), "2026-01-02 03:04:05 壞了\n\n").unwrap();
+    test(&mut ui);
+    drop(ui);
+    cx.quit();
+}
+
+impl Ui {
+    /// 把一列捲進畫面，再看文字與控制項都在列裡、沒有疊在一起，單字和按鈕上的字也放得下。
+    /// texts 是每段文字的識別碼、內容與字級。
+    fn row_fits(&mut self, area_id: &'static str, row_id: &ElementId, texts: &[(ElementId, String, f32)], controls: &[ElementId]) {
+        self.wheel_in(area_id, row_id.clone());
+        let what = format!("{:?} 的 {row_id:?}", Texts::current().0);
+        let (area, row) = (self.bounds(area_id), self.bounds(row_id.clone()));
+        assert!(f32::from(row.size.height) > 0. && holds(area, row), "{what} {row:?} 捲不進 {area:?}");
+        let mut seen: Vec<(ElementId, Bounds<Pixels>)> = Vec::new();
+        for (id, text, font_size) in texts {
+            let bounds = self.act(|window, _| window.within(row_id.clone()).find(id.clone()).bounds());
+            let word = longest_word(text, *font_size);
+            assert!(f32::from(bounds.size.width) + 0.5 >= word, "{what}：{bounds:?} 放不下「{text}」最長的單字，要 {word}");
+            seen.push((id.clone(), bounds));
+        }
+        for id in controls {
+            let control = self.find(id.clone());
+            let (bounds, label) = (control.bounds(), control.label().unwrap_or_default().to_string());
+            if control.role() == Some(gpui_kit::Role::Button) {
+                let width: f32 = label.chars().map(em).sum::<f32>() * 14.;
+                assert!(f32::from(bounds.size.width) + 0.5 >= width, "{what}：{bounds:?} 放不下「{label}」，要 {width}");
+            }
+            seen.push((id.clone(), bounds));
+        }
+        for (at, (id, bounds)) in seen.iter().enumerate() {
+            assert!(f32::from(bounds.size.height) > 0. && holds(row, *bounds), "{what}：{id:?} {bounds:?} 超出 {row:?}");
+            for (other, beside) in &seen[at + 1..] {
+                assert!(!overlap(*bounds, *beside), "{what}：{id:?} {bounds:?} 和 {other:?} {beside:?} 疊在一起");
+            }
+        }
+    }
+
+    /// 用 style::row 排的一列，右邊整塊控制項也不能疊到文字。
+    fn setting_row_fits(&mut self, area_id: &'static str, title: String, hint: Option<String>, controls: &[ElementId]) {
+        let row_id = ElementId::from(SharedString::from(format!("row-{title}")));
+        let hint = hint.map(|hint| (ElementId::from(SharedString::from(format!("hint-{title}"))), hint, 12.));
+        let texts: Vec<_> = [(ElementId::from("title"), title, 14.)].into_iter().chain(hint).collect();
+        self.row_fits(area_id, &row_id, &texts, controls);
+        let inside = |ui: &mut Self, id: ElementId| ui.act(|window, _| window.within(row_id.clone()).find(id).bounds());
+        let whole = inside(self, "control".into());
+        assert!(holds(self.bounds(row_id.clone()), whole), "{row_id:?} 的控制項 {whole:?} 超出");
+        for (id, text, _) in &texts {
+            let bounds = inside(self, id.clone());
+            assert!(!overlap(bounds, whole), "{row_id:?} 的「{text}」{bounds:?} 和控制項 {whole:?} 疊在一起");
+        }
+        for id in controls {
+            assert!(holds(whole, self.bounds(id.clone())), "{row_id:?} 的 {id:?} 超出 {whole:?}");
+        }
+    }
+
+    fn version_row_fits(&mut self, state: &taskbarpop_update::state::State) {
+        let texts = Texts::current();
+        let look = crate::update_look::UpdateLook::of(state, true, texts);
+        assert_eq!(self.text("update-status"), Some(look.status.clone()));
+        assert_eq!(self.find("update").label(), Some(look.button.as_str()));
+        let version = texts.version_label(taskbarpop_core::version::CURRENT);
+        let shown = [("version".into(), version, 14.), ("update-status".into(), look.status, 12.)];
+        let link = look.link.map(|_| ElementId::from("update-link"));
+        let controls: Vec<_> = link.into_iter().chain([ElementId::from("update")]).collect();
+        self.row_fits("about-area", &"version-row".into(), &shown, &controls);
+    }
+}
+
+#[gpui_kit::test]
+fn navigation_and_general_rows_fit_the_smallest_window_in_every_language(cx: &mut TestAppContext) {
+    with_wide_text(cx, |ui| {
+        ui.resize(720., 520.);
+        ui.go_to(Page::General);
+        let whole = Bounds::new(point(px(0.), px(0.)), size(px(720.), px(520.)));
+        for language in Language::ALL {
+            ui.use_language(language);
+            let t = Texts(language);
+            assert_eq!(Texts::current(), t);
+            let note = ui.bounds("right-away");
+            assert!(holds(whole, note) && f32::from(note.size.width) >= longest_word(&t.changes_apply_right_away(), 12.), "{language:?} {note:?}");
+            let mut above = px(0.);
+            for (at, name) in [t.groups_page(), t.appearance_page(), t.general_page(), t.about_page()].into_iter().enumerate() {
+                let item = ui.bounds(("page", at));
+                let text = ui.act(|window, _| window.within(("page", at)).find("name").bounds());
+                let width = name.chars().map(em).sum::<f32>() * 14.;
+                assert!(holds(whole, item) && item.top() >= above && item.bottom() <= note.top(), "{language:?}「{name}」{item:?}");
+                // 一行高 21，換行就不只了。
+                let one_line = f32::from(text.size.height) <= 21.5 && f32::from(text.size.width) + 0.5 >= width;
+                assert!(one_line && holds(item, text), "{language:?}「{name}」{text:?} 放不進 {item:?}");
+                above = item.bottom();
+            }
+            let area = ui.bounds("general-area");
+            assert!(holds(whole, area), "{language:?} {area:?}");
+            let titles = [("startup-section", t.startup_section()), ("open-group-section", t.open_group_section()), ("files-section", t.files_section())];
+            for (id, title) in titles {
+                ui.wheel_in("general-area", id);
+                let bounds = ui.bounds(id);
+                assert_eq!(ui.find(id).label(), Some(title.as_str()));
+                assert!(f32::from(bounds.size.height) > 0. && holds(area, bounds), "{language:?}「{title}」{bounds:?} 捲不進 {area:?}");
+            }
+            let language_box = ui.act(|window, _| window.find_by_label(&t.language_label()).bounds());
+            let rows: [(String, String, &[&'static str]); 10] = [
+                (t.language_label(), t.language_hint(), &[]),
+                (t.auto_start(), t.auto_start_hint(), &["auto-start"]),
+                (t.switch_to_open_windows(), t.switch_to_open_windows_hint(), &["switch-windows"]),
+                (t.collapse_on_leave(), t.collapse_on_leave_hint(), &["collapse-on-leave"]),
+                (t.show_names(), t.show_names_hint(), &["show-names"]),
+                (t.show_dots(), t.show_dots_hint(), &["show-dots"]),
+                (t.show_hint(), t.show_hint_hint(), &["show-hint"]),
+                (t.group_shortcuts(), t.group_shortcuts_hint(), &["open-shortcuts"]),
+                (t.settings_file(), t.settings_file_hint(), &["open-groups"]),
+                (t.backup(), t.backup_hint(), &["export-backup", "import-backup"]),
+            ];
+            assert_eq!(f32::from(language_box.size.width), 190., "{language:?}");
+            for (title, hint, controls) in rows {
+                let controls: Vec<_> = controls.iter().map(|id| ElementId::from(*id)).collect();
+                ui.setting_row_fits("general-area", title, Some(hint), &controls);
+            }
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn about_rows_fit_the_smallest_window_in_every_language(cx: &mut TestAppContext) {
+    use taskbarpop_update::{manifest::Manifest, state::{State, Status}};
+    with_wide_text(cx, |ui| {
+        ui.resize(720., 520.);
+        let path = ui.bench.files.update_state.clone().unwrap();
+        for status in [Status::None, Status::UpToDate, Status::Ready, Status::DownloadFailed, Status::InstallFailed] {
+            let manifest = Manifest { version: "12.34.56".into(), size: 2_000_000, sha256: "a".repeat(64), signature: "AAAA".into() };
+            let state = State { status, last_checked: Some(0), manifest: Some(manifest), ..Default::default() };
+            state.write(&path, true).unwrap();
+            ui.go_to(Page::General);
+            ui.go_to(Page::About);
+            for language in Language::ALL {
+                ui.use_language(language);
+                let t = Texts(language);
+                assert_eq!(Texts::current(), t);
+                ui.version_row_fits(&state);
+                // 其他列和更新的狀態無關，看一次就好。
+                if status != Status::None {
+                    continue;
+                }
+                ui.setting_row_fits("about-area", t.auto_update(), Some(t.auto_update_hint()), &["auto-update".into()]);
+                let reports = ["open-log", "copy-diagnostics", "report-problem"].map(ElementId::from);
+                ui.setting_row_fits("about-area", t.problem_reports(), Some(t.problem_reports_hint()), &reports);
+                ui.setting_row_fits("about-area", t.project_and_license(), None, &["project-page", "license"].map(ElementId::from));
+            }
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn chinese_about_page_needs_no_scrolling_in_the_usual_window(cx: &mut TestAppContext) {
+    with_wide_text(cx, |ui| {
+        ui.resize(900., 640.);
+        ui.go_to(Page::About);
+        let area = ui.bounds("about-area");
+        let rows = ["version-row", "row-自動更新", "row-問題回報", "row-專案與授權"];
+        for id in rows.into_iter().chain(ABOUT_CONTROLS) {
+            let bounds = ui.bounds(SharedString::from(id));
+            assert!(f32::from(bounds.size.height) > 0. && holds(area, bounds), "{id} {bounds:?} 不捲動就看不到，{area:?}");
+        }
+        // 往下捲也不會動，表示下面沒有別的東西。
+        let before = ui.bounds("row-專案與授權");
+        ui.act(|window, cx| window.scroll("about-area", ScrollDelta::Pixels(point(px(0.), px(-500.))), cx));
+        ui.settle();
+        assert_eq!(ui.bounds("row-專案與授權"), before);
+    });
+}
+
+#[gpui_kit::test]
+fn assistive_technology_reads_the_section_titles_as_headings(cx: &mut TestAppContext) {
+    use taskbarpop_core::json::{self, Value};
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.go_to(Page::General);
+    VisualTestContext::from_window(ui.window, &ui.bench.cx).simulate_accessibility_activation();
+    ui.settle();
+    let tree = ui.act(|window, _| window.debug_a11y_tree_json()).expect("沒有輔助工具讀的內容");
+    let tree = json::parse(&tree).unwrap();
+    let Some(Value::Object(nodes)) = tree.get("nodes") else { panic!("{tree:?}") };
+    let headings = nodes.iter().filter_map(|(_, node)| node.get("aria")).filter(|node| node.get("role").and_then(Value::as_str) == Some("Heading"));
+    let mut read: Vec<_> = headings
+        .map(|node| {
+            let level = match node.get("level") {
+                Some(Value::Number(level)) => level.parse::<usize>().ok(),
+                _ => None,
+            };
+            (level, node.get("label").and_then(Value::as_str).unwrap_or_default().to_string())
+        })
+        .collect();
+    read.sort();
+    let mut expected = [(1, "一般"), (2, "啟動與語言"), (2, "展開群組"), (2, "檔案與備份")].map(|(level, name)| (Some(level), name.to_string()));
+    expected.sort();
+    assert_eq!(read, expected);
 }
 
 #[gpui_kit::test]

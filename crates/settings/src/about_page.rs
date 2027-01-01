@@ -229,7 +229,8 @@ impl AboutPage {
             .flex_wrap()
             .items_center()
             .gap_x(px(8.))
-            .child(style::small_readable("update-status", look.status, cx))
+            // 一行放不下時要換行，不能疊到右邊的按鈕。
+            .child(style::small_readable("update-status", look.status, cx).min_w_0())
             .children(link);
         let live = LiveRegion::new("update-live", self.announced.clone()).absolute().size(px(1.)).overflow_hidden().opacity(0.);
         card.child(text.child(status).child(live)).child(button)
@@ -244,9 +245,10 @@ impl AboutPage {
     }
 
     /// 按鈕有三顆，放不下一行時會換行，所以放在說明的下面。
-    fn report_row(&self, cx: &mut Context<Self>) -> Div {
+    fn report_row(&self, cx: &mut Context<Self>) -> style::Observed {
         let texts = Texts::current();
         let title = texts.problem_reports();
+        let id = SharedString::from(format!("row-{title}"));
         let hint = style::small_readable(SharedString::from(format!("hint-{title}")), texts.problem_reports_hint(), cx);
         let log = Button::new("open-log")
             .outline()
@@ -258,9 +260,10 @@ impl AboutPage {
             .label(texts.copy_diagnostics())
             .on_click(cx.listener(|page, _, _, cx| page.copy_diagnostics(cx)));
         let report = self.link_button("report-problem", texts.report_problem(), diagnostics::REPORT_PAGE, cx);
-        let buttons = div().flex().flex_wrap().gap(px(8.)).child(log).child(copy).child(report);
-        let text = div().min_w_0().child(title).child(hint);
-        style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().flex_col().gap(px(10.)).child(text).child(buttons)
+        let buttons = div().id("control").test_support().flex().flex_wrap().gap(px(8.)).child(log).child(copy).child(report);
+        let text = div().min_w_0().child(div().id("title").test_support().child(title)).child(hint);
+        let card = style::card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().flex_col().gap(px(10.));
+        card.child(text).child(buttons).id(id).test_support()
     }
 
     fn project_row(&self, cx: &mut Context<Self>) -> style::Observed {
@@ -279,7 +282,7 @@ impl AboutPage {
 
 impl Render for AboutPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let version = self.version_row(window, cx);
+        let version = self.version_row(window, cx).id("version-row").test_support();
         let auto_update = self.files.update_state.is_some().then(|| self.auto_update_row(cx));
         let rows = div().w_full().child(version).children(auto_update).child(self.report_row(cx)).child(self.project_row(cx));
         div()
