@@ -13,6 +13,10 @@ use windows_core::BOOL;
 
 /// 回報問題的網頁。
 pub const REPORT_PAGE: &str = "https://github.com/evanz1215/TaskbarPop/issues/new";
+/// 專案的網頁。
+pub const PROJECT_PAGE: &str = "https://github.com/evanz1215/TaskbarPop";
+/// 授權條款的全文。
+pub const LICENSE_PAGE: &str = "https://github.com/evanz1215/TaskbarPop/blob/main/LICENSE";
 
 /// 一個螢幕：實體像素的大小與縮放的百分比。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

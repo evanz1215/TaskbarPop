@@ -60,11 +60,12 @@ fn glossary() -> HashMap<String, HashMap<String, String>> {
     rows[1..].iter().map(|row| (row[0].clone(), names.iter().cloned().zip(row.iter().cloned()).skip(1).collect())).collect()
 }
 
-const WORDS: [(&str, &[&str]); 15] = [
+const WORDS: [(&str, &[&str]); 16] = [
     ("TaskbarPop Settings", &["settingsTitle"]),
     ("Language", &["languageLabel"]),
     ("Use system setting", &["useSystemSetting"]),
     ("Groups／Appearance／General", &["groupsPage", "appearancePage", "generalPage"]),
+    ("About", &["aboutPage"]),
     ("Undo／Cancel", &["undo", "cancel"]),
     ("Settings…／Exit", &["settingsCommand", "exitCommand"]),
     ("Layout／Arc／Grid", &["layout", "layoutArc", "layoutGrid"]),
@@ -112,6 +113,25 @@ fn glossary_words_are_used_exactly() {
             }
         }
     }
+}
+
+#[test]
+fn about_page_and_sections_are_named_in_every_language() {
+    let about = Language::ALL.map(|language| Texts(language).about_page());
+    assert_eq!(about, ["關於", "About", "关于", "バージョン情報", "정보", "Acerca de", "Sobre", "À propos", "Info"]);
+    let new = |language| {
+        let texts = Texts(language);
+        [
+            texts.startup_section(),
+            texts.open_group_section(),
+            texts.files_section(),
+            texts.project_and_license(),
+            texts.project_page(),
+            texts.license(),
+        ]
+    };
+    assert_eq!(new(Language::ZhHant), ["啟動與語言", "展開群組", "檔案與備份", "專案與授權", "GitHub 專案頁", "授權條款"]);
+    assert_eq!(new(Language::En), ["Startup and language", "Opening a group", "Files and backup", "Project and license", "GitHub project page", "License"]);
 }
 
 // 共用底板在格狀時不是弧形，所以風格的名稱不能和布局的相同。

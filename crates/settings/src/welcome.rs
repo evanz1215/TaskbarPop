@@ -17,12 +17,11 @@ use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::auto_start::{self, AutoStart};
 use taskbarpop_shell::error_log;
 
-use crate::general_page::switch;
 use crate::icons::{Icons, app_picture, group_tile};
 use crate::outside::{Open, Outside};
 use crate::picker::overlay;
 use crate::session::{Created, Event, Notice, Session};
-use crate::style::{self, Colors};
+use crate::style::{self, Colors, switch};
 
 const STEPS: i32 = 3;
 

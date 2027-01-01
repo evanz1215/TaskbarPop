@@ -14,6 +14,7 @@ use taskbarpop_core::texts::Texts;
 use taskbarpop_shell::auto_start::AutoStart;
 use taskbarpop_shell::error_log;
 
+use crate::about_page::AboutPage;
 use crate::files::Files;
 use crate::general_page::{GeneralPage, ImportRequested};
 use crate::groups_page::{GroupsPage, PageEvent};
@@ -43,9 +44,10 @@ pub enum Page {
     Groups,
     Look,
     General,
+    About,
 }
 
-const PAGES: [Page; 3] = [Page::Groups, Page::Look, Page::General];
+const PAGES: [Page; 4] = [Page::Groups, Page::Look, Page::General, Page::About];
 
 /// 會看的登錄機碼，都在 HKEY_CURRENT_USER；測試時換成暫時的。
 #[derive(Clone)]
@@ -84,10 +86,11 @@ pub struct SettingsWindow {
     pub icons: Entity<Icons>,
     outside: Outside,
     page: Page,
-    nav_focus: [FocusHandle; 3],
+    nav_focus: [FocusHandle; PAGES.len()],
     pub groups_page: Entity<GroupsPage>,
     pub look_page: Entity<LookPage>,
     general_page: Entity<GeneralPage>,
+    about_page: Entity<AboutPage>,
     pub welcome: Option<Entity<Welcome>>,
     is_foreground: Rc<dyn Fn(&App) -> bool>,
     picker: Option<Entity<Picker>>,
@@ -139,8 +142,11 @@ impl SettingsWindow {
         let general_page = cx.new(|cx| {
             GeneralPage::new(&session, setup.files.clone(), setup.auto_start.clone(), look.clone(), setup.outside.clone(), window, cx)
         });
+        let about_page =
+            cx.new(|cx| AboutPage::new(&session, setup.files.clone(), setup.auto_start.clone(), look.clone(), setup.outside.clone(), cx));
         cx.subscribe(&look_page, |this, _, notice: &Notice, cx| this.show_notice(notice.clone(), cx)).detach();
         cx.subscribe(&general_page, |this, _, notice: &Notice, cx| this.show_notice(notice.clone(), cx)).detach();
+        cx.subscribe(&about_page, |this, _, notice: &Notice, cx| this.show_notice(notice.clone(), cx)).detach();
         cx.subscribe_in(&general_page, window, |this, _, ImportRequested { file, backup }, window, cx| {
             this.open_import_box(file.clone(), backup.clone(), window, cx);
         })
@@ -156,6 +162,7 @@ impl SettingsWindow {
             groups_page,
             look_page,
             general_page,
+            about_page,
             welcome: None,
             is_foreground,
             picker: None,
@@ -280,6 +287,7 @@ impl SettingsWindow {
         });
         if window.is_window_active() {
             self.general_page.update(cx, |page, cx| page.refresh(cx));
+            self.about_page.update(cx, |page, cx| page.refresh(cx));
             self.refresh_auto_start(cx);
             self.look_page.update(cx, |page, cx| page.refresh(cx));
             if let Some(welcome) = self.welcome.clone() {
@@ -317,6 +325,7 @@ impl SettingsWindow {
         self.session.update(cx, |session, _| session.close());
         self.look.update(cx, |look, _| look.close());
         self.general_page.update(cx, |page, _| page.close());
+        self.about_page.update(cx, |page, _| page.close());
     }
 
     fn on_look_changed(&mut self, look: &Entity<LookSettings>, _: &LookChanged, window: &mut Window, cx: &mut Context<Self>) {
@@ -367,6 +376,7 @@ impl SettingsWindow {
         match page {
             Page::Look => self.look_page.update(cx, |page, cx| page.enter(cx)),
             Page::General => self.general_page.update(cx, |page, cx| page.refresh(cx)),
+            Page::About => self.about_page.update(cx, |page, cx| page.refresh(cx)),
             Page::Groups => self.refresh_auto_start(cx),
         }
         if page != Page::Look {
@@ -660,11 +670,15 @@ impl SettingsWindow {
                 Page::Groups => (texts.groups_page(), '\u{E8A9}'),
                 Page::Look => (texts.appearance_page(), '\u{E790}'),
                 Page::General => (texts.general_page(), '\u{E713}'),
+                Page::About => (texts.about_page(), '\u{E946}'),
             };
             let selected = self.page == page;
             let item = style::option(("page", at), name.clone(), at, PAGES.len(), selected, &self.nav_focus[at], cx);
             style::on_press(item, cx.listener(move |this, _, window, cx| this.go_to(page, window, cx)))
+                // Windows 的輔助工具讀到的是這個數字加一。
+                .aria_position_in_set(at)
                 .relative()
+                .flex_none()
                 .h(px(38.))
                 .mb(px(2.))
                 .px(px(12.))
@@ -679,13 +693,17 @@ impl SettingsWindow {
                         this.nav_focus[to].focus(window, cx);
                     }
                 }))
+                // 和其他頁分開，推到最下面。
+                .when(page == Page::About, |this| this.mt_auto())
                 .when(selected, |this| {
                     this.child(div().absolute().left_0().top(px(10.)).w(px(3.)).h(px(16.)).rounded(px(1.5)).bg(Colors::of(cx).accent))
                 })
                 .child(glyph(symbol))
                 .child(name)
         });
-        let list = div().id("pages").role(Role::ListBox).aria_label(texts.pages()).children(items.collect::<Vec<_>>());
+        // 共幾項要寫在清單上，輔助工具不看每一項自己的。
+        let list = div().id("pages").role(Role::ListBox).aria_label(texts.pages()).aria_size_of_set(PAGES.len());
+        let list = list.flex_1().flex().flex_col().children(items.collect::<Vec<_>>());
         div()
             .w(px(168.))
             .flex_none()
@@ -694,7 +712,7 @@ impl SettingsWindow {
             .pb(px(12.))
             .flex()
             .flex_col()
-            .justify_between()
+            .gap(px(8.))
             .child(list)
             .child(div().px(px(12.)).child(style::small_readable("right-away", texts.changes_apply_right_away(), cx)))
     }
@@ -707,6 +725,7 @@ impl Render for SettingsWindow {
             Page::Groups => self.groups_page.clone().into_any_element(),
             Page::Look => self.look_page.clone().into_any_element(),
             Page::General => self.general_page.clone().into_any_element(),
+            Page::About => self.about_page.clone().into_any_element(),
         };
         let is_covered = self.has_panel() || self.welcome.is_some();
         self.groups_page.update(cx, |page, _| page.is_covered = is_covered);

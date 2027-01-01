@@ -30,8 +30,8 @@
 9. 點群組時已經有背景程式的那條路（只送出要求就結束）不能多讀設定檔或載入文字。「沒有回應」的訊息改成逾時才取文字。
 10. 字型：選的語言是繁體中文、簡體中文、日文或韓文，而且和 Windows 的顯示語言（用第 2 點判斷）不同時，設定視窗的文字依序用 Microsoft JhengHei UI、Microsoft YaHei UI、Yu Gothic UI、Malgun Gothic；其他情況用原本的系統字型。滑鼠停在開著的 App 上出現的「按住 Shift 點可開新視窗」也一樣，每次顯示前重讀語言。設定視窗的部分包括工具提示（刪除群組、拖曳調整順序、從群組移除、先加入至少一個 App）、語言下拉選單的選項、加入 App 的面板與提示列。圖示字型不變。換語言時馬上跟著換。所以在英文 Windows 選繁體中文時，字型會由系統挑的改成正黑體。Windows 自己畫的訊息視窗不處理。語言選單裡的選項也用目前介面的字型。
 11. 語言那一列的標題，除了英文都附上「Language」，看不懂目前語言的人才找得到。
-12. 排版：視窗最小 720×520 時，9 種語言的三個頁面、提示列與加入 App 的面板都不能切到文字，按鈕不能重疊，單字不能從中間斷開。放不下時先調版面（換行、欄寬），再考慮換成較短的說法。在繁體中文的 Windows 上，繁體中文與英文在兩種大小的畫面都不能變，所以導覽欄與左欄只能在放不下的語言加寬，寬度至少是現在的 168 與 200。例外：groups.json 有錯時，錯誤清單的捲軸在右邊的空白處，不貼到字，文字與換行不變。
-13. 一般頁「上次檢查」的時間用選的語言的短日期與短時間（格式寫在 `update_look.rs`），不照 Windows 的地區設定，例如英文是 `12/27/2026 3:04 PM`。版本號與百分比的數字每種語言都相同。
+12. 排版：視窗最小 720×520 時，9 種語言的四個頁面、提示列與加入 App 的面板都不能切到文字，按鈕不能重疊，單字不能從中間斷開。放不下時先調版面（換行、欄寬），再考慮換成較短的說法。在繁體中文的 Windows 上，繁體中文與英文在兩種大小的畫面都不能變，所以導覽欄與左欄只能在放不下的語言加寬，寬度至少是現在的 168 與 200。例外：groups.json 有錯時，錯誤清單的捲軸在右邊的空白處，不貼到字，文字與換行不變。
+13. 關於頁「上次檢查」的時間用選的語言的短日期與短時間（格式寫在 `update_look.rs`），不照 Windows 的地區設定，例如英文是 `12/27/2026 3:04 PM`。版本號與百分比的數字每種語言都相同。
 
 ## JSON 檔
 
@@ -58,7 +58,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 
 這些詞不能換成別的。
 
-整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、Undo、Cancel、SettingsCommand、ExitCommand、布局與它的兩個選項、三種風格、三種手感、ThemeLight、ThemeDark、Running、OpenNewWindow、OnlyFiles、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar、dot 依文法變化或組成複合字，由翻譯審查確認。
+整句相同、由測試比對的成員：SettingsTitle、LanguageLabel、UseSystemSetting、GroupsPage、AppearancePage、GeneralPage、AboutPage、Undo、Cancel、SettingsCommand、ExitCommand、布局與它的兩個選項、三種風格、三種手感、ThemeLight、ThemeDark、Running、OpenNewWindow、OnlyFiles、七個建議群組的名稱。Windows 的指令名稱與「是」要一字不差出現在提到它的句子裡（GroupShortcutsHint、CannotUnpin、NoAnswerFromWindows、PutOnTaskbarHint、NotAnsweredYet、PinFromFolderHint）。表中寫「不引用」的，是查到的資料對實際選單的寫法不一致，CannotUnpin 改成描述動作，不用引號引用選單文字。group、app、shortcut、taskbar、dot 依文法變化或組成複合字，由翻譯審查確認。
 
 | 英文 | 简体中文 | 日本語 | 한국어 | Español | Português (Brasil) | Français | Deutsch |
 |---|---|---|---|---|---|---|---|
@@ -67,6 +67,7 @@ Windows 自己給的訊息（代入 {} 的部分）維持它們原本的語言�
 | Use system setting | 跟随系统 | システム設定を使用 | 시스템 설정 사용 | Usar la configuración del sistema | Usar a configuração do sistema | Utiliser le paramètre système | Systemeinstellung verwenden |
 | group / app | 分组／应用 | グループ／アプリ | 그룹／앱 | grupo／aplicación | grupo／aplicativo | groupe／application | Gruppe／App |
 | Groups／Appearance／General | 分组／外观／常规 | グループ／外観／全般 | 그룹／모양／일반 | Grupos／Apariencia／General | Grupos／Aparência／Geral | Groupes／Apparence／Général | Gruppen／Darstellung／Allgemein |
+| About | 关于 | バージョン情報 | 정보 | Acerca de | Sobre | À propos | Info |
 | shortcut | 快捷方式 | ショートカット | 바로 가기 | acceso directo | atalho | raccourci | Verknüpfung |
 | dot（執行中的 App 下方） | 小圆点 | 点 | 점 | punto | ponto | point | Punkt |
 | taskbar | 任务栏 | タスク バー | 작업 표시줄 | barra de tareas | barra de tarefas | barre des tâches | Taskleiste |
