@@ -44,7 +44,7 @@ GitHub 也能打包：到 Actions 頁選「Package」，按「Run workflow」（
    ```
 
 6. 在 GitHub 看過說明後發布草稿。不要勾選測試版（pre-release）：已經安裝的程式只看最新版，草稿和測試版都不算。README 的下載連結也會自動指向最新版，不用改。
-7. 在裝了上一版的電腦打開一般頁，按「檢查更新」，確定找得到新版。其他電腦會在一天內找到。
+7. 在裝了上一版的電腦打開關於頁，按「檢查更新」，確定找得到新版。其他電腦會在一天內找到。
 
 ## WinGet 上架檔
 
@@ -73,7 +73,7 @@ GitHub 也能打包：到 Actions 頁選「Package」，按「Run workflow」（
 - 環境變數 `TASKBARPOP_TRAY=1`：用別的資料夾執行時也放右下角的圖示。
 - 環境變數 `TASKBARPOP_TRACE=1`：把每次動畫的畫面間隔與反應時間記到資料夾裡的 `trace.log`。
 - 程式出錯時，內容會寫在資料夾裡的 `error.log`。更新沒有裝好時，安裝檔的記錄是 `updates\install.log`。
-- 只有裝在 `%USERPROFILE%\.taskbarpop\app` 的那一份才會更新。從 `target` 執行時不會檢查更新，一般頁也不顯示更新的設定；但是加入網站而沒選圖示時，仍會向那個網站要圖示。`pack.ps1 -Test` 做的測試版另外會讀 `TASKBARPOP_UPDATE_` 開頭的環境變數，見 `crates/update/src` 的 `addresses.rs` 與 `conditions.rs`。
+- 只有裝在 `%USERPROFILE%\.taskbarpop\app` 的那一份才會更新。從 `target` 執行時不會檢查更新，關於頁也不顯示更新的設定；但是加入網站而沒選圖示時，仍會向那個網站要圖示。`pack.ps1 -Test` 做的測試版另外會讀 `TASKBARPOP_UPDATE_` 開頭的環境變數，見 `crates/update/src` 的 `addresses.rs` 與 `conditions.rs`。
 
 ## 改翻譯與加語言
 

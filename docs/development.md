@@ -46,7 +46,7 @@ Installed copies only accept an update that is signed with the private key match
    ```
 
 6. Check the notes on GitHub and publish the draft. Don't mark it as a pre-release: installed copies only look at the latest release, which doesn't include drafts and pre-releases. The download links in the READMEs also open the latest release, so they don't need to change.
-7. On a PC with the previous version, open the General page, choose “Check for updates” and check that it finds the new version. Other PCs find it within a day.
+7. On a PC with the previous version, open the About page, choose “Check for updates” and check that it finds the new version. Other PCs find it within a day.
 
 ## WinGet files
 
@@ -82,7 +82,7 @@ The script doesn't submit anything. Submit the files only after that version is 
 - `TASKBARPOP_TRACE=1`: write frame intervals and response times to `trace.log` in the settings folder.
 - Errors are written to `error.log` in the settings folder. After an update that failed, the installer's log is `updates\install.log`.
 
-Only the copy installed in `%USERPROFILE%\.taskbarpop\app` updates itself. When you run the app from `target`, it doesn't check for updates and the General page doesn't show the update settings. It still asks a website for its icon when you add a website without choosing an icon. Test installers made with `pack.ps1 -Test` read a few more variables that start with `TASKBARPOP_UPDATE_`; see `addresses.rs` and `conditions.rs` in `crates/update/src`.
+Only the copy installed in `%USERPROFILE%\.taskbarpop\app` updates itself. When you run the app from `target`, it doesn't check for updates and the About page doesn't show the update settings. It still asks a website for its icon when you add a website without choosing an icon. Test installers made with `pack.ps1 -Test` read a few more variables that start with `TASKBARPOP_UPDATE_`; see `addresses.rs` and `conditions.rs` in `crates/update/src`.
 
 ## Specifications
 

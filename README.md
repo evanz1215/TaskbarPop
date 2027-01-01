@@ -45,7 +45,7 @@ TaskbarPop keeps running in the background and shows a blue icon with three whit
 
 TaskbarPop connects to GitHub once a day to look for a new version. It downloads the new version and installs it once you've been away from the PC for 5 minutes and no full-screen app is open. Your groups, settings and pinned icons stay as they are. On a metered connection, it doesn't check or download on its own.
 
-- **To turn this off:** open the settings window, choose “General” and turn off “Update automatically”. TaskbarPop then doesn't check for updates on its own. For everything it connects to, see [Privacy and connections](#privacy-and-connections).
+- **To turn this off:** open the settings window, choose “About” and turn off “Update automatically”. TaskbarPop then doesn't check for updates on its own. For everything it connects to, see [Privacy and connections](#privacy-and-connections).
 - **To update right away:** choose “Check for updates” on the same page, then “Update now”. This also works when automatic updates are off.
 - **To update by hand:** download the installer from the [latest release](../../releases/latest) and run it. Do this once if you have version 1.0.0, which can't update itself. It also repairs TaskbarPop if the PC lost power during an update.
 
@@ -93,8 +93,9 @@ Changes are saved automatically and apply the next time you open a group.
 
 - **Groups:** add, rename and delete groups. Add, remove and reorder apps. You can also drag files and shortcuts into a group. Click the icon of a group or an app to use your own image: PNG, JPG, BMP, ICO, or the icon of a program or shortcut. Choose “Add website…” to add a website: the name and icon are optional, and without an icon TaskbarPop tries to use the website's icon. Items that can't be found are marked, and you can choose “Locate…” to point them to the new place. To give a group a hotkey, click the small “Hotkey” button below the group's name. In the box that opens, click the field and press the keys you want, for example Ctrl+Alt+1. The hotkey is saved right away; press Esc to cancel. The button then shows the hotkey. To turn the hotkey off without losing it, click the button and clear “Enable hotkey”. Letters and digits need two of Ctrl, Alt and Shift, and F1 to F12 need Ctrl or Alt. Alt+F4 and the Windows key can't be used.
 - **Appearance:** choose the layout, style, animation and theme, with a live preview.
-- **General:** choose the language, whether TaskbarPop starts with Windows, whether clicking an open app switches to its window and whether TaskbarPop updates automatically. Four switches change how an open group behaves: “Close when the pointer leaves” (off unless you turn it on), “Show app names”, “Show dots for running apps” and “Show the new-window tip”. Under “Problem reports” you can open the log file, copy diagnostic info and report a problem.
+- **General:** choose the language, whether TaskbarPop starts with Windows and whether clicking an open app switches to its window. Four switches change how an open group behaves: “Close when the pointer leaves” (off unless you turn it on), “Show app names”, “Show dots for running apps” and “Show the new-window tip”.
 - **Backup and transfer:** at the bottom of the “General” page, choose “Export…” to save your groups, settings and custom icons to one file. On another PC, or to go back to an earlier state, choose “Import…”. TaskbarPop shows what the file contains first, and then replaces all of your current groups and settings; it doesn't merge them. It backs up the current ones, and you can choose “Undo” for 30 seconds. “Update automatically” isn't part of the file, so each PC keeps its own setting. “Always run as administrator” is only kept if you select it when importing. Groups that have a different name or aren't in the file need to be pinned to the taskbar again.
+- **About:** see the version, check for updates and choose whether TaskbarPop updates automatically. Under “Problem reports” you can open the log file, copy diagnostic info and report a problem. You can also open the GitHub project page and the license.
 
 If you rename a group that is already pinned, unpin it and pin it again to update its name on the taskbar.
 
@@ -193,7 +194,7 @@ From each tool's official page, plus the release notes of Taskbar Groups, checke
 
 TaskbarPop doesn't collect any data. There are no accounts, no usage statistics and no ads. It goes online in only two cases:
 
-- **Updates.** It connects to GitHub once a day to look for a new version, and also when you choose “Check for updates”. To stop the daily check, open the settings window, choose “General” and turn off “Update automatically”.
+- **Updates.** It connects to GitHub once a day to look for a new version, and also when you choose “Check for updates”. To stop the daily check, open the settings window, choose “About” and turn off “Update automatically”.
 - **Website icons.** When you add a website with “Add website…” and don't choose an icon, it asks that website once for its icon (`/favicon.ico`). If the website redirects, it follows the redirect to where it points, up to 3 times. It sends no cookies and doesn't read the page. If you choose your own icon, it doesn't connect.
 
 Your groups, settings and icons are stored only on your PC, in `%USERPROFILE%\.taskbarpop`. “Copy diagnostic info” only copies text to the clipboard. Nothing is sent unless you paste it somewhere yourself.
