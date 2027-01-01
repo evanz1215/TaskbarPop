@@ -1,5 +1,6 @@
 //! 讀 groups.json。
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::hotkey::Hotkey;
@@ -138,7 +139,7 @@ pub fn read_groups(root: &Value) -> Config {
         return Config::failed(texts.no_groups_list());
     };
     let mut config = Config::default();
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     for (i, element) in list.iter().enumerate() {
         let id_value = element.get("id");
         let id = id_value.and_then(Value::as_str);
@@ -150,11 +151,10 @@ pub fn read_groups(root: &Value) -> Config {
             config.errors.push(texts.invalid_group_id(i as i32 + 1, &shown));
             continue;
         };
-        if seen.contains(&id) {
+        if !seen.insert(id) {
             config.errors.push(texts.duplicate_group_id(id));
             continue;
         }
-        seen.push(id);
 
         let name = trimmed_text(element, "name").unwrap_or(id).to_string();
         let mut group = Group { id: id.to_string(), name, items: Vec::new(), icon: icon_of(element) };

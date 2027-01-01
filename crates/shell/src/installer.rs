@@ -69,7 +69,10 @@ fn update_shortcuts(exe: &Path) -> io::Result<Updated> {
     let places =
         Places { exe: exe.into(), shortcuts: paths::shortcuts_folder(), icons: paths::icons_folder(), start_menu: folders::start_menu() };
     let (config, written) =
-        rebuild_lock::run(&paths::groups_file(), |config| Ok((config.clone(), shortcuts::rebuild_groups(config, &places)?)))?;
+        rebuild_lock::run(&paths::groups_file(), |turn| {
+            let written = shortcuts::rebuild_groups(turn.config, &places, turn.patience, |_, _| Vec::new())?;
+            Ok((turn.config.clone(), written))
+        })?;
     // 不能算失敗：群組都做好了。
     let problem = shortcuts::write_settings(&places.shortcuts, exe).err().map(|error| {
         error_log::write(&error);

@@ -136,7 +136,7 @@ impl Preview {
         let number = self.loads;
         let (wanted, own) = (items.clone(), own_icon.clone());
         let loaded = self.shell.run(move || {
-            let icons: Vec<_> = wanted.iter().map(|item| Arc::new(shell_icon::for_fan(item))).collect();
+            let icons: Vec<_> = wanted.iter().map(|item| Arc::new(shell_icon::for_fan(item).icon)).collect();
             (icons, custom_icons::load(own.as_deref(), custom_icons::SIDE))
         });
         cx.spawn(async move |this, cx| {

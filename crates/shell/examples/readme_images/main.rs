@@ -230,7 +230,8 @@ impl Stage {
     }
 
     fn collapse(&mut self) {
-        self.view().begin_closing();
+        let now = self.now;
+        self.view().begin_closing(now);
         self.play(spring::CLOSE_SECONDS, |stage, part| stage.view().pose_closing(spring::CLOSE_SECONDS * part));
         self.open = None;
     }

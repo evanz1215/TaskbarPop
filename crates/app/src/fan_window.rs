@@ -134,6 +134,8 @@ pub struct FanWindow {
     escape: fn() -> i16,
     /// 這一次按的 Esc 已經用來取消拖曳了，放開之前不能再拿來收合。
     escape_used: bool,
+    /// 空白鍵是在這個視窗按下的，放開時才算數。
+    space_pressed: bool,
     /// 顯示視窗與取得焦點；測試換成假的。
     show: fn(HWND, SHOW_WINDOW_CMD),
     take_focus: fn(HWND),
@@ -237,6 +239,7 @@ impl FanWindow {
             drag,
             escape: escape_state,
             escape_used: false,
+            space_pressed: false,
             show,
             take_focus,
             key_down,
@@ -473,6 +476,13 @@ impl FanWindow {
     /// 處理一個視窗訊息。
     pub fn message(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM, menu_open: bool) -> Vec<Outcome> {
         let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+        // 拖曳中或選單開著時也要看，之後才不會拿以前按的來算。
+        let released_space = message == WM_KEYUP && VIRTUAL_KEY(wparam.0 as u16) == VK_SPACE;
+        let deactivated = message == WM_ACTIVATE && wparam.0 as u32 & 0xFFFF == WA_INACTIVE;
+        let space_pressed = self.space_pressed;
+        if released_space || deactivated {
+            self.space_pressed = false;
+        }
         if self.drag.carrying().is_some()
             && let Some(outcomes) = self.while_carrying(message, wparam, (x, y))
         {
@@ -533,12 +543,12 @@ impl FanWindow {
                 }
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => return self.key(VIRTUAL_KEY(wparam.0 as u16), lparam.0 & REPEATED != 0),
-            WM_KEYUP if VIRTUAL_KEY(wparam.0 as u16) == VK_SPACE => {
+            WM_KEYUP if released_space && space_pressed => {
                 if let Some(index) = self.fan.view.focused() {
                     return self.choose(index);
                 }
             }
-            WM_ACTIVATE if wparam.0 as u32 & 0xFFFF == WA_INACTIVE && !menu_open => {
+            WM_ACTIVATE if deactivated && !menu_open => {
                 self.read_presses();
                 return self.dismiss_or_hold();
             }
@@ -647,6 +657,13 @@ impl FanWindow {
         }
         if key == VK_RETURN && ctrl && !shift && !alt_or_windows {
             return if repeated { Vec::new() } else { self.act(Fan::open_all) };
+        }
+        if key == VK_SPACE {
+            // 重複送出的不算新按下的：可能是在別的視窗按住，焦點才移過來。
+            if !repeated {
+                self.space_pressed = !ctrl && !alt_or_windows;
+            }
+            return Vec::new();
         }
         let view = &mut self.fan.view;
         if let Some(to) = focus_key(key, shift, &mut self.leave) {
@@ -933,11 +950,12 @@ fn status(texts: Texts, windows: usize) -> String {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::os::windows::fs::OpenOptionsExt;
     use std::sync::mpsc::channel;
     use taskbarpop_core::backups::DayBackup;
     use taskbarpop_core::config::Item;
     use taskbarpop_core::document::GroupDocument;
-    use taskbarpop_core::language::Language;
+    use taskbarpop_core::language::{Language, LanguageChoice};
     use taskbarpop_core::layout::Point;
     use taskbarpop_core::settings::Settings;
     use taskbarpop_core::testing::TempFolder;
@@ -1814,6 +1832,54 @@ mod tests {
         assert_eq!((press_key(&mut window, VK_RETURN, &[VK_CONTROL], false), window.fan.is_closing()), (vec![], false));
     }
 
+    fn release_space(window: &mut FanWindow) -> Vec<Outcome> {
+        HELD.set(&[]);
+        window.message(WM_KEYUP, WPARAM(VK_SPACE.0 as usize), LPARAM(0xC002_0001), false)
+    }
+
+    #[test]
+    fn space_opens_the_focused_item_only_when_pressed_and_released_here() {
+        let focused = || {
+            let mut window = numbered(3);
+            window.fan.view.focus(Some(0));
+            window
+        };
+        // 在別的視窗按下的：只收到放開，或先收到按住不放重複送出的。
+        let mut window = focused();
+        assert_eq!((release_space(&mut window), window.fan.is_closing()), (vec![], false));
+        assert_eq!(press_key(&mut window, VK_SPACE, &[], true), []);
+        assert_eq!((release_space(&mut window), window.fan.is_closing()), (vec![], false));
+
+        for held in [&[VK_CONTROL][..], &[VK_MENU], &[VK_LWIN], &[VK_RWIN]] {
+            let mut window = focused();
+            assert_eq!(press_key(&mut window, VK_SPACE, held, false), []);
+            assert_eq!((release_space(&mut window), window.fan.is_closing()), (vec![], false), "{held:?}");
+        }
+
+        // 按下後失去焦點；選單開著時的失焦也算。
+        for menu_open in [false, true] {
+            let mut window = focused();
+            assert_eq!(press_key(&mut window, VK_SPACE, &[], false), []);
+            // 按在桌面上時不會收合，才看得出放開有沒有作用。
+            UNDER.set((OTHERS, "Progman"));
+            BUTTONS.set([-0x8000, 0, 0]);
+            assert_eq!(window.message(WM_ACTIVATE, WPARAM(WA_INACTIVE as usize), LPARAM(0), menu_open), []);
+            assert_eq!((release_space(&mut window), window.fan.is_closing()), (vec![], false), "{menu_open}");
+        }
+
+        // 按住不放重複送出的不影響。
+        for repeated in [false, true] {
+            let mut window = focused();
+            assert_eq!(press_key(&mut window, VK_SPACE, &[], false), []);
+            if repeated {
+                assert_eq!(press_key(&mut window, VK_SPACE, &[], true), []);
+            }
+            let item = window.fan.group.items[0].clone();
+            assert_eq!(release_space(&mut window), [Outcome::Do(Action::Choose { item, window: None })]);
+            assert!(window.fan.is_closing());
+        }
+    }
+
     #[test]
     fn typing_never_goes_to_an_input_method() {
         #[link(name = "imm32")]
@@ -2009,6 +2075,36 @@ mod tests {
         window.set_targets(0, drag::targets(&groups, &window.fan.shown_group(), 0, |_| vec![("chat".into(), button)]));
         assert_eq!((window.said(), mouse(&mut window, WM_LBUTTONUP, at)), (None, vec![]));
         assert_eq!(places(&window), [Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn expanding_uses_the_language_that_was_just_chosen() {
+        // 目前的語言整個程序共用，所以在另一個只跑這個測試的程序裡換。
+        const ALONE: &str = "TASKBARPOP_TEST_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "fan_window::tests::expanding_uses_the_language_that_was_just_chosen";
+            let mut test = std::process::Command::new(std::env::current_exe().unwrap());
+            let result = test.args([name, "--exact", "--nocapture"]).env(ALONE, "1").output().unwrap();
+            let said = String::from_utf8_lossy(&result.stdout) + String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let temp = TempFolder::new();
+        let file = temp.file("settings.json");
+        std::fs::write(&file, r#"{ "language": "en" }"#).unwrap();
+        // 用讀到的設定建立視窗，回傳第一個項目的狀態；原本的語言是繁體中文。
+        let expanded = || {
+            Texts::use_language(LanguageChoice::Set(Language::ZhHant));
+            let mut window = hidden_window(crate::resident::load_settings(&file));
+            let first = window.fan.group.items[0].clone();
+            window.fan.set_running([(first, 11)].into(), 0.0);
+            window.state().items[0].status.clone()
+        };
+        assert_eq!(expanded(), "Running");
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        assert_eq!(expanded(), "執行中");
+        drop(held);
+        assert_eq!(expanded(), "Running");
     }
 
     #[test]

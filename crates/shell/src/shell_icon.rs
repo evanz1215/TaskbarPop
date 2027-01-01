@@ -20,20 +20,32 @@ pub const SIZE_IN_FAN: usize = 96;
 const E_PENDING: HRESULT = HRESULT(0x8000000A_u32 as i32);
 const PENDING_LIMIT: Duration = Duration::from_secs(1);
 
-/// 弧形上的圖示，包含底板要不要配深色。
-pub fn for_fan(item: &Item) -> Icon {
-    let image = load(item, SIZE_IN_FAN);
+/// 弧形上的圖示。
+pub struct ForFan {
+    pub icon: Icon,
+    /// 取不到，先用通用圖示代替，之後再取可能就有。網址本來就用通用圖示，不算。
+    pub failed: bool,
+}
+
+/// 弧形上的圖示，包含底板要不要配深色。要在 STA 執行緒呼叫。
+pub fn for_fan(item: &Item) -> ForFan {
+    let found = find(item, SIZE_IN_FAN);
+    let failed = found.is_none() && !target::is_url_item(item);
+    let image = found.unwrap_or_else(|| generic(SIZE_IN_FAN));
     let pale = is_pale(&image);
-    Icon { image, pale }
+    ForFan { icon: Icon { image, pale }, failed }
 }
 
 /// 有自訂的就用自訂的，取不到時是通用圖示。要在 STA 執行緒呼叫。
 pub fn load(item: &Item, size: usize) -> Bitmap {
-    if let Some(custom) = custom_icons::load(item.icon.as_deref(), size) {
-        return custom;
-    }
-    let name = target::shell_name(item).filter(|_| !target::is_url_item(item));
-    name.and_then(|name| from_shell(&name, size).ok()).unwrap_or_else(|| generic(size))
+    find(item, size).unwrap_or_else(|| generic(size))
+}
+
+fn find(item: &Item, size: usize) -> Option<Bitmap> {
+    custom_icons::load(item.icon.as_deref(), size).or_else(|| {
+        let name = target::shell_name(item).filter(|_| !target::is_url_item(item))?;
+        from_shell(&name, size).ok()
+    })
 }
 
 pub fn from_shell(name: &str, size: usize) -> io::Result<Bitmap> {
@@ -119,6 +131,21 @@ mod tests {
                 Item::path("a", "bad\0path"),
             ] {
                 assert!(load(&item, 96) == generic(96), "{item:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn only_icons_that_could_not_be_loaded_count_as_failed() {
+        in_sta(|| {
+            for (item, failed, is_generic) in [
+                (Item::path("a", r"C:\taskbarpop-no-such-file.exe"), true, true),
+                (Item::app("a", "TaskbarPop.Tests.NoSuchApp"), true, true),
+                (Item::path("a", "https://example.com/"), false, true),
+                (Item::path("a", &explorer()), false, false),
+            ] {
+                let found = for_fan(&item);
+                assert_eq!((found.failed, found.icon.image == generic(SIZE_IN_FAN)), (failed, is_generic), "{item:?}");
             }
         });
     }

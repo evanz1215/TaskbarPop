@@ -5,55 +5,19 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use taskbarpop_core::config::{Config, Group, Target};
 use taskbarpop_core::paths;
 use taskbarpop_shell::com::Sta;
-use taskbarpop_shell::shortcuts::{self, EXE_NAME, Places};
+use taskbarpop_shell::shortcuts::{self, EXE_NAME, Places, ShortcutContent};
 use taskbarpop_shell::{app_catalog, error_log, folders, rebuild_lock};
 
-/// 捷徑與圖示看得到的內容；相同就不用重建。
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Content {
-    groups: Vec<Look>,
-    /// 還沒放 App 的群組，捷徑留著不動。
-    empty: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Look {
-    id: String,
-    name: String,
-    icon: Option<String>,
-    /// 前 4 個項目與它們的自訂圖示。
-    items: Vec<(Target, Option<String>)>,
-}
-
-impl Content {
-    /// groups 照檔案的順序，還沒放 App 的也可以在內。
-    pub fn of<'a>(groups: impl Iterator<Item = &'a Group>) -> Self {
-        let mut content = Self::default();
-        for group in groups {
-            if group.items.is_empty() {
-                content.empty.push(group.id.clone());
-                continue;
-            }
-            let items = group.items.iter().take(4).map(|item| (item.target.clone(), item.icon.clone())).collect();
-            content.groups.push(Look { id: group.id.clone(), name: group.name.clone(), icon: group.icon.clone(), items });
-        }
-        content
-    }
-
-    fn of_config(config: &Config) -> Self {
-        Self::of(config.groups.iter().chain(&config.empty_groups))
-    }
-}
+type Log = Arc<dyn Fn(String) + Send + Sync>;
 
 /// 重建時要用到的東西；測試換成假的。
 struct Tools {
     groups: PathBuf,
     /// 開始做時才在背景執行緒查。
     places: Box<dyn Fn() -> Places + Send>,
-    log: Box<dyn Fn(String) + Send>,
+    log: Log,
     /// 通知 Windows 圖示變了。
     notify: Box<dyn Fn() + Send>,
 }
@@ -63,9 +27,11 @@ struct State {
     wanted: bool,
     working: bool,
     /// 上次成功重建的內容；失敗或別處可能重建過時是 None。
-    last: Option<Content>,
+    last: Option<ShortcutContent>,
     /// 每次不能再相信 last 時加 1，正在做的那一次做完才不會又記起來。
     doubts: u32,
+    /// 最後一次自己留下的記號。
+    mark: Option<String>,
     closed: bool,
 }
 
@@ -82,6 +48,8 @@ impl Shared {
 }
 
 pub struct Rebuilder {
+    groups: PathBuf,
+    log: Log,
     shared: Arc<Shared>,
     /// 第一次要重建時才開始執行緒。
     tools: Option<Tools>,
@@ -98,24 +66,40 @@ impl Rebuilder {
         Self::with(Tools {
             groups: paths::groups_file(),
             places: Box::new(places),
-            log: Box::new(error_log::write),
+            log: Arc::new(error_log::write),
             notify: Box::new(app_catalog::refresh_icons),
         })
     }
 
     fn with(tools: Tools) -> Self {
-        Self { shared: Arc::default(), tools: Some(tools) }
+        Self { groups: tools.groups.clone(), log: tools.log.clone(), shared: Arc::default(), tools: Some(tools) }
     }
 
     /// 存好檔之後呼叫，馬上回來。before 是存檔之前的內容：和上次重建的不同，就代表別處改過，圖示也可能被別處重畫了。
-    pub fn request(&mut self, before: &Content) {
+    /// 已經有記號時，是別人沒做完或自己上次失敗，同樣不能相信上次的內容。
+    pub fn request(&mut self, before: &ShortcutContent) {
+        let was_pending = rebuild_lock::is_pending(&self.groups);
+        // 沒有記號只是中途結束時不會補做，所以照常重建。
+        let mark = rebuild_lock::mark(&self.groups).map_err(|error| (self.log)(error.to_string())).ok();
         let mut state = self.shared.lock();
-        if state.last.as_ref() != Some(before) {
+        if was_pending || state.last.as_ref() != Some(before) {
             state.last = None;
             state.doubts += 1;
         }
-        state.wanted = true;
+        state.mark = mark;
         drop(state);
+        self.start();
+    }
+
+    /// 啟動時呼叫：上次沒有做完的在背景再做一次，沒有就什麼都不做。
+    pub fn resume(&mut self) {
+        if rebuild_lock::is_pending(&self.groups) {
+            self.start();
+        }
+    }
+
+    fn start(&mut self) {
+        self.shared.lock().wanted = true;
         self.shared.changed.notify_all();
         if let Some(tools) = self.tools.take() {
             let shared = self.shared.clone();
@@ -148,10 +132,10 @@ fn work(shared: &Shared, tools: &Tools) {
             return;
         }
         (state.wanted, state.working) = (false, true);
-        let (mut last, doubts) = (state.last.take(), state.doubts);
+        let (mut last, doubts, mark) = (state.last.take(), state.doubts, state.mark.clone());
         drop(state);
         // 出錯時已經寫進記錄檔了；這條執行緒要留著，下一次才做得了。
-        let done = catch_unwind(AssertUnwindSafe(|| rebuild(tools, &mut last)));
+        let done = catch_unwind(AssertUnwindSafe(|| rebuild(tools, &mut last, mark.as_deref())));
         if !matches!(done, Ok(true)) {
             last = None;
         }
@@ -163,21 +147,23 @@ fn work(shared: &Shared, tools: &Tools) {
     }
 }
 
-/// last 進來時是上次的內容，出去時是這次的。回傳有沒有成功；失敗只寫記錄檔，已經存好的內容不受影響。
-fn rebuild(tools: &Tools, last: &mut Option<Content>) -> bool {
+/// last 進來時是上次的內容，出去時是這次的。mark 是自己最後留下的記號。回傳有沒有成功；失敗只寫記錄檔，已經存好的內容不受影響。
+fn rebuild(tools: &Tools, last: &mut Option<ShortcutContent>, mark: Option<&str>) -> bool {
     let places = (tools.places)();
     let mut drawn = false;
-    let result = rebuild_lock::run(&tools.groups, |config| {
-        let content = Content::of_config(config);
-        if last.as_ref() == Some(&content) {
+    let result = rebuild_lock::run(&tools.groups, |turn| {
+        let content = ShortcutContent::of_config(turn.config);
+        // 排隊時別人也可能留下記號，那時圖示可能已經被重畫過。
+        let is_own = turn.mark.is_none_or(|found| Some(found) == mark.map(str::as_bytes));
+        if is_own && last.as_ref() == Some(&content) {
             return Ok(());
         }
         // 做到一半失敗或又要重做時，畫好的已經不是上次的內容了。
         *last = None;
         drawn = true;
-        shortcuts::rebuild_groups(config, &places)?;
+        shortcuts::rebuild_groups(turn.config, &places, turn.patience, |_, _| Vec::new())?;
         // 設定檔有錯時舊捷徑還留著，不能當成做完了。
-        *last = config.errors.is_empty().then_some(content);
+        *last = turn.config.errors.is_empty().then_some(content);
         Ok(())
     });
     if drawn {
@@ -194,7 +180,7 @@ mod tests {
     use super::*;
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use taskbarpop_core::config::{self, Item};
+    use taskbarpop_core::config::{self, Group, Item};
     use taskbarpop_core::suggestions;
     use taskbarpop_core::testing::TempFolder;
     use taskbarpop_shell::com::in_sta;
@@ -243,7 +229,7 @@ mod tests {
             let rebuilder = Rebuilder::with(Tools {
                 groups: temp.file("groups.json"),
                 places: Box::new(move || used.clone()),
-                log: Box::new(move |line| lines.lock().unwrap().push(line)),
+                log: Arc::new(move |line| lines.lock().unwrap().push(line)),
                 notify: Box::new(move || {
                     count.fetch_add(1, Ordering::Relaxed);
                 }),
@@ -254,7 +240,7 @@ mod tests {
         /// 拖曳改成 names 並存檔。
         fn drag(&mut self, names: &str) {
             let file = self.temp.file("groups.json");
-            let before = Content::of_config(&config::load(&file));
+            let before = ShortcutContent::of_config(&config::load(&file));
             std::fs::write(&file, content(names)).unwrap();
             self.rebuilder.request(&before);
         }
@@ -375,5 +361,97 @@ mod tests {
         bench.drag("甲乙丙丁");
         bench.finish();
         assert!(bench.shows("甲乙丙丁"));
+    }
+
+    fn pending(bench: &Bench) -> PathBuf {
+        bench.temp.file("shortcuts.pending")
+    }
+
+    #[test]
+    fn mark_stays_until_the_rebuild_is_done() {
+        let mut bench = Bench::new("甲乙丙丁");
+        let held = rebuild_lock::Held::wait(&bench.temp.file("groups.json"), Duration::ZERO).unwrap();
+        bench.drag("乙甲丙丁");
+        let first = std::fs::read(pending(&bench)).unwrap();
+        bench.drag("丙乙甲丁");
+        assert!(!first.is_empty() && std::fs::read(pending(&bench)).unwrap() != first, "每次都不同");
+        drop(held);
+        bench.finish();
+        assert!(!pending(&bench).exists() && bench.shows("丙乙甲丁"));
+
+        // 沒有做成時留著，下一次做成才不見。
+        std::fs::remove_dir_all(&bench.places.shortcuts).unwrap();
+        std::fs::write(&bench.places.shortcuts, "占用名稱").unwrap();
+        bench.drag("甲乙丙丁");
+        bench.finish();
+        assert!(pending(&bench).exists());
+        std::fs::remove_file(&bench.places.shortcuts).unwrap();
+        bench.drag("甲乙丙丁戊");
+        bench.finish();
+        assert!(!pending(&bench).exists() && bench.shows("甲乙丙丁"));
+    }
+
+    #[test]
+    fn mark_left_by_someone_else_means_the_last_content_is_not_trusted() {
+        let mut bench = Bench::new("甲乙丙丁");
+        bench.drag("乙甲丙丁");
+        bench.finish();
+        // 別人改過又改回來，但是沒有做完。
+        mark(&bench.drawn());
+        std::fs::write(pending(&bench), "別人的").unwrap();
+        bench.drag("乙甲丙丁戊");
+        bench.finish();
+        assert!(bench.shows("乙甲丙丁") && !pending(&bench).exists());
+        // 沒有別人的記號時照舊跳過。
+        mark(&bench.drawn());
+        bench.drag("乙甲丙丁己");
+        bench.finish();
+        assert!(is_marked(&bench.drawn()));
+    }
+
+    #[test]
+    fn mark_left_while_waiting_in_line_means_the_last_content_is_not_trusted() {
+        let mut bench = Bench::new("甲乙丙丁");
+        bench.drag("乙甲丙丁");
+        bench.finish();
+        let held = rebuild_lock::Held::wait(&bench.temp.file("groups.json"), Duration::ZERO).unwrap();
+        bench.drag("乙甲丙丁戊");
+        mark(&bench.drawn());
+        std::fs::write(pending(&bench), "別人的").unwrap();
+        drop(held);
+        bench.finish();
+        assert!(bench.shows("乙甲丙丁") && !pending(&bench).exists());
+    }
+
+    #[test]
+    fn unfinished_rebuild_is_done_once_at_start() {
+        // 沒有記號時不重建。
+        let mut bench = Bench::new("甲乙丙丁");
+        bench.rebuilder.resume();
+        bench.finish();
+        assert!(!bench.places.shortcuts.exists());
+
+        // 又失敗時只寫記錄檔，記號留著。
+        std::fs::write(pending(&bench), "上次的").unwrap();
+        std::fs::write(&bench.places.shortcuts, "占用名稱").unwrap();
+        bench.rebuilder.resume();
+        bench.finish();
+        assert_eq!((bench.log.lock().unwrap().len(), std::fs::read_to_string(pending(&bench)).unwrap()), (1, "上次的".to_string()));
+
+        std::fs::remove_file(&bench.places.shortcuts).unwrap();
+        bench.rebuilder.resume();
+        bench.finish();
+        assert!(bench.shows("甲乙丙丁") && !pending(&bench).exists());
+        assert_eq!((bench.shortcuts(), bench.log.lock().unwrap().len()), (vec!["開發.lnk".to_string()], 1));
+    }
+
+    #[test]
+    fn mark_that_cannot_be_written_is_only_logged() {
+        let mut bench = Bench::new("甲乙丙丁");
+        std::fs::create_dir(pending(&bench)).unwrap();
+        bench.drag("乙甲丙丁");
+        bench.finish();
+        assert!(bench.shows("乙甲丙丁"));
+        assert_eq!(bench.log.lock().unwrap().len(), 1);
     }
 }

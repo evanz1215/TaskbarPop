@@ -21,6 +21,8 @@ pub struct Places {
     pub exe: PathBuf,
     pub shortcuts: PathBuf,
     pub icons: PathBuf,
+    /// 捷徑還沒重建完的記號。
+    pub pending: PathBuf,
     pub updates: UpdateFiles,
     /// None 時不碰開始功能表。
     pub start_menu: Option<PathBuf>,
@@ -35,6 +37,7 @@ impl Places {
             exe: exe.into(),
             shortcuts: paths::shortcuts_folder(),
             icons: paths::icons_folder(),
+            pending: paths::pending_file(&paths::groups_file()),
             updates: UpdateFiles::for_current_user(),
             start_menu: folders::start_menu(),
             desktop: folders::desktop(),
@@ -71,12 +74,20 @@ fn remove(exit: impl FnOnce() -> io::Result<bool>, places: &Places, log: &mut dy
         places.start_menu.as_ref().map_or(Ok(()), |folder| shortcuts::remove_own(folder, exe, log)),
         shortcuts::remove_from_desktop(&places.desktop, exe),
         remove_files(&places.icons, group_icons(&places.icons, log), log),
+        remove_if_exists(&places.pending),
         places.updates.own().and_then(|own| remove_files(&places.updates.folder, own, log)),
     ];
     for error in results.into_iter().filter_map(Result::err) {
         log(error.to_string());
     }
     0
+}
+
+fn remove_if_exists(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 fn remove_files(folder: &Path, files: Vec<PathBuf>, log: &mut dyn FnMut(String)) -> io::Result<()> {
@@ -127,7 +138,9 @@ mod tests {
     use crate::registry::{self, tests::TestKey};
     use crate::testing::without_home;
     use std::os::windows::fs::OpenOptionsExt;
-    use taskbarpop_core::config::{Group, Item};
+    use std::time::Duration;
+    use taskbarpop_core::config::{Config, Group, Item};
+    use taskbarpop_core::safe_file::Patience;
     use taskbarpop_core::testing::TempFolder;
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 
@@ -160,6 +173,7 @@ mod tests {
                 exe: self.exe(),
                 shortcuts: self.temp.file("shortcuts"),
                 icons: self.temp.file("icons"),
+                pending: self.temp.file("shortcuts.pending"),
                 updates: UpdateFiles::new(self.temp.file("updates"), self.temp.file("app-old")),
                 start_menu: Some(self.temp.file("start")),
                 desktop: self.temp.file("desktop"),
@@ -168,11 +182,12 @@ mod tests {
         }
         fn install(&self) {
             let items = vec![Item::app("檔案總管", "Microsoft.Windows.Explorer")];
-            let groups = [Group { id: "dev".into(), name: "開發".into(), items, icon: None }];
-            let keep = shortcuts::Keep { empty: &[], remove_old: true };
+            let groups = vec![Group { id: "dev".into(), name: "開發".into(), items, icon: None }];
             let (p, exe) = (self.places(), self.exe());
-            let written = shortcuts::rebuild(&groups, keep, &exe, &p.shortcuts, &p.icons).unwrap();
-            shortcuts::update_start_menu(&self.temp.file("start"), &written, keep, &exe, &p.icons, &["dev".into()]).unwrap();
+            let (config, patience) = (Config { groups, ..Default::default() }, Patience::new(Duration::ZERO));
+            let places =
+                shortcuts::Places { exe: exe.clone(), shortcuts: p.shortcuts.clone(), icons: p.icons, start_menu: p.start_menu };
+            shortcuts::rebuild_groups(&config, &places, &patience, |_, _| vec!["dev".into()]).unwrap();
             shortcuts::write_settings(&p.shortcuts, &exe).unwrap();
             shortcuts::write_desktop(&p.desktop, &exe).unwrap();
             self.auto_start(&exe).turn_on().unwrap();
@@ -217,6 +232,7 @@ mod tests {
             let content = std::fs::read(icons.join("dev.ico")).unwrap();
             std::fs::write(icons.join("old.ico"), &content[..content.len() - 1]).unwrap();
             std::fs::create_dir(place.temp.file("updates")).unwrap();
+            std::fs::write(place.temp.file("shortcuts.pending"), "還沒做完").unwrap();
             for name in ["TaskbarPop-Setup-1.1.0.exe", "state.json", "install.log"] {
                 std::fs::write(place.temp.file("updates").join(name), name).unwrap();
             }

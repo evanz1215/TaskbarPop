@@ -228,7 +228,7 @@ impl Fan {
             return;
         }
         self.open_all_waiting = false;
-        self.view.begin_closing();
+        self.view.begin_closing(now);
         (self.phase, self.started) = (Phase::Closing, Some(now));
         if !self.animate {
             self.phase = Phase::Closed;

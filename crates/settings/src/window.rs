@@ -304,7 +304,9 @@ impl SettingsWindow {
             error_log::write("結束前沒有存成");
         }
         self.close_hotkey_box(cx);
-        self.session.read(cx).wait_for_shortcuts();
+        if !self.session.read(cx).wait_for_shortcuts() {
+            error_log::write("結束前捷徑沒有做完，下次啟動時會再做");
+        }
         self.stop_watching(cx);
         true
     }
@@ -334,6 +336,7 @@ impl SettingsWindow {
         match event {
             Event::Noticed(notice) => self.show_notice(notice.clone(), cx),
             Event::SettingsWritten => self.look.update(cx, |look, cx| look.reload(cx)),
+            Event::Returned(targets) => self.icons.update(cx, |icons, cx| icons.forget(targets, cx)),
             // 檔案在別處改過後，面板的群組可能不在了；設定檔有錯時也不能復原。
             Event::Changed => {
                 let session = session.read(cx);

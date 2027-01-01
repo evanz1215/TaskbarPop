@@ -3,6 +3,7 @@
 use std::io;
 use std::marker::PhantomData;
 
+use windows::Win32::Foundation::{STG_E_ACCESSDENIED, STG_E_LOCKVIOLATION, STG_E_MEDIUMFULL, STG_E_SHAREVIOLATION};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows_core::{HRESULT, PWSTR};
@@ -53,9 +54,11 @@ pub fn in_sta<T: Send>(run: impl FnOnce() -> T + Send) -> T {
 }
 
 /// 包在 HRESULT 裡的 Win32 錯誤碼還原成原本的，才能和檔案的錯誤用同樣的方式判斷。
+/// 存取檔案的元件也可能回 STG_E_ 開頭的，其中這幾個的後半和 Win32 的代碼相同。
 pub fn to_io(error: windows_core::Error) -> io::Error {
     let code = error.code();
-    let win32 = (code.0 as u32) >> 16 == 0x8007;
+    let win32 = (code.0 as u32) >> 16 == 0x8007
+        || matches!(code, STG_E_ACCESSDENIED | STG_E_SHAREVIOLATION | STG_E_LOCKVIOLATION | STG_E_MEDIUMFULL);
     io::Error::from_raw_os_error(if win32 { code.0 & 0xFFFF } else { code.0 })
 }
 
@@ -79,4 +82,25 @@ pub fn take_text(text: PWSTR) -> Option<String> {
 pub fn text_in(buffer: &[u16]) -> String {
     let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::{E_FAIL, ERROR_SHARING_VIOLATION, STG_E_INVALIDHEADER};
+
+    #[test]
+    fn file_errors_of_components_become_windows_codes() {
+        for (code, expected) in [
+            (ERROR_SHARING_VIOLATION.to_hresult(), 32),
+            (STG_E_SHAREVIOLATION, 32),
+            (STG_E_LOCKVIOLATION, 33),
+            (STG_E_ACCESSDENIED, 5),
+            (STG_E_MEDIUMFULL, 112),
+            (E_FAIL, E_FAIL.0),
+            (STG_E_INVALIDHEADER, STG_E_INVALIDHEADER.0),
+        ] {
+            assert_eq!(check(code).unwrap_err().raw_os_error(), Some(expected), "{code:?}");
+        }
+    }
 }

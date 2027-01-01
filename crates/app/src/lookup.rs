@@ -1,17 +1,23 @@
 //! 記住圖示與項目的身分，展開時才不用重查。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use taskbarpop_core::config::Item;
 use taskbarpop_core::window_match::{self, AppIdentity, Listed, Opener};
 use taskbarpop_pop::view::Icon;
 use taskbarpop_shell::switcher::Search;
 
+use crate::events::Icons;
+
 #[derive(Default)]
 pub struct Lookup {
     pub icons: HashMap<Item, Arc<Icon>>,
     identities: HashMap<Item, AppIdentity>,
+    /// 圖示取不到、先用通用圖示代替的；下次展開時重試。
+    failed: HashSet<Item>,
+    /// 正在重試的那一批還留著另一端。
+    retrying: Weak<()>,
 }
 
 /// 一次查詢：查的期間可能會清掉記住的身分，所以先留一份已經知道的。
@@ -34,7 +40,37 @@ pub struct Found {
 impl Lookup {
     /// 設定檔變了，或設定視窗要求重新讀取：圖示與項目的身分都要重新載入。
     pub fn forget(&mut self) {
-        *self = Self::default();
+        self.icons.clear();
+        self.identities.clear();
+        // failed 與 retrying 留著：展開的視窗還在用那些通用圖示，重試也可能還沒做完。
+    }
+
+    pub fn remember(&mut self, icons: Icons) {
+        for (item, _) in &icons.loaded {
+            self.failed.remove(item);
+        }
+        self.icons.extend(icons.loaded);
+        self.failed.extend(icons.failed);
+    }
+
+    /// 沿用視窗上的圖示。項目的身分包含要不要用系統管理員身分，在選單改過的話 item 和展開時的 before 不同。
+    pub fn keep(&mut self, before: &Item, item: Item, icon: Arc<Icon>) {
+        if self.failed.contains(before) {
+            self.failed.insert(item.clone());
+        }
+        self.icons.insert(item, icon);
+    }
+
+    /// items 裡要重試圖示的；沒有要重試的，或上一批還沒做完時是 None。做完時丟掉一起回傳的東西，才能再重試。
+    /// 同時只有一批，離線的網路位置才不會越積越多。
+    pub fn retry_icons(&mut self, items: &[Item]) -> Option<(Vec<Item>, Arc<()>)> {
+        let failed = unique(items.iter().filter(|item| self.failed.contains(item)));
+        if failed.is_empty() || self.retrying.strong_count() > 0 {
+            return None;
+        }
+        let running = Arc::new(());
+        self.retrying = Arc::downgrade(&running);
+        Some((failed, running))
     }
 
     pub fn missing_icons<'a>(&self, items: impl Iterator<Item = &'a Item>) -> Vec<Item> {
@@ -146,6 +182,45 @@ mod tests {
         assert!(lookup.finish(opened, search(&[])).running.is_empty());
         assert_eq!(lookup.finish(retry, search(&[("A", known("A"))])).running, [(item("A"), 11)].into());
         assert!(lookup.plan(&items, true).unknown.is_empty());
+    }
+
+    fn loaded(names: &[&str], failed: &[&str]) -> Icons {
+        let icon = || Arc::new(Icon { image: taskbarpop_pop::raster::Bitmap::new(1, 1), pale: false });
+        Icons { loaded: names.iter().map(|name| (item(name), icon())).collect(), failed: failed.iter().map(|name| item(name)).collect() }
+    }
+
+    #[test]
+    fn failed_icons_are_retried_one_batch_at_a_time_until_they_load() {
+        let items = ["A", "B", "C", "A"].map(item);
+        let mut lookup = Lookup::default();
+        lookup.remember(loaded(&["A", "B", "C", "D"], &["A", "C", "D"]));
+        assert!(lookup.missing_icons(items.iter()).is_empty());
+        // 只重試這一組的，重複的只算一次。
+        let (wanted, running) = lookup.retry_icons(&items).unwrap();
+        assert_eq!(wanted, [item("A"), item("C")]);
+        assert!(lookup.retry_icons(&items).is_none(), "上一批還沒做完");
+        lookup.forget();
+        assert!(lookup.retry_icons(&items).is_none(), "重讀設定檔也不會多開一批");
+        // A 成功了，C 還是不行。
+        lookup.remember(loaded(&["A"], &[]));
+        drop(running);
+        assert_eq!(lookup.retry_icons(&items).unwrap().0, [item("C")]);
+        lookup.remember(loaded(&["C"], &[]));
+        assert!(lookup.retry_icons(&items).is_none());
+    }
+
+    #[test]
+    fn failed_icon_kept_from_the_window_is_still_retried() {
+        let mut lookup = Lookup::default();
+        let icons = loaded(&["A"], &["A"]);
+        let icon = icons.loaded[0].1.clone();
+        lookup.remember(icons);
+        lookup.forget();
+        // 在選單改成永遠以系統管理員身分執行。
+        let changed = Item { admin: true, ..item("A") };
+        lookup.keep(&item("A"), changed.clone(), icon);
+        assert!(lookup.missing_icons([&changed].into_iter()).is_empty());
+        assert_eq!(lookup.retry_icons(std::slice::from_ref(&changed)).unwrap().0, [changed]);
     }
 
     #[test]

@@ -40,9 +40,9 @@ pub struct App {
 /// 這台電腦沒有的 App 會停下來，不用通用圖示代替。
 pub fn app((name, id): (&str, &str)) -> App {
     let item = Item::app(name, id);
-    let icon = shell_icon::for_fan(&item);
-    assert!(icon.image != shell_icon::generic(shell_icon::SIZE_IN_FAN), "找不到 {name} 的圖示");
-    App { item, icon: icon.into() }
+    let found = shell_icon::for_fan(&item);
+    assert!(!found.failed, "找不到 {name} 的圖示");
+    App { item, icon: found.icon.into() }
 }
 
 pub fn apps(all: &[(&str, &str)]) -> Vec<App> {

@@ -17,12 +17,22 @@ pub const SIZES: [usize; 8] = [256, 64, 48, 40, 32, 24, 20, 16];
 const MARK: &[u8] = b"TaskbarPop group icon";
 
 pub fn write(path: &Path, icons: &[Bitmap]) -> io::Result<()> {
-    write_sizes(path, |size| render(icons, size))
+    safe_file::write_replaceable(path, &content(icons)?)
 }
 
 /// 用使用者選的圖片，不加底板。
 pub fn write_custom(path: &Path, image: &Bitmap) -> io::Result<()> {
-    write_sizes(path, |size| image.fitted(size))
+    safe_file::write_replaceable(path, &custom_content(image)?)
+}
+
+/// write 寫的內容；檔案被占用而要再試時，不用每次都重畫。
+pub fn content(icons: &[Bitmap]) -> io::Result<Vec<u8>> {
+    all_sizes(|size| render(icons, size))
+}
+
+/// write_custom 寫的內容。
+pub fn custom_content(image: &Bitmap) -> io::Result<Vec<u8>> {
+    all_sizes(|size| image.fitted(size))
 }
 
 /// 內容是這裡產生的；1.2.0 以前的檔案沒有記號，會是 false。
@@ -30,7 +40,7 @@ pub fn is_marked(content: &[u8]) -> bool {
     content.ends_with(MARK)
 }
 
-fn write_sizes(path: &Path, render: impl Fn(usize) -> Bitmap) -> io::Result<()> {
+fn all_sizes(render: impl Fn(usize) -> Bitmap) -> io::Result<Vec<u8>> {
     let images = SIZES.iter().map(|&size| encode_png(&render(size))).collect::<io::Result<Vec<_>>>()?;
     let mut file = vec![0, 0, 1, 0, SIZES.len() as u8, 0];
     let mut offset = 6 + 16 * images.len();
@@ -43,7 +53,7 @@ fn write_sizes(path: &Path, render: impl Fn(usize) -> Bitmap) -> io::Result<()> 
     }
     file.extend(images.concat());
     file.extend(MARK);
-    safe_file::write(path, &file)
+    Ok(file)
 }
 
 pub fn render(icons: &[Bitmap], size: usize) -> Bitmap {

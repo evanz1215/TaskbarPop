@@ -32,6 +32,7 @@ use windows_core::{GUID, HSTRING};
 
 use crate::diagnostics::{self, LogSummary, Screen, System};
 use crate::hotkey_recorder::{Input, Limits, Recorder, Report};
+use crate::icons::Icons;
 use crate::key_hook::Stop;
 use crate::name_box::NameBox;
 use crate::outside::{self, Choose, Open, Outside};
@@ -422,6 +423,18 @@ fn name_stops_at_forty_characters(cx: &mut TestAppContext) {
     ui.type_group_name(&"長".repeat(41));
     assert_eq!(ui.shown_group_name(), "長".repeat(40));
     assert_eq!(ui.saved()[0].name, "長".repeat(40));
+}
+
+#[gpui_kit::test]
+fn forty_emoji_stay_after_leaving_the_name(cx: &mut TestAppContext) {
+    let forty = "😀".repeat(40);
+    for typed in [40, 41] {
+        let mut ui = Ui::new(cx, Some(GROUPS));
+        ui.type_group_name(&"😀".repeat(typed));
+        ui.click(("group", 0usize));
+        assert_eq!((ui.shown_group_name(), ui.notice()), (forty.clone(), None), "{typed}");
+        assert_eq!(ui.saved()[0].name, forty, "{typed}");
+    }
 }
 
 #[gpui_kit::test]
@@ -2029,6 +2042,54 @@ fn missing_items_are_marked_until_the_file_is_back(cx: &mut TestAppContext) {
     assert_eq!(ui.notice(), None);
 }
 
+/// 項目回來後，圖示與能不能用系統管理員身分啟動都重新查一次；其他項目不重新載入。
+#[gpui_kit::test]
+fn item_that_is_back_gets_its_icon_again_only_once(cx: &mut TestAppContext) {
+    let (mut ui, a, _) = ui_with_real_files(cx);
+    let group = GroupDocument::load(&ui.bench.files.groups).groups()[0].clone();
+    let icons = ui.see(|view, _| view.icons.clone());
+    // 甲、乙各載入好過哪些圖；留著每一張，才能用是不是同一張來數載入幾次。
+    let loaded: Rc<RefCell<[Vec<Arc<RenderImage>>; 2]>> = Rc::default();
+    let record = {
+        let loaded = loaded.clone();
+        move |icons: Entity<Icons>, cx: &mut App| {
+            let pictures = icons.update(cx, |icons, cx| icons.pictures(&group, cx));
+            for (seen, picture) in loaded.borrow_mut().iter_mut().zip(&pictures[1..]) {
+                if let Some(picture) = picture.as_ref().filter(|picture| !seen.iter().any(|one| Arc::ptr_eq(one, picture))) {
+                    seen.push(picture.clone());
+                }
+            }
+        }
+    };
+    ui.bench.cx.update(|cx| {
+        record(icons.clone(), cx);
+        cx.observe(&icons, record).detach();
+    });
+    let times = || loaded.borrow().each_ref().map(Vec::len);
+    let shields = |ui: &mut Ui| [0usize, 1].map(|at| ui.has(("admin", at)));
+    wait_for(&mut ui, "原本的圖示", |ui| times() == [1, 1] && shields(ui) == [true, true]);
+
+    std::fs::remove_file(&a).unwrap();
+    ui.come_back();
+    assert!(ui.has(("missing", 0usize)));
+    assert_eq!((times(), shields(&mut ui)), ([1, 1], [true, true]));
+
+    // 換成同名的資料夾：在，但是不能用系統管理員身分啟動，看得出有沒有重新判斷。
+    std::fs::create_dir(&a).unwrap();
+    ui.come_back();
+    assert!(!ui.has(("missing", 0usize)));
+    wait_for(&mut ui, "甲重新載入的圖示", |_| times() == [2, 1]);
+    assert_eq!(shields(&mut ui), [false, true]);
+
+    // 一直都在，之後再檢查也不重新載入。
+    for _ in 0..3 {
+        ui.come_back();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    ui.settle();
+    assert_eq!((times(), shields(&mut ui)), ([2, 1], [false, true]));
+}
+
 #[gpui_kit::test]
 fn missing_item_can_be_pointed_at_another_file(cx: &mut TestAppContext) {
     let (mut ui, a, b) = ui_with_real_files(cx);
@@ -2815,6 +2876,27 @@ fn window_stays_open_when_it_cannot_save_unless_it_must_exit(cx: &mut TestAppCon
     assert!(ui.notice().is_some());
     drop(held);
     assert!(ui.act(|_, cx| view.update(cx, |view, cx| view.close(true, cx))));
+}
+
+#[gpui_kit::test]
+fn closing_before_the_shortcuts_are_done_is_logged_and_they_are_made_next_time(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    let (files, pending) = (ui.bench.files.clone(), ui.bench.home.0.file("shortcuts.pending"));
+    let held = taskbarpop_shell::rebuild_lock::Held::wait(&files.groups, Duration::from_secs(5)).unwrap();
+    let (session, view) = (ui.see(|view, _| view.session.clone()), ui.view.clone());
+    ui.act(|_, cx| session.update(cx, |session, cx| session.rename_group("改名", cx)));
+    assert!(ui.act(|_, cx| view.update(cx, |view, cx| view.close(false, cx))));
+    assert!(pending.exists());
+    assert_eq!(ui.bench.error_log().matches("\n\n").count(), 1, "{}", ui.bench.error_log());
+    // 真的程式這時已經結束；這裡的執行緒還在等，讓它等到逾時才放開。
+    ui.bench.built(&session);
+    drop(held);
+    assert!(pending.exists() && names_in(&files.shortcuts).is_empty());
+
+    let again = ui.bench.open();
+    ui.bench.built(&again);
+    assert!(names_in(&files.shortcuts).contains(&"改名.lnk".to_string()), "{:?}", names_in(&files.shortcuts));
+    assert!(files.icons.join("dev.ico").exists() && !pending.exists());
 }
 
 /* ---------- 匯出與匯入 ---------- */
