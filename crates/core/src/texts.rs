@@ -72,6 +72,9 @@ impl Texts {
     pub fn general_page(self) -> String {
         self.say("generalPage", &[], None)
     }
+    pub fn about_page(self) -> String {
+        self.say("aboutPage", &[], None)
+    }
     pub fn ok(self) -> String {
         self.say("ok", &[], None)
     }
@@ -413,7 +416,16 @@ impl Texts {
         self.say("playAgain", &[], None)
     }
 
-    // 一般頁
+    // 一般頁與關於頁
+    pub fn startup_section(self) -> String {
+        self.say("startupSection", &[], None)
+    }
+    pub fn open_group_section(self) -> String {
+        self.say("openGroupSection", &[], None)
+    }
+    pub fn files_section(self) -> String {
+        self.say("filesSection", &[], None)
+    }
     pub fn auto_start(self) -> String {
         self.say("autoStart", &[], None)
     }
@@ -542,6 +554,15 @@ impl Texts {
     }
     pub fn report_problem(self) -> String {
         self.say("reportProblem", &[], None)
+    }
+    pub fn project_and_license(self) -> String {
+        self.say("projectAndLicense", &[], None)
+    }
+    pub fn project_page(self) -> String {
+        self.say("projectPage", &[], None)
+    }
+    pub fn license(self) -> String {
+        self.say("license", &[], None)
     }
 
     // 備份與搬移：匯出、匯入與復原匯入

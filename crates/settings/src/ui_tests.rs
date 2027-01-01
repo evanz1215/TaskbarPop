@@ -1,5 +1,6 @@
 //! 整個設定視窗：用沒有畫面的視窗按按鈕、打字，再看檔案與畫面。
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -11,8 +12,10 @@ use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::Root;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestInput, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, MouseButton,
-    Pixels, PlatformInput, RenderImage, ScrollDelta, Task, TestAppContext, VisualTestContext, Window, point, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, DevicePixels, ElementId, ElementInputHandler, Entity, ExternalPaths, FileDropEvent, Font, FontId,
+    FontMetrics, FontRun, GlyphId, LineLayout, MouseButton, NoopTextSystem, Pixels, PlatformInput, PlatformTextSystem, RenderGlyphParams,
+    RenderImage, ScrollDelta, ShapedGlyph, SharedString, Size, Task, TestAppContext, TextRenderingMode, VisualTestContext, Window, point, px,
+    size,
 };
 use taskbarpop_core::backup_file;
 use taskbarpop_core::config::{Group, Item};
@@ -1561,10 +1564,10 @@ fn button_after_the_auto_start_note_goes_to_the_general_page(cx: &mut TestAppCon
     let mut ui = Ui::new(cx, Some(HOTKEY_GROUPS));
     ui.open_box();
     assert_eq!(ui.find("hotkey-open-general").label(), Some("前往設定"));
-    assert_eq!((ui.has("report-problem"), ui.find(("page", 2usize)).selected()), (false, Some(false)));
+    assert_eq!((ui.has("switch-windows"), ui.find(("page", 2usize)).selected()), (false, Some(false)));
     ui.click("hotkey-open-general");
     // 彈窗關閉，換成一般頁，焦點在側邊欄的「一般」。
-    assert_eq!((ui.has("report-problem"), ui.has("hotkey-box"), ui.has("hotkey-button")), (true, false, false));
+    assert_eq!((ui.has("switch-windows"), ui.has("hotkey-box"), ui.has("hotkey-button")), (true, false, false));
     let general = ui.find(("page", 2usize));
     assert_eq!((general.label(), general.selected(), general.focused()), (Some("一般"), Some(true), Some(true)));
 }
@@ -2354,9 +2357,8 @@ fn switching_to_open_windows_is_saved_both_ways(cx: &mut TestAppContext) {
     assert_eq!(ui.settings().when_running, WhenRunning::Launch);
     ui.click("switch-windows");
     assert_eq!(ui.settings().when_running, WhenRunning::Switch);
-    // 用別的資料夾執行時不能改啟動項目；沒有更新功能時沒有更新的兩列。
+    // 用別的資料夾執行時不能改啟動項目。
     assert_eq!(ui.find("auto-start").disabled(), Some(true));
-    assert!(!ui.has("auto-update") && !ui.has("update"));
 }
 
 #[gpui_kit::test]
@@ -2377,6 +2379,12 @@ impl Ui {
     /// 把一般頁的元件捲進畫面再點。
     fn click_general(&mut self, id: &'static str) {
         self.wheel_in("general-area", id);
+        self.click(id);
+    }
+
+    /// 把關於頁的元件捲進畫面再點。
+    fn click_about(&mut self, id: &'static str) {
+        self.wheel_in("about-area", id);
         self.click(id);
     }
 
@@ -2493,21 +2501,21 @@ fn display_options_do_not_play_the_preview_again(cx: &mut TestAppContext) {
     assert!(redone.get() > before);
 }
 
-/// 一般頁在四個新開關之後的控制項裡，更新、問題回報與匯出匯入的那些。
-const GENERAL_END: [&str; 7] = ["auto-update", "update", "open-log", "copy-diagnostics", "report-problem", "export-backup", "import-backup"];
+/// 關於頁由上到下的控制項。
+const ABOUT_CONTROLS: [&str; 7] = ["update", "auto-update", "open-log", "copy-diagnostics", "report-problem", "project-page", "license"];
 
-/// 德文的一般頁，每一列都有，每顆按鈕都能按。
-fn german_general(cx: &mut TestAppContext) -> Ui {
+/// 德文的這一頁，每一列都有，每顆按鈕都能按。
+fn german(cx: &mut TestAppContext, page: Page) -> Ui {
     let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
     std::fs::write(ui.bench.home.0.file("error.log"), "2026-01-02 03:04:05 壞了\n\n").unwrap();
     ui.use_language(Language::De);
-    ui.go_to(Page::General);
+    ui.go_to(page);
     ui
 }
 
 #[gpui_kit::test]
 fn long_german_general_rows_can_all_be_scrolled_to(cx: &mut TestAppContext) {
-    let mut ui = german_general(cx);
+    let mut ui = german(cx, Page::General);
     let whole = Bounds::new(point(px(0.), px(0.)), ui.act(|window, _| window.viewport_size()));
     assert_eq!((f32::from(whole.size.width), f32::from(whole.size.height)), (900., 640.));
     let area = ui.bounds("general-area");
@@ -2527,7 +2535,7 @@ fn long_german_general_rows_can_all_be_scrolled_to(cx: &mut TestAppContext) {
             assert!(inside.right() <= control.left(), "{id} 的 {text} {inside:?} 和開關 {control:?} 疊在一起");
         }
     }
-    for id in GENERAL_END {
+    for id in ["export-backup", "import-backup"] {
         ui.wheel_in("general-area", id);
         let bounds = ui.bounds(id);
         assert!(f32::from(bounds.size.height) > 0. && holds(area, bounds), "{id} {bounds:?} 捲不進 {area:?}");
@@ -2536,9 +2544,9 @@ fn long_german_general_rows_can_all_be_scrolled_to(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn focused_general_control_is_scrolled_into_view(cx: &mut TestAppContext) {
-    let mut ui = german_general(cx);
+    let mut ui = german(cx, Page::General);
     let area = ui.bounds("general-area");
-    for id in ["show-hint", "report-problem"] {
+    for id in ["show-hint", "import-backup"] {
         let bounds = ui.bounds(id);
         assert!(!holds(area, bounds), "{id} 一開始就看得到，測不出會不會捲動");
     }
@@ -2546,7 +2554,7 @@ fn focused_general_control_is_scrolled_into_view(cx: &mut TestAppContext) {
     // 左邊的分頁與語言；開機自動啟動在測試裡不能改，會跳過。
     ui.press("tab");
     ui.press("tab");
-    let order: Vec<_> = ["switch-windows"].into_iter().chain(POP_SWITCHES).chain(["open-shortcuts", "open-groups"]).chain(GENERAL_END).collect();
+    let order: Vec<_> = ["switch-windows"].into_iter().chain(POP_SWITCHES).chain(["open-shortcuts", "open-groups", "export-backup", "import-backup"]).collect();
     let mut check = |key: &str, id: &'static str| {
         ui.press(key);
         assert_eq!(ui.find(id).focused(), Some(true), "{key} 沒有到 {id}");
@@ -2561,21 +2569,514 @@ fn focused_general_control_is_scrolled_into_view(cx: &mut TestAppContext) {
     }
 }
 
+/* ---------- 關於頁與導覽 ---------- */
+
+impl Ui {
+    fn resize(&mut self, width: f32, height: f32) {
+        VisualTestContext::from_window(self.window, &self.bench.cx).simulate_resize(size(px(width), px(height)));
+        self.settle();
+        let now = self.act(|window, _| window.viewport_size());
+        assert_eq!((f32::from(now.width), f32::from(now.height)), (width, height));
+    }
+
+    /// 左側導覽目前選的是哪一項，以及焦點在哪一項。
+    fn nav_state(&mut self) -> (Vec<usize>, Vec<usize>) {
+        let items: Vec<_> = (0..4usize).map(|at| self.find(("page", at))).collect();
+        let which = |is: fn(&ElementSnapshot) -> bool| (0..4).filter(|at| is(&items[*at])).collect();
+        (which(|item| item.selected() == Some(true)), which(|item| item.focused() == Some(true)))
+    }
+}
+
+#[gpui_kit::test]
+fn about_is_at_the_bottom_of_the_navigation(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    for (width, height) in [(900., 640.), (720., 520.)] {
+        ui.resize(width, height);
+        let names = [0usize, 1, 2, 3].map(|at| ui.find(("page", at)).label().map(str::to_string));
+        assert_eq!(names, ["群組", "外觀", "一般", "關於"].map(|name| Some(name.to_string())));
+        assert!(!ui.has(("page", 4usize)));
+        let whole = Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)));
+        let [groups, look, general, about] = [0usize, 1, 2, 3].map(|at| ui.bounds(("page", at)));
+        let note = ui.bounds("right-away");
+        assert_eq!(ui.text("right-away").as_deref(), Some("變更會立即生效"));
+        for inside in [groups, look, general, about, note] {
+            assert!(f32::from(inside.size.height) > 0. && holds(whole, inside), "{inside:?} 超出 {whole:?}");
+        }
+        assert!(groups.bottom() <= look.top() && look.bottom() <= general.top());
+        assert!(about.bottom() <= note.top() && f32::from(note.top() - about.bottom()) <= 20., "{about:?} 不在 {note:?} 的正上方");
+        assert!(f32::from(about.top() - general.bottom()) >= 100., "{about:?} 和 {general:?} 之間沒有空白");
+    }
+}
+
+#[gpui_kit::test]
+fn keys_move_between_general_and_about(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.click(("page", 2usize));
+    assert_eq!((ui.nav_state(), ui.has("about-area")), ((vec![2], vec![2]), false));
+    for (key, at) in [("down", 3), ("down", 3), ("up", 2), ("end", 3), ("home", 0), ("end", 3)] {
+        ui.press(key);
+        assert_eq!(ui.nav_state(), (vec![at], vec![at]), "{key}");
+        let shown = ["detail", "options-area", "general-area", "about-area"].map(|id| ui.has(id));
+        assert_eq!(shown, [0, 1, 2, 3].map(|page| page == at), "{key}");
+    }
+    assert_eq!(ui.find(("page", 3usize)).label(), Some("關於"));
+}
+
+#[gpui_kit::test]
+fn assistive_technology_reads_about_as_the_last_of_four_pages(cx: &mut TestAppContext) {
+    use taskbarpop_core::json::{self, Value};
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    VisualTestContext::from_window(ui.window, &ui.bench.cx).simulate_accessibility_activation();
+    ui.settle();
+    let tree = ui.act(|window, _| window.debug_a11y_tree_json()).expect("沒有輔助工具讀的內容");
+    let tree = json::parse(&tree).unwrap();
+    let Some(Value::Object(nodes)) = tree.get("nodes") else { panic!("{tree:?}") };
+    let number = |node: &Value, name: &str| match node.get(name) {
+        Some(Value::Number(number)) => number.parse::<usize>().ok(),
+        _ => None,
+    };
+    let found = |role: &str, label: &str| {
+        let mut nodes = nodes.iter().filter_map(|(_, node)| node.get("aria"));
+        nodes.find(|node| node.get("role").and_then(Value::as_str) == Some(role) && node.get("label").and_then(Value::as_str) == Some(label))
+    };
+    // 位置從 0 算起，AccessKit 交給 Windows 時才加一；共幾項則取自清單。
+    for (at, name) in ["群組", "外觀", "一般", "關於"].into_iter().enumerate() {
+        let item = found("ListBoxOption", name).unwrap_or_else(|| panic!("讀不到「{name}」"));
+        assert_eq!(number(item, "position_in_set"), Some(at), "{name}");
+    }
+    assert_eq!(number(found("ListBox", "頁面").expect("讀不到清單"), "size_of_set"), Some(4));
+}
+
+#[gpui_kit::test]
+fn general_and_about_each_have_their_own_rows(cx: &mut TestAppContext) {
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
+    ui.go_to(Page::General);
+    for id in ABOUT_CONTROLS {
+        assert!(!ui.has(id), "一般頁還有 {id}");
+    }
+    let row = |name: &str| ElementId::from(gpui_kit::SharedString::from(format!("row-{name}")));
+    let order = [
+        "startup-section".into(),
+        row("語言（Language）"),
+        row("開機時自動啟動"),
+        "open-group-section".into(),
+        row("切換到已開的視窗"),
+        row("滑鼠離開後自動收合"),
+        row("顯示 App 名稱"),
+        row("顯示執行中的小點"),
+        row("顯示開新視窗的提示"),
+        "files-section".into(),
+        row("群組捷徑"),
+        row("設定檔"),
+        row("備份與搬移"),
+    ];
+    let bounds = order.map(|id| ui.bounds(id));
+    for pair in bounds.windows(2) {
+        assert!(pair[0].bottom() <= pair[1].top(), "{pair:?}");
+    }
+    let titles = ["startup-section", "open-group-section", "files-section"].map(|id| ui.find(id).label().unwrap_or_default().to_string());
+    assert_eq!(titles, ["啟動與語言", "展開群組", "檔案與備份"]);
+
+    ui.go_to(Page::About);
+    assert_eq!(ui.text("version"), Some(format!("版本 {}", taskbarpop_core::version::CURRENT)));
+    ui.goes_down_in_order(&["version", "auto-update", "open-log", "project-page"]);
+    ui.goes_down_in_order(&["update", "auto-update", "report-problem", "license"]);
+    let project = ui.bounds(row("專案與授權"));
+    assert!(holds(project, ui.bounds("project-page")) && holds(project, ui.bounds("license")));
+    for id in ["switch-windows", "auto-start", "open-shortcuts", "open-groups", "export-backup", "import-backup"] {
+        assert!(!ui.has(id), "關於頁有 {id}");
+    }
+}
+
+#[gpui_kit::test]
+fn project_links_open_only_when_pressed(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.go_to(Page::About);
+    assert_eq!((ui.calls.opened.borrow().len(), ui.calls.sent.borrow().len(), ui.calls.fetched.borrow().len()), (0, 0, 0));
+    ui.click_about("project-page");
+    let project = Open::Page("GitHub 專案頁".into(), "https://github.com/evanz1215/TaskbarPop".into());
+    assert_eq!(*ui.calls.opened.borrow(), [project.clone()]);
+    ui.click_about("license");
+    let license = Open::Page("授權條款".into(), "https://github.com/evanz1215/TaskbarPop/blob/main/LICENSE".into());
+    assert_eq!(*ui.calls.opened.borrow(), [project, license]);
+    // 打不開時說原因。
+    *ui.calls.open_problem.borrow_mut() = Some("打不開".into());
+    ui.click_about("project-page");
+    assert_eq!(ui.notice().as_deref(), Some("打不開"));
+}
+
+#[gpui_kit::test]
+fn about_page_without_updates_shows_only_the_version(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    std::fs::write(ui.bench.home.0.file("error.log"), "2026-01-02 03:04:05 壞了\n\n").unwrap();
+    ui.go_to(Page::About);
+    assert_eq!(ui.text("version"), Some(format!("版本 {}", taskbarpop_core::version::CURRENT)));
+    for id in ["update", "update-status", "auto-update"] {
+        assert!(!ui.has(id), "{id}");
+    }
+    ui.goes_down_in_order(&["version", "open-log", "project-page"]);
+    for id in ["open-log", "report-problem", "project-page", "license"] {
+        ui.click_about(id);
+    }
+    let page = |name: &str, address: &str| Open::Page(name.into(), address.into());
+    let expected = [
+        Open::ErrorLog,
+        page("回報問題", diagnostics::REPORT_PAGE),
+        page("GitHub 專案頁", diagnostics::PROJECT_PAGE),
+        page("授權條款", diagnostics::LICENSE_PAGE),
+    ];
+    assert_eq!(*ui.calls.opened.borrow(), expected);
+    ui.click_about("copy-diagnostics");
+    assert_eq!(ui.notice().as_deref(), Some("已複製"));
+}
+
+#[gpui_kit::test]
+fn diagnostics_follow_auto_start_changed_on_the_general_page(cx: &mut TestAppContext) {
+    let key = TestKey::new();
+    let mut ui = Ui::with(cx, Some(GROUPS), false, |_, calls| *calls.auto_start_key.borrow_mut() = Some(key.0.clone()));
+    let copied = |ui: &mut Ui| {
+        ui.go_to(Page::About);
+        ui.click_about("copy-diagnostics");
+        let text = ui.bench.cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        text.lines().find(|line| line.starts_with("Auto start: ")).map(str::to_string)
+    };
+    assert_eq!(copied(&mut ui).as_deref(), Some("Auto start: off"));
+    // 測試裡的開關不能按，所以直接改它會改的登錄值。
+    registry::write_text(HKEY_CURRENT_USER, &format!(r"{}\Run", key.0), VALUE_NAME, "x").unwrap();
+    ui.go_to(Page::General);
+    assert_eq!(ui.find("auto-start").checked(), Some(true));
+    assert_eq!(copied(&mut ui).as_deref(), Some("Auto start: on"));
+    registry::delete(HKEY_CURRENT_USER, &format!(r"{}\Run", key.0), VALUE_NAME).unwrap();
+    ui.go_to(Page::General);
+    assert_eq!(ui.find("auto-start").checked(), Some(false));
+    assert_eq!(copied(&mut ui).as_deref(), Some("Auto start: off"));
+}
+
+#[gpui_kit::test]
+fn long_german_about_controls_are_reached_and_scrolled_into_view(cx: &mut TestAppContext) {
+    let mut ui = german(cx, Page::About);
+    for (width, height) in [(900., 640.), (720., 520.)] {
+        ui.resize(width, height);
+        let (whole, area) = (Bounds::new(point(px(0.), px(0.)), size(px(width), px(height))), ui.bounds("about-area"));
+        assert!(f32::from(area.size.height) > 0. && holds(whole, area), "{area:?} 超出視窗");
+        for id in ABOUT_CONTROLS {
+            ui.wheel_in("about-area", id);
+            let bounds = ui.bounds(id);
+            assert!(f32::from(bounds.size.height) > 0. && holds(area, bounds), "{id} {bounds:?} 捲不進 {area:?}");
+        }
+        ui.act(|window, cx| window.blur(cx));
+        // 左邊的分頁。
+        ui.press("tab");
+        let back = ABOUT_CONTROLS.into_iter().rev().skip(1).map(|id| ("shift-tab", id));
+        for (key, id) in ABOUT_CONTROLS.into_iter().map(|id| ("tab", id)).chain(back) {
+            ui.press(key);
+            assert_eq!(ui.find(id).focused(), Some(true), "{key} 沒有到 {id}");
+            let bounds = ui.bounds(id);
+            assert!(holds(area, bounds), "{key} 到 {id}，但是 {bounds:?} 沒有捲進 {area:?}");
+        }
+    }
+}
+
+/* ---------- 九種語言的排版 ---------- */
+
+/// 一個字的寬度是字級的幾倍：全形字是整個字，其他的取比 Segoe UI 的平均寬一點的值。
+fn em(character: char) -> f32 {
+    // 韓文、中日文與全形標點。
+    if matches!(character, '\u{1100}'..='\u{11FF}' | '\u{2E80}'..='\u{D7FF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FF60}') { 1. } else { 0.6 }
+}
+
+/// 測試內建的假字型把每個字都當成半形，量不出中日韓文的換行；這個分開算，也不受電腦上有哪些字型影響。
+struct WideText;
+
+impl PlatformTextSystem for WideText {
+    fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> gpui_kit::Result<()> {
+        NoopTextSystem.add_fonts(fonts)
+    }
+
+    fn all_font_names(&self) -> Vec<String> {
+        NoopTextSystem.all_font_names()
+    }
+
+    fn font_id(&self, descriptor: &Font) -> gpui_kit::Result<FontId> {
+        NoopTextSystem.font_id(descriptor)
+    }
+
+    fn font_metrics(&self, font: FontId) -> FontMetrics {
+        NoopTextSystem.font_metrics(font)
+    }
+
+    fn typographic_bounds(&self, font: FontId, glyph: GlyphId) -> gpui_kit::Result<Bounds<f32>> {
+        NoopTextSystem.typographic_bounds(font, glyph)
+    }
+
+    fn advance(&self, font: FontId, glyph: GlyphId) -> gpui_kit::Result<Size<f32>> {
+        let units = self.font_metrics(font).units_per_em as f32;
+        Ok(size(char::from_u32(glyph.0).map_or(0., em) * units, 0.))
+    }
+
+    fn glyph_for_char(&self, _: FontId, character: char) -> Option<GlyphId> {
+        Some(GlyphId(character as u32))
+    }
+
+    fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> gpui_kit::Result<Bounds<DevicePixels>> {
+        NoopTextSystem.glyph_raster_bounds(params)
+    }
+
+    fn rasterize_glyph(&self, params: &RenderGlyphParams, bounds: Bounds<DevicePixels>) -> gpui_kit::Result<(Size<DevicePixels>, Vec<u8>)> {
+        NoopTextSystem.rasterize_glyph(params, bounds)
+    }
+
+    fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+        let mut line = NoopTextSystem.layout_line(text, font_size, runs);
+        let mut at = px(0.);
+        let glyphs: Vec<_> = text
+            .char_indices()
+            .map(|(index, character)| {
+                let glyph = ShapedGlyph { id: GlyphId(character as u32), position: point(at, px(0.)), index, is_emoji: false };
+                at += font_size * em(character);
+                glyph
+            })
+            .collect();
+        if let Some(run) = line.runs.first_mut() {
+            run.glyphs = glyphs.into_iter().collect();
+        }
+        line.width = at;
+        line
+    }
+
+    fn recommended_rendering_mode(&self, font: FontId, font_size: Pixels) -> TextRenderingMode {
+        NoopTextSystem.recommended_rendering_mode(font, font_size)
+    }
+}
+
+/// 最長的一個單字有多寬；中日文的字與字之間都可以換行。
+fn longest_word(text: &str, font_size: f32) -> f32 {
+    let words = text.split(|c: char| c.is_whitespace() || c == '-' || em(c) == 1.);
+    words.map(|word| word.chars().map(em).sum::<f32>() * font_size).fold(0., f32::max)
+}
+
+fn overlap(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    let slack = px(0.5);
+    a.left() + slack < b.right() && b.left() + slack < a.right() && a.top() + slack < b.bottom() && b.top() + slack < a.bottom()
+}
+
+/// 用分得出全形字的字型開視窗，每一列都有、每顆按鈕都能按；做完後關掉。
+fn with_wide_text(cx: &mut TestAppContext, test: impl FnOnce(&mut Ui)) {
+    let mut cx = TestAppContext::build_with_text_system(cx.dispatcher.clone(), None, Arc::new(WideText));
+    let mut ui = Ui::with(&mut cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
+    std::fs::write(ui.bench.home.0.file("error.log"), "2026-01-02 03:04:05 壞了\n\n").unwrap();
+    test(&mut ui);
+    drop(ui);
+    cx.quit();
+}
+
+impl Ui {
+    /// 把一列捲進畫面，再看文字與控制項都在列裡、沒有疊在一起，單字和按鈕上的字也放得下。
+    /// texts 是每段文字的識別碼、內容與字級。
+    fn row_fits(&mut self, area_id: &'static str, row_id: &ElementId, texts: &[(ElementId, String, f32)], controls: &[ElementId]) {
+        self.wheel_in(area_id, row_id.clone());
+        let what = format!("{:?} 的 {row_id:?}", Texts::current().0);
+        let (area, row) = (self.bounds(area_id), self.bounds(row_id.clone()));
+        assert!(f32::from(row.size.height) > 0. && holds(area, row), "{what} {row:?} 捲不進 {area:?}");
+        let mut seen: Vec<(ElementId, Bounds<Pixels>)> = Vec::new();
+        for (id, text, font_size) in texts {
+            let bounds = self.act(|window, _| window.within(row_id.clone()).find(id.clone()).bounds());
+            let word = longest_word(text, *font_size);
+            assert!(f32::from(bounds.size.width) + 0.5 >= word, "{what}：{bounds:?} 放不下「{text}」最長的單字，要 {word}");
+            seen.push((id.clone(), bounds));
+        }
+        for id in controls {
+            let control = self.find(id.clone());
+            let (bounds, label) = (control.bounds(), control.label().unwrap_or_default().to_string());
+            if control.role() == Some(gpui_kit::Role::Button) {
+                let width: f32 = label.chars().map(em).sum::<f32>() * 14.;
+                assert!(f32::from(bounds.size.width) + 0.5 >= width, "{what}：{bounds:?} 放不下「{label}」，要 {width}");
+            }
+            seen.push((id.clone(), bounds));
+        }
+        for (at, (id, bounds)) in seen.iter().enumerate() {
+            assert!(f32::from(bounds.size.height) > 0. && holds(row, *bounds), "{what}：{id:?} {bounds:?} 超出 {row:?}");
+            for (other, beside) in &seen[at + 1..] {
+                assert!(!overlap(*bounds, *beside), "{what}：{id:?} {bounds:?} 和 {other:?} {beside:?} 疊在一起");
+            }
+        }
+    }
+
+    /// 用 style::row 排的一列，右邊整塊控制項也不能疊到文字。
+    fn setting_row_fits(&mut self, area_id: &'static str, title: String, hint: Option<String>, controls: &[ElementId]) {
+        let row_id = ElementId::from(SharedString::from(format!("row-{title}")));
+        let hint = hint.map(|hint| (ElementId::from(SharedString::from(format!("hint-{title}"))), hint, 12.));
+        let texts: Vec<_> = [(ElementId::from("title"), title, 14.)].into_iter().chain(hint).collect();
+        self.row_fits(area_id, &row_id, &texts, controls);
+        let inside = |ui: &mut Self, id: ElementId| ui.act(|window, _| window.within(row_id.clone()).find(id).bounds());
+        let whole = inside(self, "control".into());
+        assert!(holds(self.bounds(row_id.clone()), whole), "{row_id:?} 的控制項 {whole:?} 超出");
+        for (id, text, _) in &texts {
+            let bounds = inside(self, id.clone());
+            assert!(!overlap(bounds, whole), "{row_id:?} 的「{text}」{bounds:?} 和控制項 {whole:?} 疊在一起");
+        }
+        for id in controls {
+            assert!(holds(whole, self.bounds(id.clone())), "{row_id:?} 的 {id:?} 超出 {whole:?}");
+        }
+    }
+
+    fn version_row_fits(&mut self, state: &taskbarpop_update::state::State) {
+        let texts = Texts::current();
+        let look = crate::update_look::UpdateLook::of(state, true, texts);
+        assert_eq!(self.text("update-status"), Some(look.status.clone()));
+        assert_eq!(self.find("update").label(), Some(look.button.as_str()));
+        let version = texts.version_label(taskbarpop_core::version::CURRENT);
+        let shown = [("version".into(), version, 14.), ("update-status".into(), look.status, 12.)];
+        let link = look.link.map(|_| ElementId::from("update-link"));
+        let controls: Vec<_> = link.into_iter().chain([ElementId::from("update")]).collect();
+        self.row_fits("about-area", &"version-row".into(), &shown, &controls);
+    }
+}
+
+#[gpui_kit::test]
+fn navigation_and_general_rows_fit_the_smallest_window_in_every_language(cx: &mut TestAppContext) {
+    with_wide_text(cx, |ui| {
+        ui.resize(720., 520.);
+        ui.go_to(Page::General);
+        let whole = Bounds::new(point(px(0.), px(0.)), size(px(720.), px(520.)));
+        for language in Language::ALL {
+            ui.use_language(language);
+            let t = Texts(language);
+            assert_eq!(Texts::current(), t);
+            let note = ui.bounds("right-away");
+            assert!(holds(whole, note) && f32::from(note.size.width) >= longest_word(&t.changes_apply_right_away(), 12.), "{language:?} {note:?}");
+            let mut above = px(0.);
+            for (at, name) in [t.groups_page(), t.appearance_page(), t.general_page(), t.about_page()].into_iter().enumerate() {
+                let item = ui.bounds(("page", at));
+                let text = ui.act(|window, _| window.within(("page", at)).find("name").bounds());
+                let width = name.chars().map(em).sum::<f32>() * 14.;
+                assert!(holds(whole, item) && item.top() >= above && item.bottom() <= note.top(), "{language:?}「{name}」{item:?}");
+                // 一行高 21，換行就不只了。
+                let one_line = f32::from(text.size.height) <= 21.5 && f32::from(text.size.width) + 0.5 >= width;
+                assert!(one_line && holds(item, text), "{language:?}「{name}」{text:?} 放不進 {item:?}");
+                above = item.bottom();
+            }
+            let area = ui.bounds("general-area");
+            assert!(holds(whole, area), "{language:?} {area:?}");
+            let titles = [("startup-section", t.startup_section()), ("open-group-section", t.open_group_section()), ("files-section", t.files_section())];
+            for (id, title) in titles {
+                ui.wheel_in("general-area", id);
+                let bounds = ui.bounds(id);
+                assert_eq!(ui.find(id).label(), Some(title.as_str()));
+                assert!(f32::from(bounds.size.height) > 0. && holds(area, bounds), "{language:?}「{title}」{bounds:?} 捲不進 {area:?}");
+            }
+            let language_box = ui.act(|window, _| window.find_by_label(&t.language_label()).bounds());
+            let rows: [(String, String, &[&'static str]); 10] = [
+                (t.language_label(), t.language_hint(), &[]),
+                (t.auto_start(), t.auto_start_hint(), &["auto-start"]),
+                (t.switch_to_open_windows(), t.switch_to_open_windows_hint(), &["switch-windows"]),
+                (t.collapse_on_leave(), t.collapse_on_leave_hint(), &["collapse-on-leave"]),
+                (t.show_names(), t.show_names_hint(), &["show-names"]),
+                (t.show_dots(), t.show_dots_hint(), &["show-dots"]),
+                (t.show_hint(), t.show_hint_hint(), &["show-hint"]),
+                (t.group_shortcuts(), t.group_shortcuts_hint(), &["open-shortcuts"]),
+                (t.settings_file(), t.settings_file_hint(), &["open-groups"]),
+                (t.backup(), t.backup_hint(), &["export-backup", "import-backup"]),
+            ];
+            assert_eq!(f32::from(language_box.size.width), 190., "{language:?}");
+            for (title, hint, controls) in rows {
+                let controls: Vec<_> = controls.iter().map(|id| ElementId::from(*id)).collect();
+                ui.setting_row_fits("general-area", title, Some(hint), &controls);
+            }
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn about_rows_fit_the_smallest_window_in_every_language(cx: &mut TestAppContext) {
+    use taskbarpop_update::{manifest::Manifest, state::{State, Status}};
+    with_wide_text(cx, |ui| {
+        ui.resize(720., 520.);
+        let path = ui.bench.files.update_state.clone().unwrap();
+        for status in [Status::None, Status::UpToDate, Status::Ready, Status::DownloadFailed, Status::InstallFailed] {
+            let manifest = Manifest { version: "12.34.56".into(), size: 2_000_000, sha256: "a".repeat(64), signature: "AAAA".into() };
+            let state = State { status, last_checked: Some(0), manifest: Some(manifest), ..Default::default() };
+            state.write(&path, true).unwrap();
+            ui.go_to(Page::General);
+            ui.go_to(Page::About);
+            for language in Language::ALL {
+                ui.use_language(language);
+                let t = Texts(language);
+                assert_eq!(Texts::current(), t);
+                ui.version_row_fits(&state);
+                // 其他列和更新的狀態無關，看一次就好。
+                if status != Status::None {
+                    continue;
+                }
+                ui.setting_row_fits("about-area", t.auto_update(), Some(t.auto_update_hint()), &["auto-update".into()]);
+                let reports = ["open-log", "copy-diagnostics", "report-problem"].map(ElementId::from);
+                ui.setting_row_fits("about-area", t.problem_reports(), Some(t.problem_reports_hint()), &reports);
+                ui.setting_row_fits("about-area", t.project_and_license(), None, &["project-page", "license"].map(ElementId::from));
+            }
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn chinese_about_page_needs_no_scrolling_in_the_usual_window(cx: &mut TestAppContext) {
+    with_wide_text(cx, |ui| {
+        ui.resize(900., 640.);
+        ui.go_to(Page::About);
+        let area = ui.bounds("about-area");
+        let rows = ["version-row", "row-自動更新", "row-問題回報", "row-專案與授權"];
+        for id in rows.into_iter().chain(ABOUT_CONTROLS) {
+            let bounds = ui.bounds(SharedString::from(id));
+            assert!(f32::from(bounds.size.height) > 0. && holds(area, bounds), "{id} {bounds:?} 不捲動就看不到，{area:?}");
+        }
+        // 往下捲也不會動，表示下面沒有別的東西。
+        let before = ui.bounds("row-專案與授權");
+        ui.act(|window, cx| window.scroll("about-area", ScrollDelta::Pixels(point(px(0.), px(-500.))), cx));
+        ui.settle();
+        assert_eq!(ui.bounds("row-專案與授權"), before);
+    });
+}
+
+#[gpui_kit::test]
+fn assistive_technology_reads_the_section_titles_as_headings(cx: &mut TestAppContext) {
+    use taskbarpop_core::json::{self, Value};
+    let mut ui = Ui::new(cx, Some(GROUPS));
+    ui.go_to(Page::General);
+    VisualTestContext::from_window(ui.window, &ui.bench.cx).simulate_accessibility_activation();
+    ui.settle();
+    let tree = ui.act(|window, _| window.debug_a11y_tree_json()).expect("沒有輔助工具讀的內容");
+    let tree = json::parse(&tree).unwrap();
+    let Some(Value::Object(nodes)) = tree.get("nodes") else { panic!("{tree:?}") };
+    let headings = nodes.iter().filter_map(|(_, node)| node.get("aria")).filter(|node| node.get("role").and_then(Value::as_str) == Some("Heading"));
+    let mut read: Vec<_> = headings
+        .map(|node| {
+            let level = match node.get("level") {
+                Some(Value::Number(level)) => level.parse::<usize>().ok(),
+                _ => None,
+            };
+            (level, node.get("label").and_then(Value::as_str).unwrap_or_default().to_string())
+        })
+        .collect();
+    read.sort();
+    let mut expected = [(1, "一般"), (2, "啟動與語言"), (2, "展開群組"), (2, "檔案與備份")].map(|(level, name)| (Some(level), name.to_string()));
+    expected.sort();
+    assert_eq!(read, expected);
+}
+
 #[gpui_kit::test]
 fn update_button_waits_and_reports_no_answer(cx: &mut TestAppContext) {
     let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, calls| {
         bench.files.update_state = Some(bench.home.0.file("update.json"));
         calls.answers.borrow_mut().push_back(Task::ready(false));
     });
-    ui.go_to(Page::General);
-    ui.click_general("update");
+    ui.go_to(Page::About);
+    ui.click_about("update");
     assert_eq!(*ui.calls.sent.borrow(), [Request::CheckUpdate]);
     assert_eq!(ui.notice(), Some(Texts::current().background_not_responding()));
     let (sender, receiver) = futures::channel::oneshot::channel::<bool>();
     let waiting = ui.bench.cx.update(|cx| cx.background_spawn(async move { receiver.await.unwrap_or(false) }));
     ui.calls.answers.borrow_mut().push_back(waiting);
     ui.act(|window, cx| window.press("tab", cx));
-    ui.click_general("update");
+    ui.click_about("update");
     assert_eq!(ui.find("update").disabled(), Some(true));
     sender.send(true).unwrap();
     ui.settle();
@@ -2588,11 +3089,11 @@ fn automatic_updates_are_on_by_default_and_switching_changes_nothing_else(cx: &m
         bench.files.update_state = Some(bench.home.0.file("update.json"));
         std::fs::write(&bench.files.settings, r#"{ "theme": "dark", "other": 1 }"#).unwrap();
     });
-    ui.go_to(Page::General);
+    ui.go_to(Page::About);
     assert_eq!(ui.find("auto-update").checked(), Some(true));
-    ui.click_general("auto-update");
+    ui.click_about("auto-update");
     assert_eq!(std::fs::read_to_string(&ui.bench.files.settings).unwrap(), "{ \"theme\": \"dark\", \"other\": 1, \"autoUpdate\": \"off\" }\n");
-    ui.click_general("auto-update");
+    ui.click_about("auto-update");
     assert_eq!(ui.settings(), Settings { theme: Theme::Dark, ..Default::default() });
 }
 
@@ -2600,7 +3101,7 @@ fn automatic_updates_are_on_by_default_and_switching_changes_nothing_else(cx: &m
 fn update_state_is_followed_and_stays_while_the_file_cannot_be_read(cx: &mut TestAppContext) {
     use taskbarpop_update::{manifest::Manifest, state::{State, Status}};
     let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
-    ui.go_to(Page::General);
+    ui.go_to(Page::About);
     let path = ui.bench.files.update_state.clone().unwrap();
     let write = |minor: i32| {
         let manifest = Manifest { version: format!("9.{minor}.0"), size: 2_000_000, sha256: "a".repeat(64), signature: "AAAA".into() };
@@ -2639,7 +3140,7 @@ fn problem_reports_open_the_log_copy_diagnostics_and_open_the_issue_page(cx: &mu
         screens: vec![Screen { width: 2560, height: 1440, scale: 150 }, Screen { width: 1920, height: 1080, scale: 100 }],
         error_log: LogSummary { entries: 2, last: Some("2026-01-02 03:04:05".into()) },
     };
-    ui.go_to(Page::General);
+    ui.go_to(Page::About);
     let texts = Texts::current();
     let labels = ui.labels();
     for text in ["打開記錄檔", "複製診斷資訊", "回報問題"] {
@@ -2655,18 +3156,18 @@ fn problem_reports_open_the_log_copy_diagnostics_and_open_the_issue_page(cx: &mu
 
     // 沒有記錄檔時不能按，按了也不會打開任何東西。
     assert_eq!(ui.find("open-log").disabled(), Some(true));
-    ui.click_general("open-log");
+    ui.click_about("open-log");
     assert_eq!(*ui.calls.opened.borrow(), []);
     std::fs::write(&log, "2026-01-02 03:04:05 讀不到 C:\\Users\\someone\n\n").unwrap();
     ui.go_to(Page::Look);
-    ui.go_to(Page::General);
+    ui.go_to(Page::About);
     assert_ne!(ui.find("open-log").disabled(), Some(true));
-    ui.click_general("open-log");
+    ui.click_about("open-log");
     assert_eq!(*ui.calls.opened.borrow(), [Open::ErrorLog]);
 
     assert_eq!(ui.bench.cx.read_from_clipboard().and_then(|item| item.text()), None);
     assert_eq!(ui.notice(), None);
-    ui.click_general("copy-diagnostics");
+    ui.click_about("copy-diagnostics");
     assert_eq!(ui.calls.described.get(), 1);
     assert_eq!(ui.notice(), Some("已複製".to_string()));
     // 朗讀用的那一份（測試工具量不到它本身）不占版面：占了的話提示框會被它往右擠，不在正中間。
@@ -2707,7 +3208,7 @@ fn problem_reports_open_the_log_copy_diagnostics_and_open_the_issue_page(cx: &mu
 
     // 提示框在下面中間，會蓋住捲到底的按鈕。
     ui.let_notice_go();
-    ui.click_general("report-problem");
+    ui.click_about("report-problem");
     assert_eq!(diagnostics::REPORT_PAGE, "https://github.com/evanz1215/TaskbarPop/issues/new");
     let page = Open::Page("回報問題".into(), "https://github.com/evanz1215/TaskbarPop/issues/new".into());
     assert_eq!(*ui.calls.opened.borrow(), [Open::ErrorLog, page]);
@@ -2731,12 +3232,21 @@ fn every_language_translates_every_page(cx: &mut TestAppContext) {
         has(&mut ui, texts.show_names());
         has(&mut ui, texts.show_dots());
         has(&mut ui, texts.show_hint());
+        has(&mut ui, texts.export_backup());
+        has(&mut ui, texts.import_backup());
+        has(&mut ui, texts.startup_section());
+        has(&mut ui, texts.open_group_section());
+        has(&mut ui, texts.files_section());
+        ui.go_to(Page::About);
+        has(&mut ui, texts.about_page());
         has(&mut ui, texts.check_for_updates());
+        has(&mut ui, texts.auto_update());
         has(&mut ui, texts.open_log_file());
         has(&mut ui, texts.copy_diagnostics());
         has(&mut ui, texts.report_problem());
-        has(&mut ui, texts.export_backup());
-        has(&mut ui, texts.import_backup());
+        has(&mut ui, texts.project_page());
+        has(&mut ui, texts.license());
+        assert!(ui.has(gpui_kit::SharedString::from(format!("row-{}", texts.project_and_license()))), "{language:?}");
         ui.go_to(Page::Look);
         has(&mut ui, texts.layout_arc());
         has(&mut ui, texts.layout_grid());
@@ -2796,8 +3306,6 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
     assert_eq!(order[22..], ["加入 App", "瀏覽檔案…", "加入網站…"]);
     ui.go_to(Page::Look);
     assert_eq!(tab_order(&mut ui), ["外觀", "弧形", "圓形底", "絲滑微彈", "跟隨系統", "再播一次"]);
-    // 有記錄檔時「打開記錄檔」才能按。
-    std::fs::write(ui.bench.home.0.file("error.log"), "2026-01-02 03:04:05 壞了\n\n").unwrap();
     ui.go_to(Page::General);
     let order = [
         "一般",
@@ -2809,14 +3317,14 @@ fn everything_can_be_reached_with_the_tab_key(cx: &mut TestAppContext) {
         "顯示開新視窗的提示",
         "打開資料夾",
         "打開 groups.json",
-        "自動更新",
-        "檢查更新",
-        "打開記錄檔",
-        "複製診斷資訊",
-        "回報問題",
         "匯出…",
         "匯入…",
     ];
+    assert_eq!(tab_order(&mut ui), order);
+    // 有記錄檔時「打開記錄檔」才能按。
+    std::fs::write(ui.bench.home.0.file("error.log"), "2026-01-02 03:04:05 壞了\n\n").unwrap();
+    ui.go_to(Page::About);
+    let order = ["關於", "檢查更新", "自動更新", "打開記錄檔", "複製診斷資訊", "回報問題", "GitHub 專案頁", "授權條款"];
     assert_eq!(tab_order(&mut ui), order);
     drop(ui);
     let mut ui = welcome(cx, browsers());
@@ -3133,11 +3641,10 @@ fn backup_row_comes_after_everything_else(cx: &mut TestAppContext) {
     let mut ui = Ui::with(cx, Some(GROUPS), false, |bench, _| bench.files.update_state = Some(bench.home.0.file("update.json")));
     ui.go_to(Page::General);
     let row = gpui_kit::SharedString::from("row-備份與搬移");
-    let (export, import, report) = (ui.bounds("export-backup"), ui.bounds("import-backup"), ui.bounds("report-problem"));
+    let (export, import, groups) = (ui.bounds("export-backup"), ui.bounds("import-backup"), ui.bounds("open-groups"));
     assert!(holds(ui.bounds(row.clone()), export) && holds(ui.bounds(row), import));
-    // 放在最後，既有的按鈕（包括更新的）位置才都不變。
-    ui.goes_down_in_order(&["auto-update", "update", "report-problem", "export-backup"]);
-    assert!(export.top() > report.bottom() && import.left() > export.right());
+    ui.goes_down_in_order(&["show-hint", "open-shortcuts", "open-groups", "export-backup"]);
+    assert!(export.top() > groups.bottom() && import.left() > export.right());
     assert_eq!([ui.find("export-backup"), ui.find("import-backup")].map(|button| button.label().unwrap().to_string()), ["匯出…", "匯入…"]);
 }
 

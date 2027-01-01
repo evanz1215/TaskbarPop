@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 
 use gpui_kit::base::{ObservedElement, TestSupportExt};
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -194,6 +195,36 @@ pub fn page_title(text: String) -> impl IntoElement {
         .font_weight(FontWeight::SEMIBOLD)
         .mb(px(12.))
         .child(text)
+}
+
+/// 頁面裡一段設定的小標題。
+pub fn section_title(id: &'static str, text: String) -> Observed {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Heading)
+        .aria_level(2)
+        .aria_label(text.clone())
+        .font_weight(FontWeight::SEMIBOLD)
+        .mb(px(6.))
+        .child(text)
+}
+
+/// 一列設定：左邊是名稱與說明，右邊是控制項。
+pub fn row(title: String, hint: Option<String>, control: impl IntoElement, cx: &App) -> Observed {
+    let id = SharedString::from(format!("row-{title}"));
+    // 標題是右邊控制項的名稱，已經讀得到。
+    let hint = hint.map(|hint| small_readable(SharedString::from(format!("hint-{title}")), hint, cx));
+    let text = div().flex_1().min_w_0().child(div().id("title").test_support().child(title)).children(hint);
+    let content = card(cx).rounded(px(6.)).mb(px(6.)).px(px(16.)).py(px(14.)).flex().items_center().gap(px(14.));
+    content.child(text).child(div().id("control").test_support().flex_none().child(control)).id(id).test_support()
+}
+
+/// 左邊有「開啟／關閉」文字的開關。
+pub fn switch(id: &'static str, name: String, on: bool, cx: &App) -> (Switch, Div) {
+    let texts = Texts::current();
+    let state = div().text_color(cx.theme().foreground).child(if on { texts.on() } else { texts.off() });
+    (Switch::new(id).accessibility_label(name).checked(on), div().flex().flex_none().items_center().gap(px(10.)).child(state))
 }
 
 pub fn card(cx: &App) -> Div {
