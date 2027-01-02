@@ -161,14 +161,14 @@ La disposition, le style, l’animation, le thème, la langue, l’effet d’un 
 
 ## Taille et ressources
 
-| Élément | Mesure (version 2.5.0) |
+| Élément | Mesure (version 2.6.0) |
 |---|---|
-| Mémoire en arrière-plan | 10,6 Mo dans la colonne « Mémoire » du Gestionnaire des tâches (14,0 Mo d’octets privés) |
+| Mémoire en arrière-plan | 10,6 Mo dans la colonne « Mémoire » du Gestionnaire des tâches (14,0 Mo d’octets privés), mesure faite avec la version 2.5.0 |
 | Processeur au repos | 0 % (0 ms de temps processeur en 60 secondes) |
-| Programme d’installation | 7,2 Mo |
-| Une fois installé | 28,3 Mo, programme de désinstallation compris |
+| Programme d’installation | 7,3 Mo |
+| Une fois installé | 28,5 Mo, programme de désinstallation compris |
 
-Mesuré avec la version 2.5.0 après 6 minutes en arrière-plan, sous Windows 11 26H2 (build 26300.10251), avec un Intel Core i9-10900KF et 64 Go de mémoire. Les valeurs peuvent être différentes sur votre PC. La fenêtre des paramètres est un programme distinct qui ne s’exécute que lorsqu’elle est ouverte ; elle n’est donc pas comptée. Pour mesurer sur votre PC, exécutez `pwsh scripts\measure.ps1` depuis le code source.
+Mesuré avec la version 2.6.0, sauf la mémoire, mesurée avec la version 2.5.0 après 6 minutes en arrière-plan. Le PC était sous Windows 11 26H2 (build 26300.10251), avec un Intel Core i9-10900KF et 32 Go de mémoire (64 Go lors de la mesure de la mémoire utilisée). Les valeurs peuvent être différentes sur votre PC. La fenêtre des paramètres est un programme distinct qui ne s’exécute que lorsqu’elle est ouverte ; elle n’est donc pas comptée. Pour mesurer sur votre PC, exécutez `pwsh scripts\measure.ps1` depuis le code source.
 
 ## Comparaison avec d’autres outils
 

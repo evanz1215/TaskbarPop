@@ -161,14 +161,14 @@ A disposição, o estilo, a animação, o tema, o idioma, o que acontece ao clic
 
 ## Tamanho e recursos
 
-| Item | Medição (versão 2.5.0) |
+| Item | Medição (versão 2.6.0) |
 |---|---|
-| Memória em segundo plano | 10,6 MB na coluna “Memória” do Gerenciador de Tarefas (14,0 MB de bytes particulares) |
+| Memória em segundo plano | 10,6 MB na coluna “Memória” do Gerenciador de Tarefas (14,0 MB de bytes particulares), medido com a versão 2.5.0 |
 | CPU em repouso | 0% (0 ms de tempo de processador em 60 segundos) |
-| Instalador | 7,2 MB |
-| Instalado | 28,3 MB, incluindo o desinstalador |
+| Instalador | 7,3 MB |
+| Instalado | 28,5 MB, incluindo o desinstalador |
 
-Medido com a versão 2.5.0 após 6 minutos em segundo plano, no Windows 11 26H2 (compilação 26300.10251) com um Intel Core i9-10900KF e 64 GB de memória. No seu PC, os valores podem ser diferentes. A janela de configurações é um programa separado que só é executado enquanto está aberta, por isso não entra na conta. Para medir no seu PC, execute `pwsh scripts\measure.ps1` a partir do código-fonte.
+Medido com a versão 2.6.0, exceto a memória, que foi medida com a versão 2.5.0 após 6 minutos em segundo plano. O PC tinha Windows 11 26H2 (compilação 26300.10251), um Intel Core i9-10900KF e 32 GB de memória (64 GB quando o uso de memória foi medido). No seu PC, os valores podem ser diferentes. A janela de configurações é um programa separado que só é executado enquanto está aberta, por isso não entra na conta. Para medir no seu PC, execute `pwsh scripts\measure.ps1` a partir do código-fonte.
 
 ## Comparação com outras ferramentas
 
