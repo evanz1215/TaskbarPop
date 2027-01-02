@@ -161,14 +161,14 @@ Layout, style, animation, theme, language, what clicking an open app does, the f
 
 ## Size and resources
 
-| Item | Measured (version 2.5.0) |
+| Item | Measured (version 2.6.0) |
 |---|---|
-| Memory in the background | 10.6 MB in the “Memory” column of Task Manager (14.0 MB of private bytes) |
+| Memory in the background | 10.6 MB in the “Memory” column of Task Manager (14.0 MB of private bytes), measured with version 2.5.0 |
 | CPU when idle | 0% (0 ms of processor time in 60 seconds) |
-| Installer | 7.2 MB |
-| Installed | 28.3 MB, including the uninstaller |
+| Installer | 7.3 MB |
+| Installed | 28.5 MB, including the uninstaller |
 
-Measured with version 2.5.0 after 6 minutes in the background, on Windows 11 26H2 (build 26300.10251) with an Intel Core i9-10900KF and 64 GB of memory. Your numbers may differ. The settings window is a separate program that only runs while it's open, so it isn't counted. To measure on your own PC, run `pwsh scripts\measure.ps1` from the source code.
+Measured with version 2.6.0, except for the memory, which was measured with version 2.5.0 after 6 minutes in the background. The PC ran Windows 11 26H2 (build 26300.10251) with an Intel Core i9-10900KF and 32 GB of memory (64 GB when the memory use was measured). Your numbers may differ. The settings window is a separate program that only runs while it's open, so it isn't counted. To measure on your own PC, run `pwsh scripts\measure.ps1` from the source code.
 
 ## Compared with other tools
 
